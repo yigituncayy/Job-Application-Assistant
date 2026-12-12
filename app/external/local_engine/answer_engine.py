@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .utils import german_profile_name_kind
+from .utils import german_profile_name_kind, is_name_prefix
 
 import io
 import json
@@ -760,6 +760,8 @@ class AnswerEngine:
         if q in {"title", "form of address"}:
             return str(personal.get("title", "Mr."))
 
+        if is_name_prefix(q, context):
+            return None
         if "phone country" in q or "country code" in q or "prefix" in q or "landervorwahl" in q or "ländervorwahl" in q:
             return str(personal.get("phone_country_code", "+90"))
 

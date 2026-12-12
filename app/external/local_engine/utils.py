@@ -1049,6 +1049,22 @@ def turkish_spelling_variants(text: str) -> list[str]:
     return out
 
 
+def is_name_prefix(label: str, context: str = "") -> bool:
+    """"Prefix" that belongs to the applicant's NAME, not to a phone number."""
+    own = normalize_text(label).replace("*", " ").strip()
+    if re.search(r"\b(?:phone|dial|dialling|country|code|mobile|tel|telefon\w*|vorwahl|calling)\b", own):
+        return False
+    if re.match(r"(?:preferred|legal|name) prefix\b", own) or re.match(r"prefix\b.*\bname\b", own):
+        return True
+    if own != "prefix":
+        return False
+    around = normalize_text(context)
+    return "middle name" in around or (
+        bool(re.search(r"\b(?:first|last|legal|given|family) name\b", around))
+        and not re.search(r"\b(?:phone|mobile|telephone)\b", around)
+    )
+
+
 def german_profile_name_kind(label: str) -> str:
     """Whole identity labels; combined names must win before either half."""
     own = re.sub(r"\s+", " ", re.sub(r"[-/]+", " ", normalize_text(label))).strip()

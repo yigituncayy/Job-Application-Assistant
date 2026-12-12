@@ -6,7 +6,7 @@ unchanged; only their address is new.
 
 from __future__ import annotations
 
-from ..utils import bool_value, german_profile_name_kind
+from ..utils import bool_value, german_profile_name_kind, is_name_prefix
 
 from .... import obs
 from ..ai.form_agent_v2 import classify_intent
@@ -1483,6 +1483,10 @@ class AnswerSelectionMixin(FormEngineConstants):
             return "honorific"
         # UltiPro captions the box "Middle" alone.
         if re.search(r"(^|\b)(middle name|middle initial|tussenvoegsel|voorvoegsel|name prefix)(\b|$)", label) or re.fullmatch(r"middle\s*\*?", label):
+            return "middle_name"
+        # A NAME'S PREFIX IS NOT A DIAL PREFIX. Oracle's "Prefix" and "Preferred
+        # Prefix (If different from legal name)" got "+90" (DLL, 2026-12-12).
+        if is_name_prefix(label, context):
             return "middle_name"
         if re.search(r"(^|\b)(preferred name)(\b|$)", label):
             return "preferred_name"

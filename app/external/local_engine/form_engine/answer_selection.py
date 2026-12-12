@@ -1154,6 +1154,13 @@ def _bare_yes_as_sentence(label: str, answer: str) -> str:
     own = re.sub(r"\s+", " ", re.sub(r"[\s*:]+$", "", str(label or ""))).strip()
     if re.match(r"(?i)I (?:hereby )?(?:acknowledge|confirm|understand|agree|accept|am aware|certify)\b", own) and len(own) <= 300:
         return f"Yes, {own.rstrip('.')}."
+    # "We offer visa transfers and relocation assistance. Please confirm your
+    # situation" (Mistral, Paris) asks for both, in words.
+    visa = bool(re.search(r"(?i)\b(?:visa|sponsor\w*|work permit)\b", own))
+    move = bool(re.search(r"(?i)\brelocat\w*\b", own))
+    if re.search(r"(?i)\b(?:confirm|describe|explain|share|state|tell us)\b.{0,30}\b(?:situation|status|circumstances)\b", own) and (visa or move):
+        return ("I am a Turkish citizen living in Istanbul and I am ready to relocate for this role. "
+                "I would need visa sponsorship / a work permit from the employer.")
     if re.search(r"(?i)\bsponsorship (?:requirements?|needs?|status|details?)\b", own):
         return ("I am a Turkish citizen living in Istanbul, so I require visa sponsorship / a work permit "
                 "from the employer, both now and in the future.")
