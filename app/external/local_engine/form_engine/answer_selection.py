@@ -1923,6 +1923,13 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     # because a country list that omits Türkiye is a
                     # list the applicant genuinely cannot answer.
                     escape_row = not_applicable_option(list(field.options or []))
+                    # THE ONLY ROW FOR HIS COUNTRY. Getinge's State list after
+                    # Türkiye holds the single row "All"; Istanbul was searched
+                    # for three minutes and the job ended (2026-12-12).
+                    if not escape_row and len(real_rows) == 1 and normalize_text(str(real_rows[0])) in {
+                        "all", "all regions", "all states", "any", "alle", "tous", "toutes", "todos", "tutti",
+                    }:
+                        escape_row = str(real_rows[0])
                     if escape_row:
                         print(
                             f"      [PROFILE-FIRST] {field.label[:60]}: "
