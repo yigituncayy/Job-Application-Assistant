@@ -305,6 +305,18 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         except Exception:  # noqa: BLE001
             has_search = False
         title = str(getattr(getattr(adapter, "job", None), "title", "") or "").strip()
+        # THE JOB'S OWN REGISTER-AND-APPLY PAGE CARRIES A SEARCH BOX TOO. Its
+        # title names the opening ("Career Opportunities: System Engineer
+        # (87900)") and it holds a password box; Alstom's was searched and the
+        # job reported missing (2026-12-12).
+        if has_search:
+            try:
+                has_search = not adapter.page.evaluate(
+                    "() => /^[^:]{4,40}:\\s*\\S.*\\(\\d+\\)\\s*$/.test(document.title || '')"
+                    " && !!document.querySelector('input[type=password]')"
+                )
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "sf_search_is_application")
         if has_search and title:
             adapter._sf_search_tried = True
             missing = False

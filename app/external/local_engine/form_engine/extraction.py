@@ -1259,6 +1259,12 @@ class FieldExtractionMixin(FormEngineConstants):
                                re.sub(r"[^A-Za-z]", "", str(row.get("dom_id", ""))))
             if signed:
                 label = f"Signature Date ({signed.group(1).capitalize()})"
+            # "Company" / "Title" ARE THE PRESENT JOB'S when the id says so
+            # (SuccessFactors "currentCompany" / "currentTitle"): Alstom got
+            # "Alstom" and "Mr" (2026-12-12).
+            current = re.search(r"current(Company|Employer|Title|JobTitle|Position)$", str(row.get("dom_id", "")))
+            if current and re.fullmatch(r"(?i)\W*(?:company|employer|(?:job )?title|position)\W*", label):
+                label = "Current Company" if current.group(1) in {"Company", "Employer"} else "Current Job Title"
             birth_part = "" if signed else _birth_date_part(str(row.get("dom_id", "")))
             if birth_part:
                 # Allibo's day inherited the neighbouring phone label; its
