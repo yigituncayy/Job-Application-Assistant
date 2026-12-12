@@ -941,7 +941,7 @@ class ValidationMixin(FormEngineConstants):
                                 '[class*="single-value" i],[class*="singleValue" i],'
                                 +'[data-testid*="single-value" i],[class*="multi-value" i],'
                                 +'[class*="multiValue" i],[data-testid*="multi-value" i],'
-                                +'[class*="pills-module_label" i],[class*="pill-label" i],[class*="chip-label" i],[class*="MuiChip-label" i],[class*="selected-option-pill" i],'
+                                +'[class*="pills-module_label" i],[class*="pill-label" i],[class*="pill__value-text" i],[class*="chip-label" i],[class*="MuiChip-label" i],[class*="selected-option-pill" i],'
                                 +'[data-selected="true"],[data-state="selected"],'
                                 +'[data-state="checked"],.v-autocomplete__selection,.v-select__selection,.v-combobox__selection,.ant-select-selection-item'
                               );
