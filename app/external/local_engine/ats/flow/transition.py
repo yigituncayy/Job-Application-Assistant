@@ -73,7 +73,9 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         ))
     except Exception:
         site_submit = False
-    hard_submit = site_submit or (is_submit(label) and not explicit_transition) or implicit_submit or bool(re.search(
+    # "Confirm" on a stored application is its send (action.py, Wesco).
+    confirming = bool(getattr(adapter, "_confirming_pending", False)) and label.strip().casefold() == "confirm"
+    hard_submit = site_submit or confirming or (is_submit(label) and not explicit_transition) or implicit_submit or bool(re.search(
         r"\bsubmit\b|submit (?:my|your|this) application|"
         r"send (?:my|your|this)? ?application|finish|"
         r"confirm and submit|complete and submit|complete application|"

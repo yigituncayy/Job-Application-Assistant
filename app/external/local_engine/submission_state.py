@@ -123,6 +123,7 @@ class SubmissionSuccessDetector:
             # "You are already applied for this job" beside it. Its password
             # fields were read as the next step and the run stopped manual.
             "details of your candidacy",
+            "you have confirmed your job application",
             "already applied for this job",
             "you are already applied",
             # Teamtailor (tr) re-renders the form after the send with "Bu is

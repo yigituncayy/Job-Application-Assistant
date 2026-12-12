@@ -294,6 +294,8 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                     # The form was filled in an earlier visit: the thank-you
                     # page after this press is its receipt.
                     adapter._application_form_started = True
+                    adapter._confirming_pending = True
+                    run.form_started = True
                     print("      [ACTION] bekleyen başvuru onaylanıyor: 'Confirm'")
                     obs.event("action.pending_application_confirm")
             # THE REVIEW STEP OF A STARTED APPLICATION SENDS WITH "APPLY".
