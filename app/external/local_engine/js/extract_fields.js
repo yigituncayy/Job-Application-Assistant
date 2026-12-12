@@ -3184,6 +3184,13 @@
                     && /\b(date|calendar|datum|fecha|data|date|tarih|kalender|calendrier|calendario|päivä|dato)\b/i.test(
                       `${btn.getAttribute('aria-label') || ''} ${btn.getAttribute('title') || ''} ${btn.closest('[data-fabric-component]')?.getAttribute('data-fabric-component') || ''}`
                     )) continue;
+                // A LINK THAT OPENS A POLICY IS NOT A LIST. SuccessFactors'
+                // "Read the Privacy Notice" (a, aria-haspopup=dialog) was read as a
+                // select with no rows and ended a finished form (Getinge,
+                // 2026-12-12); accept_privacy_dialog opens and accepts it.
+                if (/^dialog$/i.test(btn.getAttribute('aria-haspopup') || '')
+                    && /privacy|data protection|datenschutz|confidentialit|privacidad|privacybeleid|personal data|terms (?:of|and)/i.test(
+                      `${btn.innerText || ''} ${btn.getAttribute('aria-label') || ''}`)) continue;
                 const ownId = btn.getAttribute('id') || '';
                 let named = null;
                 if (ownId) {
