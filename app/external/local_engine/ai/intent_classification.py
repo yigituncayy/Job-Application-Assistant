@@ -340,6 +340,9 @@ def _consent_intent(text: str) -> str:
         "personal data protection", "data protection notice", "information notice",
         "process your personal information", "processing of your personal information",
         "process my personal information", "processing your personal information",
+        # VICTUS Networks (Workable): "... may use and process your personal
+        # data for purposes related to your registration of interest ...".
+        "process your personal data", "process my personal data",
     )) and not _contains_any(text, ("marketing", "newsletter", "future opportunities", "talent pool")):
         return "APPLICATION_PRIVACY_CONSENT"
     # The applicant's own attestation: "I hereby declare that the foregoing
