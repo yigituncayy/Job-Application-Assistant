@@ -534,6 +534,18 @@ class FieldWriterMixin(FormEngineConstants):
                 self._fill_combobox(target, field, answer)
                 return
         if field.kind in {"text", "email", "tel", "url", "password", "textarea", "number", "date"}:
+            # TEXT IS NEVER TYPED INTO A LIST. Cpl drew its next step while the
+            # old First Name was being rewritten; the same key was now the work
+            # permit <select>, and the "Y" of the name chose "Yes, I am an
+            # Irish citizen" (2026-12-12).
+            try:
+                other_shape = bool(target.evaluate(
+                    "el => el.tagName === 'SELECT' || (el.tagName === 'INPUT' && ['radio','checkbox','file'].includes(el.type))"
+                ))
+            except Exception:  # noqa: BLE001
+                other_shape = False
+            if other_shape and field.kind != "date":
+                raise RuntimeError("Alan DOM'dan kayboldu.")
             self._fill_textual(target, field, answer)
             return
         if field.kind == "file":
