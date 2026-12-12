@@ -493,7 +493,7 @@ class FieldStateMixin(FormEngineConstants):
                         // react-select: the chosen value is the input's uncle
                         // (value-container), not inside its nearest div.
                         const wrap=node.closest?.('[class*="value-container" i],[class*="valueContainer" i]')
-                          || (n=>{for(let a=n?.parentElement,d=0;a&&d<4;d+=1,a=a.parentElement){if([...a.querySelectorAll('input,select,textarea')].some(x=>x!==n&&x.type!=='hidden'))break;const s=a.querySelector('[class*="single-value" i],[class*="singleValue" i]');if(s)return s;}return null;})(node)?.parentElement
+                          || (n=>{for(let a=n?.parentElement,d=0;a&&d<4;d+=1,a=a.parentElement){if([...a.querySelectorAll('input,select,textarea')].some(x=>x!==n&&x.type!=='hidden'))break;const s=a.querySelector('[class*="single-value" i],[class*="singleValue" i],.ng-value-label');if(s)return s;}return null;})(node)?.parentElement
                           || node.closest?.(
                           '[data-automation-id],[role=group],[class*=field i],div'
                         );
@@ -685,7 +685,7 @@ class FieldStateMixin(FormEngineConstants):
                     };
                     for(let depth=0;owner&&depth<5;depth++,owner=owner.parentElement){
                       const explicit=owner.querySelector?.(
-                        '[class*="single-value" i],[class*="singleValue" i],'
+                        '[class*="single-value" i],[class*="singleValue" i],.ng-value-label,'
                         +'[data-testid*="single-value" i],[class*="multi-value" i],'
                         +'[class*="multiValue" i],[data-testid*="multi-value" i],'
                         +'[aria-selected="true"],[data-selected="true"],'
@@ -709,7 +709,7 @@ class FieldStateMixin(FormEngineConstants):
                       root.querySelectorAll?.(
                         '[aria-selected="true"],[data-selected="true"],'
                         +'[data-state="selected"],[data-state="checked"],'
-                        +'[class*="single-value" i],[class*="singleValue" i],'
+                        +'[class*="single-value" i],[class*="singleValue" i],.ng-value-label,'
                         +'[data-testid*="single-value" i],[class*="multi-value" i],'
                         +'[class*="multiValue" i],[data-testid*="multi-value" i]'
                       ).forEach(el=>{
@@ -718,7 +718,7 @@ class FieldStateMixin(FormEngineConstants):
                         // A value display says its own text. optionText climbs to
                         // the enclosing <label>: Paylocity's country read
                         // "Country Turkey" and never matched "Turkey".
-                        const display=el.matches?.('[class*="single-value" i],[class*="singleValue" i],'
+                        const display=el.matches?.('[class*="single-value" i],[class*="singleValue" i],.ng-value-label,'
                           +'[data-testid*="single-value" i],[class*="multi-value" i],[class*="multiValue" i]');
                         push(display ? clean(el.innerText||el.textContent||'') : optionText(el));
                       });
