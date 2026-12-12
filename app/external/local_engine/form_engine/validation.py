@@ -458,6 +458,14 @@ class ValidationMixin(FormEngineConstants):
                 // Thales) is not its error: messages do not end in ":"/"*"/"?".
                 // Lever ends its required question in "✱" (Finom: held a chosen C1).
                 if(/[:?*✱＊]\s*$/.test(text) || /(^|[\s_-])label/i.test(String(el.className||''))) continue;
+                // "PLEASE SELECT YOUR LEVEL OF ENGLISH" IS THE QUESTION. Curium
+                // (SuccessFactors) held a finished form on two answered radio
+                // groups whose own label reads like the message.
+                {
+                  let groups=[];
+                  for(let n=el,d=0;n&&d<5&&!groups.length;d+=1,n=n.parentElement) groups=[...n.querySelectorAll('[role="radiogroup"]')];
+                  if(groups.length===1 && groups[0].querySelector('[role="radio"][aria-checked="true"],input[type="radio"]:checked')) continue;
+                }
                 const explicit=/missing entry for required field\s*:/i.test(text);
                 // A PARAGRAPH IS NOT A MESSAGE. Thales' diversity notice ends
                 // "...If you prefer not to disclose this information, please
@@ -1030,6 +1038,11 @@ class ValidationMixin(FormEngineConstants):
                       ])];
                       for(const el of validationNodes.filter(el=>visible(el)&&inApplication(el))){
                         const text=clean(el.innerText||el.textContent||'');
+                        {  // the question's own words over an answered radio group (Curium)
+                          let groups=[];
+                          for(let n=el,d=0;n&&d<5&&!groups.length;d+=1,n=n.parentElement) groups=[...n.querySelectorAll('[role="radiogroup"]')];
+                          if(groups.length===1 && groups[0].querySelector('[role="radio"][aria-checked="true"],input[type="radio"]:checked')) continue;
+                        }
                         if(text && reqText.test(text)){
                           if(instructionRx.test(text)) continue;
                           // A CONDITIONAL INSTRUCTION IS NOT A FAULT. Taleo's
