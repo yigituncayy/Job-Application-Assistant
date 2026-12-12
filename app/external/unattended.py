@@ -360,6 +360,10 @@ class Guard:
             job.writes[key] += 1
             self._novel(("w",) + key)
             limit = int(self.s["same_write_limit"] or 0)
+            if limit:
+                # One answer per row that stood on the page before the first
+                # write (medmix: 23 skill rows) is not a repeat.
+                limit = max(limit, int(record.get("rows") or 0) + 2)
             if limit and job.writes[key] > limit and job.abort is None:
                 job.abort = ("LOOP", f"aynı cevap {job.writes[key]} kez yazıldı: {key[0][:60]} = {key[1][:60]}")
         elif name == "form.detected":

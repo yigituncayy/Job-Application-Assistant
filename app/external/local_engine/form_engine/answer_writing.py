@@ -51,6 +51,16 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
     engine.scroll_to_field(field.key)
     # The receipt holds what the box can hold (maxlength), not the draft.
     answer = engine._fit_to_max_length(field, str(answer))
+    # THE SITE ALREADY SAID WHICH DATE SHAPE IT TAKES. Every medmix date box
+    # was written twice as "April 2024" before its own message was read again:
+    # 10 s a box (2026-12-12). What the first box taught serves the rest.
+    page_key = str(getattr(engine.page, "url", "") or "").split("#")[0]
+    taught = engine.__dict__.setdefault("_site_date_shape", {}).get(page_key)
+    if taught and field.kind == "text" and not field.error and re.match(r"(?i)^[a-z]+ \d{4}$", str(answer).strip()) \
+            and re.search(r"(?i)\b(?:date|from|to|start|end|datum|von|bis)\b", str(field.label or "")):
+        from .common import _format_history_date_for_field
+
+        answer = _format_history_date_for_field(str(answer), replace(field, error=taught)) or answer
     try:
         engine._fill_field_with_recovery(field, answer)
     except _FieldUnrecoverable as exc:
@@ -105,6 +115,7 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                         print(f"      [DATE-SHAPE] {field.label[:60]}: '{answer}' -> '{reshaped}' (sitenin istediği biçim)")
                         try:
                             engine._fill_field_with_recovery(refreshed or field, reshaped)
+                            engine._site_date_shape[page_key] = site_error
                             return AnswerDecision(field=refreshed or field, answer=reshaped,
                                                   metadata=chosen_meta, from_ai=chosen_from_ai)
                         except Exception as _obs_exc:  # noqa: BLE001

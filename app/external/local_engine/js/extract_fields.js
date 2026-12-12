@@ -150,6 +150,7 @@
               // a div/section while the only native <form> belongs to a footer
               // newsletter. Seed bounded ancestors around strong application
               // controls as candidates as well.
+              const climbCounts = new Map();
               for (const marker of document.querySelectorAll(
                 'input[type="file"],input[type="email"],input[type="tel"],'
                 +'input[required],textarea[required],select[required],'
@@ -159,7 +160,8 @@
                 let node = marker.parentElement;
                 for (let depth = 0; node && depth < 9; depth += 1, node = node.parentElement) {
                   if (!inSurface(node)) break;
-                  const count = node.querySelectorAll?.(controlSelector)?.length || 0;
+                  let count = climbCounts.get(node);
+                  if (count === undefined) climbCounts.set(node, count = node.querySelectorAll?.(controlSelector)?.length || 0);
                   if (count >= 3 && count <= 120) rootCandidates.add(node);
                   if (node.matches?.('main,article,[role="main"]')) break;
                 }
@@ -417,127 +419,39 @@
                 }
               }
               if (applicationRoot) applicationRoot.setAttribute('data-eaa-application-root', '1');
-              const excludedRegion = node => {
-                if (!node) return true;
-                // A CAPTCHA'S TEXT BOX IS NOT A QUESTION. Keka's image captcha
-                // (input#captcha, placeholder "Captcha") took the consent label
-                // beside it and was reported as an unanswered consent (2026-11-17).
-                if (/captcha/i.test([node.id, node.name, node.getAttribute?.('placeholder'), node.getAttribute?.('aria-label')].filter(Boolean).join(' '))) return true;
-                // ...nor when only its label says so: NATEK's "Please enter the
-                // CAPTCHA above:" got "Yes" typed into it (2026-12-11).
-                if (node.matches?.('input[type="text"],input:not([type])')
-                    && [...(node.labels || [])].some(l => /captcha|security code|verification code shown|characters (?:shown|above|in the image)/i.test(l.innerText || ''))) return true;
-                // AN OPEN PICKER'S ROWS ARE NOT QUESTIONS. Workday's
-                // Nationality prompt draws its rows as checkboxes while open;
-                // read mid-pick they became two "Please specify your Gender"
-                // tick boxes and "Male" was written into one (Maersk).
-                if (node.matches?.('input[type="checkbox"],input[type="radio"]')
-                    && node.closest?.('[role="listbox"],[data-automation-widget="wd-popup"],[data-automation-id="activeListContainer"],[data-automation-id="promptOption"]')) return true;
-                if (node.closest?.('footer,[role="contentinfo"]')) return true;
-                // THE JOB PAGE'S OWN WIDGETS ARE NOT THE APPLICATION (ABB/Phenom,
-                // 2026-10-26): "Save ... to job cart", "Email this job to: Your
-                // Name / Recipient's Email" and the chatbot box were answered,
-                // so "Apply now" beside them was read as the final Submit.
-                {
-                  // Each attribute alone: id "..._email" + name "job_application[...]" joined read
-                  // "email job" and PFISTERER's (MHM) e-mail box vanished as a share-job widget.
-                  const own = [node.id, node.name, node.getAttribute?.('aria-label'), node.getAttribute?.('placeholder')].filter(Boolean);
-                  // The site's own job search ("AI-Powered Search", textarea#search-query).
-                  if (/^search[-_ ]?query$|^(?:rai-)?chatbot[-_ ]?search$/i.test(String(node.id || ''))) return true;
-                  if (own.some(said => /save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|refer[-_ ]?a[-_ ]?friend|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|chat[-_ ]?(?:input|box|message)|talent[-_ ]?community|job[-_ ]?alert/i.test(said))) return true;
-                  let near = node.parentElement;
-                  for (let d = 0; near && d < 4; d += 1, near = near.parentElement) {
-                    if (applicationRoot && near.contains(applicationRoot)) break;
-                    const said = String(near.innerText || '').slice(0, 300);
-                    if (/^\s*(?:email this job|share this job|send this job|refer a friend|save (?:this )?job|job alerts?)\b/i.test(said)) return true;
-                    if (said.length > 300) break;
-                  }
-                  // A "JOIN OUR TALENT COMMUNITY ... create your job alert" block
-                  // is a sign-up, not this application: Alter Domus' posting page
-                  // had its Job Category / Location / Email filled (2026-11-13).
-                  // ...but a REQUIRED question inside the application is still a
-                  // question: Saab (Workday) asks "Would you like to stay in
-                  // touch?*" under "Join our Talent Community"; hidden, Next was
-                  // pressed three times into its error (2026-11-16).
-                  const requiredHere = Boolean(node.required) || node.getAttribute?.('aria-required') === 'true'
-                    || /\brequired\b/i.test(String(node.getAttribute?.('aria-label') || ''));
-                  for (let up = node.parentElement, d = 0; !requiredHere && up && d < 9; d += 1, up = up.parentElement) {
-                    if (applicationRoot && up.contains(applicationRoot)) break;
-                    const head = String(up.innerText || '').slice(0, 260);
-                    // Arm (careers.arm.com): "Get Job Alerts ... Register to be
-                    // notified as soon as new jobs become available" was filled as
-                    // the application; Apply was never pressed (2026-11-15).
-                    if (/\bjoin (?:our )?talent (?:community|network)\b|\bcreate (?:your|a) job alert\b|\bsign up today to stay up to date\b|^\s*get job alerts\b|\bbe notified (?:as soon as|when) new jobs\b/i.test(head)) return true;
-                  }
-                }
-                // A LIST'S OWN FILTER BOX IS NOT A QUESTION. talentglade's dial
-                // popover holds <input aria-label="Search country or code"> over
-                // its listbox; extracted as "Country", its typed text never read
-                // as a choice and +90 was rewritten seven times while the
-                // trigger already showed +90 (2026-11-06).
-                if (node.matches?.('input') && /^\s*search\b/i.test(node.getAttribute?.('aria-label') || node.getAttribute?.('placeholder') || '')) {
-                  const pop = node.closest?.('[class*="popover" i],[class*="dropdown-menu" i],[class*="popup" i],[role="dialog"]');
-                  if (pop && pop.querySelector?.('[role="listbox"],[role="option"]')) return true;
-                }
-                // AN ACCOMMODATION REQUEST IS ITS OWN FORM. Siemens' apply page
-                // carries "Reasonable Accommodation Request (for US applicants
-                // only)" -- Job ID, Description, Comments * -- in a separate
-                // <form>; its Comments held the finished application five times
-                // (2026-11-04..06). A side form named so, without a file slot,
-                // is not the application.
-                {
-                  const side = node.closest?.('form,[role="form"]');
-                  if (side && side !== applicationRoot && !(applicationRoot && side.contains(applicationRoot))
-                      && !side.querySelector('input[type="file"]')) {
-                    const head = String((side.parentElement?.querySelector?.('h1,h2,h3,h4,legend')?.innerText) || '')
-                      + ' ' + String(side.innerText || '').slice(0, 200);
-                    if (/\b(?:reasonable accommodation|accommodation request|request (?:an? )?(?:reasonable )?accommodation|accessibility (?:request|assistance))\b/i.test(head)) return true;
-                    // A SALES CONTACT FORM IS NOT THE APPLICATION. Service Global's
-                    // footer "Let's Connect ... Send message" (Email, Company Name,
-                    // message, reCAPTCHA) was filled with "Iron Systems, Inc"
-                    // and its CAPTCHA held the job (2026-11-06).
-                    const sends = [...side.querySelectorAll('button,input[type="submit"],[role="button"]')]
-                      .map(b => String(b.innerText || b.value || b.getAttribute('aria-label') || '').trim()).join(' | ');
-                    if (/\b(?:send (?:us )?(?:a |your )?message|contact (?:us|sales)|get in touch|request (?:a )?(?:demo|quote|call(?:back)?)|talk to (?:sales|an expert|us)|book a (?:demo|call))\b/i.test(sends)
-                        && !sendsApplicationText(sends)) return true;
-                  }
-                }
-                // SITE CHROME IS NOT THE APPLICATION. ALPLA's step 1 keeps its
-                // Dropzone input outside the form, the root fell back to
-                // <body>, and the header's CSS-hack toggles became fields:
-                // "corporate-menustate" was ticked as a privacy consent (label
-                // "Direkt zum Inhalt"), "Languages" was answered "Turkish",
-                // the menu overlay opened and swallowed "Nächster Schritt".
-                // Header/nav controls, and a nameless menu/search switch
-                // hanging off <body>, are never application answers.
-                if (!applicationRoot || !applicationRoot.closest?.('header,nav,[role="banner"],[role="navigation"]')) {
-                  if (node.closest?.('header,nav,[role="banner"],[role="navigation"],[role="search"]')) return true;
-                }
-                // A LOGIN BOX INSIDE THE APPLICATION'S OWN <form>. hr-manager
-                // (ASP.NET: one form per page) puts "Log in here if you
-                // previously applied" -- email, password, "Log in" -- above
-                // the application; the stored password was typed into it.
-                // A small box with a password and its own sign-in button,
-                // smaller than the application, is not part of it.
-                for (let box = node.parentElement, d = 0; box && d < 4; box = box.parentElement, d += 1) {
-                  if (applicationRoot && box.contains(applicationRoot)) break;
-                  const inBox = [...box.querySelectorAll(controlSelector)].filter(rawVisible);
-                  if (inBox.length > 3) break;
-                  if ([...box.querySelectorAll('input[type="password"]')].some(rawVisible) && !box.querySelector('input[type="file"]')
-                      && signsIn(box)) return true;
-                }
-                if (node.matches?.('input[type="checkbox"],input[type="radio"]') && !node.name
-                    && !node.closest?.('form,[role="form"]')
-                    && (node.parentElement === document.body
-                        || /(menu|nav|search|drawer|burger|hamburger|sidebar|offcanvas|mobile)[-_]?(state|toggle|trigger|open|switch)?/i
-                          .test(`${node.id || ''} ${node.className || ''}`))) return true;
-                let owner=node.closest?.('form,[role="form"],[class*="newsletter" i],[class*="subscribe" i],[class*="login" i]');
-                // An owner that ENCLOSES the chosen root is the page's
-                // wrapper, not a separate region. Salesforce Visualforce
-                // (BVI fRecruit) puts Register and Login in one <form>; the
-                // root was the Register table, the form's text said "log in",
-                // and every Register control was dropped (0 fields, 6 live).
-                if (!owner || owner===applicationRoot || (applicationRoot && owner.contains(applicationRoot))) return false;
+              // ASKED PER ELEMENT, ANSWERED PER REGION. These checks read innerText and
+              // walk the buttons of an ANCESTOR; medmix (80 boxes, one <form>) read the
+              // same form hundreds of times: 2.8 s a scan, before every field
+              // (2026-12-12). Each ancestor is judged once per scan.
+              const perScan = judge => {
+                const known = new Map();
+                return item => {
+                  if (!known.has(item)) known.set(item, judge(item));
+                  return known.get(item);
+                };
+              };
+              const innerTextOf = perScan(item => String(item.innerText || ''));
+              const otherPurposeForm = perScan(side => {
+                if (side.querySelector('input[type="file"]')) return false;
+                const head = String((side.parentElement?.querySelector?.('h1,h2,h3,h4,legend')?.innerText) || '')
+                  + ' ' + innerTextOf(side).slice(0, 200);
+                if (/\b(?:reasonable accommodation|accommodation request|request (?:an? )?(?:reasonable )?accommodation|accessibility (?:request|assistance))\b/i.test(head)) return true;
+                // A SALES CONTACT FORM IS NOT THE APPLICATION. Service Global's
+                // footer "Let's Connect ... Send message" (Email, Company Name,
+                // message, reCAPTCHA) was filled with "Iron Systems, Inc"
+                // and its CAPTCHA held the job (2026-11-06).
+                const sends = [...side.querySelectorAll('button,input[type="submit"],[role="button"]')]
+                  .map(b => String(b.innerText || b.value || b.getAttribute('aria-label') || '').trim()).join(' | ');
+                return /\b(?:send (?:us )?(?:a |your )?message|contact (?:us|sales)|get in touch|request (?:a )?(?:demo|quote|call(?:back)?)|talk to (?:sales|an expert|us)|book a (?:demo|call))\b/i.test(sends)
+                  && !sendsApplicationText(sends);
+              });
+              // 'big' ends the climb, 'login' excludes, '' keeps climbing.
+              const loginBox = perScan(box => {
+                if ([...box.querySelectorAll(controlSelector)].filter(rawVisible).length > 3) return 'big';
+                return [...box.querySelectorAll('input[type="password"]')].some(rawVisible) && !box.querySelector('input[type="file"]')
+                  && signsIn(box) ? 'login' : '';
+              });
+              const foreignOwner = perScan(owner => {
                 let text=plain(owner.innerText||owner.textContent||'').slice(0,4000);
                 // An answer row is not the region's purpose (Qualtrics: "I am a
                 // member of the Qualtrics Talent Community" dropped the form).
@@ -570,6 +484,116 @@
                         .test([n.name, n.id, n.getAttribute('autocomplete'), n.getAttribute('aria-label')].join(' ')))
                       && [...owner.querySelectorAll(controlSelector)].filter(rawVisible).length >= 5);
                 return (badRootRx.test(text) || signsIn(owner)) && !strong;
+              });
+              const excludedRegion = node => {
+                if (!node) return true;
+                // A CAPTCHA'S TEXT BOX IS NOT A QUESTION. Keka's image captcha
+                // (input#captcha, placeholder "Captcha") took the consent label
+                // beside it and was reported as an unanswered consent (2026-11-17).
+                if (/captcha/i.test([node.id, node.name, node.getAttribute?.('placeholder'), node.getAttribute?.('aria-label')].filter(Boolean).join(' '))) return true;
+                // ...nor when only its label says so: NATEK's "Please enter the
+                // CAPTCHA above:" got "Yes" typed into it (2026-12-11).
+                if (node.matches?.('input[type="text"],input:not([type])')
+                    && [...(node.labels || [])].some(l => /captcha|security code|verification code shown|characters (?:shown|above|in the image)/i.test(l.innerText || ''))) return true;
+                // AN OPEN PICKER'S ROWS ARE NOT QUESTIONS. Workday's
+                // Nationality prompt draws its rows as checkboxes while open;
+                // read mid-pick they became two "Please specify your Gender"
+                // tick boxes and "Male" was written into one (Maersk).
+                if (node.matches?.('input[type="checkbox"],input[type="radio"]')
+                    && node.closest?.('[role="listbox"],[data-automation-widget="wd-popup"],[data-automation-id="activeListContainer"],[data-automation-id="promptOption"]')) return true;
+                if (node.closest?.('footer,[role="contentinfo"]')) return true;
+                // THE JOB PAGE'S OWN WIDGETS ARE NOT THE APPLICATION (ABB/Phenom,
+                // 2026-10-26): "Save ... to job cart", "Email this job to: Your
+                // Name / Recipient's Email" and the chatbot box were answered,
+                // so "Apply now" beside them was read as the final Submit.
+                {
+                  // Each attribute alone: id "..._email" + name "job_application[...]" joined read
+                  // "email job" and PFISTERER's (MHM) e-mail box vanished as a share-job widget.
+                  const own = [node.id, node.name, node.getAttribute?.('aria-label'), node.getAttribute?.('placeholder')].filter(Boolean);
+                  // The site's own job search ("AI-Powered Search", textarea#search-query).
+                  if (/^search[-_ ]?query$|^(?:rai-)?chatbot[-_ ]?search$/i.test(String(node.id || ''))) return true;
+                  if (own.some(said => /save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|refer[-_ ]?a[-_ ]?friend|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|chat[-_ ]?(?:input|box|message)|talent[-_ ]?community|job[-_ ]?alert/i.test(said))) return true;
+                  let near = node.parentElement;
+                  for (let d = 0; near && d < 4; d += 1, near = near.parentElement) {
+                    if (applicationRoot && near.contains(applicationRoot)) break;
+                    const said = innerTextOf(near).slice(0, 300);
+                    if (/^\s*(?:email this job|share this job|send this job|refer a friend|save (?:this )?job|job alerts?)\b/i.test(said)) return true;
+                    if (said.length > 300) break;
+                  }
+                  // A "JOIN OUR TALENT COMMUNITY ... create your job alert" block
+                  // is a sign-up, not this application: Alter Domus' posting page
+                  // had its Job Category / Location / Email filled (2026-11-13).
+                  // ...but a REQUIRED question inside the application is still a
+                  // question: Saab (Workday) asks "Would you like to stay in
+                  // touch?*" under "Join our Talent Community"; hidden, Next was
+                  // pressed three times into its error (2026-11-16).
+                  const requiredHere = Boolean(node.required) || node.getAttribute?.('aria-required') === 'true'
+                    || /\brequired\b/i.test(String(node.getAttribute?.('aria-label') || ''));
+                  for (let up = node.parentElement, d = 0; !requiredHere && up && d < 9; d += 1, up = up.parentElement) {
+                    if (applicationRoot && up.contains(applicationRoot)) break;
+                    const head = innerTextOf(up).slice(0, 260);
+                    // Arm (careers.arm.com): "Get Job Alerts ... Register to be
+                    // notified as soon as new jobs become available" was filled as
+                    // the application; Apply was never pressed (2026-11-15).
+                    if (/\bjoin (?:our )?talent (?:community|network)\b|\bcreate (?:your|a) job alert\b|\bsign up today to stay up to date\b|^\s*get job alerts\b|\bbe notified (?:as soon as|when) new jobs\b/i.test(head)) return true;
+                  }
+                }
+                // A LIST'S OWN FILTER BOX IS NOT A QUESTION. talentglade's dial
+                // popover holds <input aria-label="Search country or code"> over
+                // its listbox; extracted as "Country", its typed text never read
+                // as a choice and +90 was rewritten seven times while the
+                // trigger already showed +90 (2026-11-06).
+                if (node.matches?.('input') && /^\s*search\b/i.test(node.getAttribute?.('aria-label') || node.getAttribute?.('placeholder') || '')) {
+                  const pop = node.closest?.('[class*="popover" i],[class*="dropdown-menu" i],[class*="popup" i],[role="dialog"]');
+                  if (pop && pop.querySelector?.('[role="listbox"],[role="option"]')) return true;
+                }
+                // AN ACCOMMODATION REQUEST IS ITS OWN FORM. Siemens' apply page
+                // carries "Reasonable Accommodation Request (for US applicants
+                // only)" -- Job ID, Description, Comments * -- in a separate
+                // <form>; its Comments held the finished application five times
+                // (2026-11-04..06). A side form named so, without a file slot,
+                // is not the application.
+                {
+                  const side = node.closest?.('form,[role="form"]');
+                  if (side && side !== applicationRoot && !(applicationRoot && side.contains(applicationRoot))
+                      && otherPurposeForm(side)) return true;
+                }
+                // SITE CHROME IS NOT THE APPLICATION. ALPLA's step 1 keeps its
+                // Dropzone input outside the form, the root fell back to
+                // <body>, and the header's CSS-hack toggles became fields:
+                // "corporate-menustate" was ticked as a privacy consent (label
+                // "Direkt zum Inhalt"), "Languages" was answered "Turkish",
+                // the menu overlay opened and swallowed "Nächster Schritt".
+                // Header/nav controls, and a nameless menu/search switch
+                // hanging off <body>, are never application answers.
+                if (!applicationRoot || !applicationRoot.closest?.('header,nav,[role="banner"],[role="navigation"]')) {
+                  if (node.closest?.('header,nav,[role="banner"],[role="navigation"],[role="search"]')) return true;
+                }
+                // A LOGIN BOX INSIDE THE APPLICATION'S OWN <form>. hr-manager
+                // (ASP.NET: one form per page) puts "Log in here if you
+                // previously applied" -- email, password, "Log in" -- above
+                // the application; the stored password was typed into it.
+                // A small box with a password and its own sign-in button,
+                // smaller than the application, is not part of it.
+                for (let box = node.parentElement, d = 0; box && d < 4; box = box.parentElement, d += 1) {
+                  if (applicationRoot && box.contains(applicationRoot)) break;
+                  const verdict = loginBox(box);
+                  if (verdict === 'big') break;
+                  if (verdict === 'login') return true;
+                }
+                if (node.matches?.('input[type="checkbox"],input[type="radio"]') && !node.name
+                    && !node.closest?.('form,[role="form"]')
+                    && (node.parentElement === document.body
+                        || /(menu|nav|search|drawer|burger|hamburger|sidebar|offcanvas|mobile)[-_]?(state|toggle|trigger|open|switch)?/i
+                          .test(`${node.id || ''} ${node.className || ''}`))) return true;
+                let owner=node.closest?.('form,[role="form"],[class*="newsletter" i],[class*="subscribe" i],[class*="login" i]');
+                // An owner that ENCLOSES the chosen root is the page's
+                // wrapper, not a separate region. Salesforce Visualforce
+                // (BVI fRecruit) puts Register and Login in one <form>; the
+                // root was the Register table, the form's text said "log in",
+                // and every Register control was dropped (0 fields, 6 live).
+                if (!owner || owner===applicationRoot || (applicationRoot && owner.contains(applicationRoot))) return false;
+                return foreignOwner(owner);
               };
               const visibleMemo = new Map();
               const visible = node => {
@@ -1695,6 +1719,8 @@
                 return block;
               };
 
+              const headingsOf = perScan(section => [...section.querySelectorAll('h1,h2,h3,h4,h5,h6,legend')]
+                .filter(visible));
               const contextFor = node => {
                 const section = sectionContainer(node);
                 if (!section) return '';
@@ -1703,8 +1729,7 @@
                 // in a section that spans the page: on a one-card form those
                 // were "Dati anagrafici | Esperienze professionali | Altre
                 // informazioni" for every single field.
-                const allHeadings = [...section.querySelectorAll('h1,h2,h3,h4,h5,h6,legend')]
-                  .filter(visible);
+                const allHeadings = headingsOf(section);
                 const above = allHeadings.filter(item => !block.contains(item)
                   && Boolean(item.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING));
                 const headings = (above.length ? above.slice(-2) : allHeadings.slice(0, 2))
