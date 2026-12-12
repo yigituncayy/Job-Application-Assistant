@@ -13,6 +13,7 @@ from typing import Any
 
 from playwright.sync_api import BrowserContext, Page
 
+from .unattended import LoopBreak
 from .database import ExternalDatabase
 from .models import ExternalJob
 from .manual_tabs import (
@@ -612,7 +613,7 @@ class LocalFallbackProcessor:
             # Before the plain HotSkip: a watchdog verdict sets the same event
             # and must reach the job record as HUNG, not as a Ctrl+C.
             guard.paused = bool(self._manual_pause.paused) or self._console_hold
-            guard.check(paused=guard.paused)
+            guard.check(paused=guard.paused, breakable=self._adapter_running and not self._in_pause_boundary)
         if self._hot_skip_event.is_set():
             raise HotSkip()
         # ONE JOB, ONE TIME BUDGET. Volkswagen's SuccessFactors account form
@@ -4222,7 +4223,13 @@ class LocalFallbackProcessor:
                     idle_manual_signature = ""
                     continue
 
-                except ManualCheckpoint as exc:
+                except (ManualCheckpoint, LoopBreak) as exc:
+                    # THE ENGINE REPEATED ITSELF (``loop_trace``): its step is
+                    # left here and the page agent gets the live page, told
+                    # what did not work; then the page is read anew.
+                    loop_broken = isinstance(exc, LoopBreak)
+                    if loop_broken:
+                        exc = ManualCheckpoint(f"Döngü kırıldı: {exc}", code="step_loop", recoverable=False)
                     checkpoint_code = str(getattr(exc, "code", "manual_required") or "manual_required")
                     if self.unattended is not None:
                         self.unattended.note_checkpoint(checkpoint_code, str(exc))
@@ -4549,7 +4556,7 @@ class LocalFallbackProcessor:
                         # cannot be longer than 1000 characters", "Es fehlen
                         # Informationen") and its controls -- never called.
                         # One bounded try per stuck state; progress resets it.
-                        rescue_now = (stuck_repeats >= 2 or checkpoint_code in {"action_loop", "page_loop"})
+                        rescue_now = (stuck_repeats >= 2 or checkpoint_code in {"action_loop", "page_loop", "step_loop"})
                         if (
                             rescue_now
                             and key not in ai_rescued
@@ -4566,6 +4573,8 @@ class LocalFallbackProcessor:
                             ):
                                 print(f"[AI] {checkpoint_code} takılması sayfa ajanıyla çözüldü; ilan devam ediyor.")
                                 obs.event("job.stuck_rescued", code=checkpoint_code)
+                                if loop_broken and getattr(self.unattended, "job", None) is not None:
+                                    self.unattended.job.trace.rescued()
                                 self._extend_job_budget(180, reason=f"ajan {checkpoint_code} takılmasını çözdü")
                                 stuck_repeats = 0
                                 stuck_key = None
@@ -4579,6 +4588,13 @@ class LocalFallbackProcessor:
                                 except Exception as _obs_exc:  # noqa: BLE001
                                     obs.swallowed(_obs_exc, "_run_one.reset_click_count")
                                 continue
+                        # One fresh reading after the agent: the steps already
+                        # tried stay known, so a page that still goes nowhere
+                        # is caught again within seconds and then left.
+                        if loop_broken:
+                            print("[LOOP-BREAK] sayfa baştan okunuyor; aynı adımlar yine tekrarlanırsa ilan bırakılacak.")
+                            technical_attempt = 0
+                            continue
                         if stuck_repeats >= 2:
                             obs.event(
                                 "job.stuck_checkpoint", level="WARNING", code=checkpoint_code,

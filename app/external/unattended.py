@@ -47,6 +47,7 @@ from typing import Any, Callable
 
 from .. import obs
 from .local_engine.exceptions import HotSkip
+from .loop_trace import LoopTrace
 
 #: A job past its budget keeps going while it still progressed this recently,
 #: up to this multiple of the budget (``Guard._verdict``).
@@ -128,6 +129,14 @@ class UnattendedAbort(HotSkip):
         self.reason = reason
 
 
+class LoopBreak(BaseException):
+    """Leave the step that repeats itself, not the job.
+
+    A BaseException so no field recovery swallows it: the job loop hands the
+    live page to the page agent, then reads it anew (``local_fallback``).
+    """
+
+
 class UnattendedStop(KeyboardInterrupt):
     """End the whole run cleanly (limit reached, or the session is broken)."""
 
@@ -200,6 +209,7 @@ class _Job:
         self.started = time.monotonic()
         self.started_wall = time.time()
         self.novelty_at = self.started
+        self.trace = LoopTrace(self.started)
         self.writes: Counter = Counter()
         self.seen: set[tuple] = set()
         self.forms: Counter = Counter()
@@ -387,6 +397,7 @@ class Guard:
         job = self.job
         if job is not None:
             job.novelty_at = time.monotonic()
+            job.trace.restart(job.novelty_at)
             if budget:
                 job.started = time.monotonic()
 
@@ -411,6 +422,9 @@ class Guard:
         if name == "field.filled":
             key = (_norm(record.get("label")), _norm(record.get("answer")))
             job.writes[key] += 1
+        job.trace.note(record, time.monotonic(), count=(
+            min(job.writes[key], max(1, int(record.get("rows") or 0))) if name == "field.filled" else 1))
+        if name == "field.filled":
             # The same answer in the next ROW is progress (medmix: 30 skill
             # rows); in the same box it is not.
             self._novel(("w",) + key + (min(job.writes[key], max(1, int(record.get("rows") or 0))),))
@@ -492,25 +506,49 @@ class Guard:
         if len(job.tail) > 30:
             del job.tail[:-30]
 
-    def check(self, *, paused: bool = False) -> None:
-        """Main-thread poll: raise UnattendedAbort when the job stopped moving."""
+    def check(self, *, paused: bool = False, breakable: bool = False) -> None:
+        """Main-thread poll: raise UnattendedAbort when the job stopped moving.
+
+        ``breakable``: an adapter is running, so a loop can be left for the
+        page agent first (``LoopBreak``); the job is dropped only when it
+        loops again after that.
+        """
         self.beat()
         job = self.job
         if job is None:
             return
         if paused:
             job.novelty_at = time.monotonic()
+            job.trace.restart(job.novelty_at)
             return
         if self.offline and not (self.pending_abort or job.abort):
             self._wait_while_offline()
         verdict = self.pending_abort or job.abort or self._verdict(job)
         self._ai_budget(job)
+        if breakable and self.pending_abort is None and (verdict is None or verdict[0] == "LOOP"):
+            why = verdict[1] if verdict else job.trace.looping(time.monotonic())
+            if why:
+                if job.trace.breaks < job.trace.allowed:
+                    self._break_loop(job, why)
+                verdict = ("LOOP", f"{job.trace.breaks} kez döngüden çıkarıldı, yine döndü; {why}")
         if verdict is not None:
             self.pending_abort = None
             job.abort = verdict
             obs.event("unattended.abort", level="WARNING", kind=verdict[0], reason=verdict[1][:300])
             print(f"\n[GÖZETİMSİZ] {verdict[0]}: {verdict[1]} — ilan bırakılıyor.")
             raise UnattendedAbort(*verdict)
+
+    def _break_loop(self, job: _Job, why: str) -> None:
+        """Out of the repeating step; the counters that spotted it start again."""
+        now = time.monotonic()
+        job.trace.breaks += 1
+        job.trace.restart(now)
+        job.novelty_at = now
+        job.writes.clear()
+        job.abort = None
+        obs.event("unattended.loop_break", level="WARNING", number=job.trace.breaks, reason=why[:400])
+        print(f"\n[LOOP-BREAK] {job.trace.breaks}. döngü kırıldı: {why}")
+        raise LoopBreak(why)
 
     def _verdict(self, job: _Job) -> tuple[str, str] | None:
         now = time.monotonic()
@@ -667,7 +705,7 @@ class Guard:
             return "EMAIL_ONLY"
         if status == "LOCAL_MANUAL_REQUIRED" and job.checkpoint.startswith("application_entry_not_found"):
             return "NO_APPLY_BUTTON"
-        if "aynı engel" in str(message) or job.checkpoint.startswith(("action_loop", "page_loop")):
+        if "aynı engel" in str(message) or job.checkpoint.startswith(("action_loop", "page_loop", "step_loop")):
             return "LOOP"
         if status == "LOCAL_TIMEOUT":
             return "TIMEOUT"
