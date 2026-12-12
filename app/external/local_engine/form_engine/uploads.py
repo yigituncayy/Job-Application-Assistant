@@ -390,6 +390,13 @@ class FileUploadMixin(FormEngineConstants):
                         const row=clean(offer.parentElement?.innerText||'');
                         if(row && row.length<200) body=body.replace(row,' ');
                       }
+                      if(!/cover|letter|anschreiben|motivation/i.test(wanted)){
+                        for(const bin of document.querySelectorAll('button,a,[role=button]')){
+                          if(!/\b(?:remove|delete|entfernen|löschen|supprimer|eliminar|rimuovi|verwijder\w*)\b.*\b(?:cover|letter|motivation\w*)\b|\banschreiben\b.*\b(?:entfernen|löschen)\b/i.test(clean(bin.innerText||bin.getAttribute('aria-label')||''))) continue;
+                          const row=clean(bin.parentElement?.innerText||'');
+                          if(row && row.length<300) body=body.replace(row,' ');
+                        }
+                      }
                       if(body.includes(wanted)) return true;
                       const dot=wanted.lastIndexOf('.');
                       const stem=dot>0 ? wanted.slice(0,dot) : wanted;

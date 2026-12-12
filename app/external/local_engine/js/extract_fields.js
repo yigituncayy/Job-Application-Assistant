@@ -3795,6 +3795,16 @@
                       const row = clean(offer.parentElement?.innerText || '');
                       if (row && row.length < 200) nearby = nearby.replace(row, ' ');
                     }
+                    // ...NOR IS THE FILE IN THE COVER LETTER'S CARD: the same
+                    // wrapper holds both slots, and "Candidate_CV.pdf /
+                    // Remove Cover Letter" filled the resume slot on paper.
+                    if (!/cover|letter|anschreiben|motivation/i.test(clean([...(node.labels || [])].map(l => l.innerText).join(' ')))) {
+                      for (const bin of container?.querySelectorAll?.('button,a,[role=button]') || []) {
+                        if (!/\b(?:remove|delete|entfernen|löschen|supprimer|eliminar|rimuovi|verwijder\w*)\b.*\b(?:cover|letter|motivation\w*)\b|\banschreiben\b.*\b(?:entfernen|löschen)\b/i.test(clean(bin.innerText || bin.getAttribute('aria-label') || ''))) continue;
+                        const card = bin.parentElement;
+                        if (card && !card.contains(node)) nearby = nearby.replace(clean(card.innerText || ''), ' ');
+                      }
+                    }
                     // "Drop or select (.doc / .docx / .pdf)" is an accept
                     // hint, not an uploaded file. Require a real basename.
                     const fileMatch = nearby.match(/[^\s()[\]{}\/\\,;]*[\p{L}\p{N}_-][^\s()[\]{}\/\\,;]*\.(?:pdf|docx?|rtf|txt|jpg|jpeg|png)\b/iu);
