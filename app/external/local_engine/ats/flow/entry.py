@@ -50,6 +50,45 @@ def _apply_href(starter: Any) -> str:
         return ""
 
 
+#: 'covered' = a form whose boxes all lie UNDER other page content (its own
+#: Apply button unfolds it); 'answered' = a form on top that holds answers.
+_FORM_LAYER_JS = r"""() => {
+  const x0 = window.scrollX, y0 = window.scrollY;
+  const pinned = el => { for (let n = el; n && n !== document.body; n = n.parentElement)
+    if (['fixed', 'sticky'].includes(getComputedStyle(n).position)) return true; return false; };
+  let verdict = '';
+  for (const form of document.querySelectorAll('form')) {
+    const boxes = [...form.querySelectorAll('input,textarea')].filter(el => {
+      if (el.tagName === 'INPUT' && !['text', 'email', 'tel'].includes(el.type)) return false;
+      const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+      return r.width > 60 && r.height > 14 && s.visibility !== 'hidden' && s.display !== 'none';
+    });
+    if (boxes.length < 3) continue;
+    let covered = 0, open = 0;
+    for (const el of boxes.slice(0, 5)) {
+      el.scrollIntoView({block: 'center', behavior: 'instant'});
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      if (!hit || pinned(hit)) continue;
+      if (hit === el || form.contains(hit) || hit.contains(form) && hit.tagName === 'LABEL') open += 1;
+      else if (!hit.contains(el)) covered += 1;
+    }
+    if (open && boxes.filter(el => el.value.trim()).length >= 2) { verdict = 'answered'; break; }
+    if (!open && covered >= 3) verdict = 'covered';
+  }
+  window.scrollTo({left: x0, top: y0, behavior: 'instant'});
+  return verdict;
+}"""
+
+
+def _form_layer(adapter: Any) -> str:
+    try:
+        return str(adapter.page.evaluate(_FORM_LAYER_JS) or "")
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "entry.form_layer")
+        return ""
+
+
 def open_from_landing(run: Any) -> None:
     """Press a visible Apply CTA before paying for anything else.
 
@@ -88,7 +127,17 @@ def open_from_landing(run: Any) -> None:
             if starter is not None:
                 break
     print(f"[PERF] Apply fast-find: {int((time.perf_counter() - started) * 1000)}ms")
-    if starter is None or adapter._starter_is_inside_active_form(starter):
+    if starter is None:
+        return
+    # APPLY IS A TOGGLE ON SOME PAGES. Eneco draws its form under the banner
+    # until Apply is pressed (the button shares the form's container, so it
+    # read as "inside the form" and the hidden form was filled and sent without
+    # a CV); pressed again, it folds the answered form away (2026-12-12).
+    layer = _form_layer(adapter)
+    if layer == "answered":
+        print("      -> form açık ve cevaplar içinde; Apply'a yeniden basılmıyor")
+        return
+    if layer != "covered" and adapter._starter_is_inside_active_form(starter):
         return
 
     label = adapter._action_label(starter)
