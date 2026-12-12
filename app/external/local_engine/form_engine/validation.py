@@ -1199,7 +1199,11 @@ class ValidationMixin(FormEngineConstants):
                           if(target && !(target.tagName==='INPUT' && target.type==='file')) continue;
                           if(target && target.files && target.files.length) continue;
                         }
-                        const wrapText=clean(el.parentElement?.innerText||'');
+                        // A PARENT THAT HOLDS THE PAGE'S TITLE IS THE PAGE.
+                        // monday.com's "powered by" badge hangs off a short page
+                        // reading "... upload your CV. First name *": the first
+                        // step was refused for a CV a later step asks (2026-12-12).
+                        const wrapText=el.parentElement?.querySelector('h1') ? '' : clean(el.parentElement?.innerText||'');
                         const near=own+' '+(wrapText.length<300 ? wrapText : '');
                         if(!resumeRx.test(near)) continue;
                         if(/\*/.test(near) || reqText.test(near)) problems.push('CV / Resume');
