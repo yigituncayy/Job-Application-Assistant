@@ -1160,9 +1160,13 @@ def _bare_yes_as_sentence(label: str, answer: str) -> str:
     future:" were both answered Yes, refused as a bare word, and never
     written -- both applications stopped there (2026-12-07/08).
     """
+    own = re.sub(r"\s+", " ", re.sub(r"[\s*:]+$", "", str(label or ""))).strip()
+    # "Please share any potential conflicts of interest or outside activities":
+    # his true No is a sentence here (Akamai spent 40 s of models on it).
+    if re.fullmatch(r"\s*(?:no|none)\.?\s*", str(answer), re.I) and re.search(r"(?i)\bconflicts? of interest\b", own):
+        return "I have no conflicts of interest to declare."
     if not is_affirmative_answer(answer):
         return ""
-    own = re.sub(r"\s+", " ", re.sub(r"[\s*:]+$", "", str(label or ""))).strip()
     if re.match(r"(?i)I (?:hereby )?(?:acknowledge|confirm|understand|agree|accept|am aware|certify)\b", own) and len(own) <= 300:
         return f"Yes, {own.rstrip('.')}."
     # "We offer visa transfers and relocation assistance. Please confirm your
