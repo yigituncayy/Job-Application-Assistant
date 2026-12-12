@@ -76,7 +76,7 @@ Kind regards,
 
 
 
-_MAINTENANCE_URL = re.compile(r"maintenance[-_]?page|/maintenance(?:[/?#]|$)", re.I)
+_MAINTENANCE_URL = re.compile(r"maintenance[-_]?page|/maintenance(?:[/?#]|$)|/\w{0,12}maintenance\.html?\b", re.I)
 #: The page's own line that the site is down (Cezanne/occupop: "Offline for
 #: maintenance ... Please check back with us in an hour", 2026-11-14).
 _MAINTENANCE_LINE = re.compile(
