@@ -637,7 +637,19 @@
                 return candidates.find(rawVisible) || null;
               };
               let labelForMap = null;
+              // A COOKIE PANEL'S BOXES ARE NOT THE APPLICATION'S. GMV (CSOD)
+              // keeps a hidden third-party-cookies tick in the page footer
+              // (div#cookiesInfo); its painted ancestor spoke for it, and a
+              // page agent clicked the "required" box seven times. Judged on
+              // the control, not the proxy; a "cookie" class on <body> or on
+              // a box that also holds the form means nothing (2026-12-12).
+              const inCookiePanel = node => {
+                let box = node.closest?.('[id*="cookie" i],[class*="cookie" i],#onetrust-consent-sdk');
+                return Boolean(box) && !box.matches('body,html,form')
+                  && !box.querySelector('input[type="email"],input[type="tel"],input[type="file"],textarea');
+              };
               const choiceVisible = node => {
+                if (inCookiePanel(node)) return false;
                 const proxy = choiceProxy(node);
                 return Boolean(proxy) && visible(proxy);
               };
