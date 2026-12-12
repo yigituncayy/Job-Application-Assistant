@@ -42,6 +42,9 @@
                   const box = cur.getBoundingClientRect();
                   if ((box.width <= 2 || box.height <= 2)
                       && /(hidden|clip)/.test(getComputedStyle(cur).overflow)) return true;
+                  // Schuberg Philis: <input name="notes"> with an empty label in
+                  // a 0x0 transparent div is a trap; a motivation was typed in.
+                  if (box.width <= 2 && box.height <= 2 && getComputedStyle(cur).opacity === '0') return true;
                 }
                 return false;
               };

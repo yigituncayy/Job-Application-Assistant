@@ -622,6 +622,7 @@ class GenericAdapter(ATSAdapter):
                       let best=null, bestScore=-1, bestText='';
                       for(const el of els){
                         if(stepBar(el)) continue;
+                        if(EAA && EAA.fileCardButton(el)) continue;
                         const t=unecho(clean(el.innerText||el.value||el.getAttribute('aria-label')||el.getAttribute('title')));
                         const actionText=strip(t);
                         const typedSubmit=String(el.type||'').toLowerCase()==='submit'
