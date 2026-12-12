@@ -719,6 +719,11 @@ def is_decoy(label: str) -> bool:
     # worth clicking, whatever else its label claims.
     if is_session_exit(probe) or is_resend_code(probe):
         return True
+    # THE SITE'S HELP PAGE, as a WHOLE label only: "Application Support
+    # Engineer" is a job. Kuehne+Nagel's footer link won while the advert's
+    # own Apply Now was still drawing, and a talent-pool form was filled.
+    if re.fullmatch(r"(?:application|applicant|candidate)s?\s+(?:support|help|faqs?|tips)|bewerbungstipps|faqs?", probe):
+        return True
     if is_third_party_apply(probe):
         return True
     if sends_application(probe):
