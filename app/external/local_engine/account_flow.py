@@ -239,6 +239,9 @@ class AccountFlowManager:
         # SuccessFactors (HENSOLDT): the privacy statement dialog is accepted
         # with "Create Profile"; the engine looked for "Accept" and stalled.
         r"^create (?:my )?profile$", r"^profil (?:erstellen|anlegen)$",
+        # EY's statement offers "Acknowledge/Consent" / Decline / Print: unread,
+        # the window was closed and the registration never went on (2026-12-12).
+        r"^(?:i )?(?:acknowledge|consent|agree|accept)(?:\s*(?:/|&|and|or)\s*(?:acknowledge|consent|agree|accept|continue))?$",
     )
 
     EMAIL_VERIFY_MARKERS = (

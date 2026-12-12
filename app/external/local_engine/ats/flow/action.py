@@ -531,7 +531,11 @@ _NOTICE_MODAL_JS = r"""() => {
   const readAsk = /privacy|data protection|datenschutz|gizlilik|privatliv|confidentialit|policy|richtlinie/i.test(ask)
     && /(confirm|bestätig|bekræft|bevestig|confirmez|onayla|accept|agree)[^.!?]{0,60}\b(read|gelesen|læst|gelezen|lu|okudu)/i.test(ask);
   const readBtn = readAsk ? buttons.find(el => /^(confirm|bestätigen|bekræft|bevestigen|confirmer|onayla|accept|i agree|agree|ok)$/i.test(said(el))) : null;
-  let pick = readBtn || yesBtn || buttons.find(el => yes.test(said(el)) && !/cancel|abbrechen|vazge/i.test(said(el)))
+  // EY's statement offers "Acknowledge/Consent" / Decline / Print: its X was
+  // pressed on every step and the registration never went on (2026-12-12).
+  const ackBtn = /privacy|data protection|datenschutz/i.test(ask.slice(0, 300))
+    ? buttons.find(el => /^(i )?(acknowledge|consent)(\s*(\/|&|and|or)\s*(acknowledge|consent|accept|agree|continue))?$/i.test(said(el))) : null;
+  let pick = ackBtn || readBtn || yesBtn || buttons.find(el => yes.test(said(el)) && !/cancel|abbrechen|vazge/i.test(said(el)))
     || buttons.find(el => /close/i.test(el.className || '') || /close/i.test(el.getAttribute('aria-label') || ''));
   // A PRIVACY NOTICE WHOSE ONE BUTTON IS THE ACCEPTANCE. eightfold (ST):
   // "By engaging with us (clicking one of the Call-To-Action buttons) you are
