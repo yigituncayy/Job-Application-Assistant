@@ -137,10 +137,17 @@ _TOKEN_KEYS = {
 
 #: Never these, whatever else the URL says. Unsubscribe lives in the same mail
 #: and on the same host, and opening it costs the applicant the mails.
-_LINK_VETO = (
-    "unsubscribe", "optout", "opt-out", "privacy", "cookie", "terms",
-    "support", "help", "contact", "abmelden",
-)
+_LINK_VETO = ("unsubscribe", "optout", "opt-out", "abmelden")
+
+#: These name a PAGE, so they veto only as a whole path segment or host label.
+#: Teamtailor's link carries the job's own title ("/jobs/8836205-technical-
+#: support-engineer-shift/applications/confirm_email/<uuid>"): "support"
+#: vetoed the real link, the "Powered by Teamtailor" footer was opened instead
+#: and Leaseweb, Axpo, Speria were never completed (2026-12-12).
+_LINK_VETO_PAGES = {
+    "privacy", "privacy-policy", "cookie", "cookies", "cookie-policy", "terms", "terms-of-service",
+    "terms-of-use", "support", "help", "help-center", "contact", "contact-us",
+}
 
 _ASSET_RX = re.compile(r"\.(?:png|jpe?g|gif|svg|webp|ico|css|js)(?:$|\?)", re.I)
 
@@ -321,7 +328,12 @@ def _link_score(url: str, hosts: tuple[str, ...]) -> int:
     ]
     if any(word in " ".join(own_words).casefold() for word in _LINK_VETO):
         return 0
+    if _LINK_VETO_PAGES & set(re.split(r"[/.]", f"{own.netloc}{own.path}".casefold())):
+        return 0
     token = _carries_token(url)
+    # A campaign tag names the mail, not the link: the footer's bare home page
+    # carries utm_source=verify_email_for_job_application.
+    lowered = re.sub(r"(?<=[?&])utm_[a-z]+=[^&#]*", "", lowered)
     score = sum(1 for word in _LINK_WORDS if word in lowered)
     if token:
         score += sum(1 for word in _WEAK_LINK_WORDS if word in lowered)

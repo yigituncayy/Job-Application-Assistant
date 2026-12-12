@@ -91,6 +91,7 @@ class SmartRecruitersAdapter(GenericAdapter):
     def before_step(self) -> None:
         """Upload first, then hand a settled form to the generic pass."""
         super().before_step()
+        self._mute_chat_panel()
         if not self._oneclick_form_open():
             return
         self._mute_policy_link()
@@ -130,6 +131,27 @@ class SmartRecruitersAdapter(GenericAdapter):
           return muted;
         }
     """
+
+    #: "Chat to Apply": SmartRecruiters' own chatbot (Joveo/Winston) in an
+    #: iframe over the form. Opened, it covers the whole page and its veil
+    #: swallowed every write on CBRE's questions (2026-12-12).
+    _MUTE_CHAT = r"""
+        () => {
+          const boxes = [...document.querySelectorAll('#joveo-web-widget-container,iframe[src*="winstonchat."]')];
+          for (const box of boxes) box.remove();
+          for (const node of [document.body, document.documentElement])
+            for (const name of [...(node ? node.classList : [])])
+              if (/joveo|winston/i.test(name)) node.classList.remove(name);
+          return boxes.length;
+        }
+    """
+
+    def _mute_chat_panel(self) -> None:
+        try:
+            if int(self.page.evaluate(self._MUTE_CHAT) or 0):
+                print("      [SMARTRECRUITERS] sohbet paneli kaldırıldı (formun üstünü örtüyor)")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_mute_chat_panel")
 
     def _mute_policy_link(self) -> None:
         try:

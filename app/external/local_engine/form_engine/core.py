@@ -781,9 +781,12 @@ class FormEngineCore(FormEngineConstants):
                             return s.display!=='none' && s.visibility!=='hidden' && r.width>0 && r.height>0
                               && !E.inert(el, S);
                           };
-                          const controls=[...document.querySelectorAll(
+                          // COMPOSED TREE: SmartRecruiters' form lives in shadow
+                          // roots, scored 0 here, and CBRE's chat-bubble iframe
+                          // won with two buttons -- 0 fields (2026-12-12).
+                          const controls=E.deepQueryAll(
                             'input:not([type=hidden]), textarea, select, [role=combobox]'
-                          )].filter(visible);
+                          ).filter(visible);
                           let score=controls.length;
                           for (const el of controls) {
                             const t=(el.type||'').toLowerCase();
@@ -796,7 +799,7 @@ class FormEngineCore(FormEngineConstants):
                             if (/first.?name|given.?name|fore.?name|last.?name|surname|family.?name/.test(hint)) score += 5;
                             if (/country|nationality|citizenship/.test(hint)) score += 4;
                           }
-                          const buttons=[...document.querySelectorAll('button,input[type=submit],[role=button]')].filter(visible);
+                          const buttons=E.deepQueryAll('button,input[type=submit],[role=button]').filter(visible);
                           if (buttons.length) score += 2;
                           // A mailing-list signup is not an application (Dalux:
                           // HubSpot's Email/First/Last/Country/consent + "Sign up"

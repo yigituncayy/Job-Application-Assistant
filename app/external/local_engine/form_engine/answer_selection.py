@@ -230,6 +230,9 @@ def _record_contradiction(engine: FormEngine, field: DetectedField, answer: str)
     try:
         race = str(dict((engine.profile_data or {}).get("personal") or {}).get("race") or "").strip()
         said = normalize_text(str(answer))
+        # "NOT Hispanic or Latino" denies the group it names; CBRE's honest row
+        # was replaced by "White", which its list does not offer (2026-12-12).
+        said = re.sub(r"\b(?:not|non)\s+(?:of\s+)?(?:hispanic|latin\w*)(?:\s+(?:or|and)?\s*(?:hispanic|latin\w*))*", " ", said)
         if race and re.search(r"(?i)\b(?:ethnic\w*|race|racial)\b", str(field.label or "")) and said:
             own = normalize_text(race)
             others = re.findall(r"\b(asian|black|african|arab|middle eastern|hispanic|latin\w*|indigenous|aboriginal|"

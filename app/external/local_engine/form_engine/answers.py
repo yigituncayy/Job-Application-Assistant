@@ -6,7 +6,7 @@ unchanged; only their address is new.
 
 from __future__ import annotations
 
-from ..utils import german_profile_name_kind
+from ..utils import bool_value, german_profile_name_kind
 
 from .... import obs
 from ..ai.form_agent_v2 import classify_intent
@@ -1698,6 +1698,16 @@ class AnswerSelectionMixin(FormEngineConstants):
             and is_bare_boolean(value)
             and asks_for_detail(f"{field.label} {field.context_text[:200]}")
         ):
+            return False
+        # A LONE TICK BOX TAKES A TICK. Ubisoft's "I agree to share my gender
+        # data" was handed "Male" from the profile memory; nothing could be
+        # written and a finished application stopped (2026-12-12).
+        if (
+            field.kind == "checkbox" and not field.options and bool_value(value) is None
+            and normalize_text(value) not in {"check", "checked", "on", "agree", "accept", "uncheck", "unchecked", "off"}
+            and normalize_text(value) not in normalize_text(str(field.label or ""))
+        ):
+            print(f"      [SHAPE] tek onay kutusu işaret alır, {value[:30]!r} değil: {str(field.label or '')[:60]}")
             return False
         semantic = self._semantic_profile_kind(field)
         low = normalize_text(value)
