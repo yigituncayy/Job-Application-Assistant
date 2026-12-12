@@ -1698,6 +1698,12 @@ class DropdownMixin(FormEngineConstants):
             head = re.split(r"\s+[–—-]\s+|:\s+|,\s+|\s+\(", str(item), maxsplit=1)[0].strip()
             if len(head) >= 3 and head != item and head not in terms:
                 terms.append(head)
+        # A SCHOOL IS LISTED IN ITS OWN LANGUAGE. Infosys answers "Anadolu
+        # University" with "No results found" and "Anadolu" with "Anadolu
+        # Üniversitesi" (2026-12-12). The row is still picked by the full name.
+        school = re.fullmatch(r"(?i)\s*(.{4,60}?)\s+(?:university|üniversitesi|universitesi)\s*", str(answer or ""))
+        if school and school.group(1) not in terms:
+            terms.append(school.group(1))
 
         # THE LIST THE OPTION READ LEFT OPEN IS ANSWERED AS IT IS.
         # Clicking an open picker closes it (react-select, MUI): the row read a
