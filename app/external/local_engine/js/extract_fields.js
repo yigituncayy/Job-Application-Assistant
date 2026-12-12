@@ -3575,8 +3575,22 @@
                     }
                   }
                 }
-                const label = faceLabel || apiLabel
+                let label = faceLabel || apiLabel
                   || ((dataLabel && dataLabel.length <= 300 && (!found || machineName || !explicitOwn)) ? dataLabel : found);
+                // A LONE BOX CALLED "YES" IS NAMED BY ITS QUESTION. Cpl asks "I
+                // agree to Cpl's Privacy Policy ... *" over one tick reading
+                // "Yes"; named "Yes" it was nobody's question and Submit was
+                // refused three times (2026-12-12).
+                if (type === 'checkbox' && /^(yes|true|evet|ja|oui|s[ií]|sim|tak|ano|da|kyllä|igen)\s*\*?$/i.test(clean(label))) {
+                  for (let up = node.parentElement, d = 0; up && d < 5; d += 1, up = up.parentElement) {
+                    if ([...up.querySelectorAll('input:not([type=hidden]),select,textarea,[role=checkbox],[role=radio],[role=combobox]')].some(x => x !== node)) break;
+                    const asked = [...up.querySelectorAll('label,legend,[class*="label" i],[class*="question" i]')]
+                      .filter(x => !x.contains(node))
+                      .map(x => clean(x.innerText || x.textContent || ''))
+                      .find(t => t.length >= 8 && t.length <= 900 && t !== clean(label));
+                    if (asked) { label = asked; break; }
+                  }
+                }
                 const containerText = clean(container?.innerText);
                 const preliminaryError = errorFor(node, container);
                 const numericErrorRx = /(number|numeric|decimal|digit|greater than|more than|numero|nombre|zahl|getal|cijfer|maggiore di|superior a|meer dan|groesser als)/i;
