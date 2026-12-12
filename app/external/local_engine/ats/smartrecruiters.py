@@ -313,6 +313,7 @@ class SmartRecruitersAdapter(GenericAdapter):
         """
         drafts = self._open_drafts()
         if not drafts:
+            self._delete_surplus_education()
             return
         for draft in drafts:
             # A DEGREE HE DOES NOT HAVE IS CANCELLED, NOT SAVED. The parser
@@ -326,6 +327,7 @@ class SmartRecruitersAdapter(GenericAdapter):
                     print("      [SMARTRECRUITERS] kayıtta olmayan eğitim taslağı iptal edildi")
                     self.form._invalidate_dom_generation("smartrecruiters surplus education cancelled")
                     self.mark_progress()
+                    self._delete_surplus_education()
                     continue
             if not int(draft.get("filled") or 0):
                 if self._click_history_button(draft.get("section", ""), r"^cancel\b"):
@@ -352,6 +354,69 @@ class SmartRecruitersAdapter(GenericAdapter):
         schools = [normalize_text(self.form._record_name("education", r) or "")
                    for r in self.form._history_records("education")]
         return bool(saved and schools) and all(school and school in saved for school in schools)
+
+    _EDUCATION_CARDS = r"""
+        (arg) => {
+          const NS = window.__EAA;
+          const cards = NS.deepQueryAll('oc-education-entry');
+          const say = (card, name) => NS.deepQueryWithin(card, `[data-test="education-entry-${name}"]`)
+            .map(p => String(p.textContent || '').replace(/\s+/g, ' ').trim()).join(' ');
+          if (!arg || arg.index === undefined) {
+            return cards.map(card => ({ school: say(card, 'institution'), major: say(card, 'major') + ' ' + say(card, 'degree') }));
+          }
+          const card = cards[arg.index];
+          const bin = card && NS.deepQueryWithin(card, 'button')
+            .find(b => /^delete\b/i.test((b.getAttribute('aria-label') || NS.actionText(b) || '').trim()));
+          const host = bin || (card && NS.deepQueryWithin(card, '[data-test="education-entry-delete"]')[0]);
+          if (!host) return false;
+          host.scrollIntoView({ block: 'center' });
+          host.click();
+          return true;
+        }
+    """
+
+    def _surplus_education_index(self) -> int:
+        """First saved card that is no degree on record, -1 when none is.
+
+        Only once every recorded degree has a card of its own: a card the
+        parser spelled differently is kept, never deleted on a guess.
+        """
+        cards = list(eval_deep(self.page, self._EDUCATION_CARDS, {}, default=[]) or [])
+        claimed: set[int] = set()
+        for record in self.form._history_records("education"):
+            school = normalize_text(str(record.get("school") or ""))
+            major = normalize_text(str(record.get("major") or record.get("field") or ""))
+            rows = [i for i, card in enumerate(cards)
+                    if i not in claimed and school and school in normalize_text(str(card.get("school") or ""))]
+            if not rows:
+                return -1
+            claimed.add(next((i for i in rows if major and major in normalize_text(str(cards[i].get("major") or ""))), rows[0]))
+        if not claimed:
+            return -1
+        return next((i for i in range(len(cards)) if i not in claimed), -1)
+
+    def _delete_surplus_education(self) -> None:
+        """Cancel leaves the parser's card behind it; its own bin removes it.
+
+        Ubisoft, 2026-12-12: "Research Office CRM" with no institution stayed
+        saved after Cancel and Next refused the step three times.
+        """
+        try:
+            for _ in range(4):
+                index = self._surplus_education_index()
+                if index < 0:
+                    return
+                if not eval_deep(self.page, self._EDUCATION_CARDS, {"index": index}, default=False):
+                    return
+                self.page.wait_for_timeout(500)
+                self._confirm_dialog()
+                self.page.wait_for_timeout(800)
+                print("      [SMARTRECRUITERS] kayıtta olmayan eğitim kartı silindi")
+                obs.event("smartrecruiters.surplus_education_deleted")
+                self.form._invalidate_dom_generation("smartrecruiters surplus education deleted")
+                self.mark_progress()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_delete_surplus_education")
 
     def _open_drafts(self) -> list[dict]:
         try:
