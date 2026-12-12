@@ -163,6 +163,7 @@ def _never_raise_window() -> None:
             if foreground_mode():
                 _restore_window(self)
                 return real(self)
+            ensure_drawn(self)
             return None
 
         _quiet.__eaa_quiet__ = True  # type: ignore[attr-defined]
@@ -357,6 +358,63 @@ def _choose_debug_port(preferred: int) -> tuple[int, bool]:
 TAB_MOVER_DIR = Path(__file__).resolve().parent / "browser_ext" / "tab_mover"
 #: Fixed by the "key" in its manifest.json.
 TAB_MOVER_ID = "nnhoknheekaenaojceeafgiplkacnond"
+
+
+# A tab that is not selected still gets about one frame a second: three in a row
+# tell the two apart.
+_DRAWN_JS = """() => new Promise(done => {
+  let n = 0; const tick = () => (++n >= 3 ? done(true) : requestAnimationFrame(tick));
+  requestAnimationFrame(tick); setTimeout(() => done(false), 600);
+})"""
+_DRAW_RETRY_AT = 0.0
+#: The tab selected last. A NEW background tab draws for its first seconds, so
+#: frames alone do not prove it is selected.
+_DRAWN_PAGE: Any = None
+
+
+def ensure_drawn(page: Any) -> bool:
+    """Make the working tab the SELECTED tab of its window (mode 3).
+
+    The launch flags keep a covered WINDOW drawing; a tab that is not selected
+    gets no frames at all. Every click then waits for "stable", every
+    screenshot times out: the same 15 Workday lists took 4 s each in the run
+    and 0.4 s with the tab selected (Centric, 2026-12-12). The extension
+    selects the tab without focusing or raising the window, so nothing comes
+    over what the user is doing.
+    """
+    global _DRAW_RETRY_AT, _DRAWN_PAGE
+    if foreground_mode() or time.monotonic() < _DRAW_RETRY_AT:
+        return False
+    helper = None
+    try:
+        url = str(page.url or "")
+        if page.is_closed() or not page_answers(page):
+            return False
+        if page is _DRAWN_PAGE and page.evaluate(_DRAWN_JS):
+            return True
+        if not url.startswith("http"):
+            return False
+        helper = background_page(page.context)
+        helper.goto(f"chrome-extension://{TAB_MOVER_ID}/mover.html", timeout=5_000)
+        answer = str(helper.evaluate("u => globalThis.eaaShowTab ? globalThis.eaaShowTab(u) : 'no-extension'", url))
+        helper.close()
+        helper = None
+        drawn = answer == "shown" and bool(page.evaluate(_DRAWN_JS))
+        _DRAWN_PAGE = page if drawn else None
+        obs.event("browser.tab_selected", result=answer, drawn=drawn, url=url[:160])
+        if not drawn:  # a minimised window or no extension: asking again costs time
+            _DRAW_RETRY_AT = time.monotonic() + 60.0
+        return drawn
+    except Exception as exc:  # noqa: BLE001 - an undrawn tab is slow, not broken
+        obs.swallowed(exc, "ensure_drawn")
+        _DRAW_RETRY_AT = time.monotonic() + 60.0
+        return False
+    finally:
+        if helper is not None:
+            try:
+                helper.close()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "ensure_drawn.close")
 
 
 def move_to_captcha_window(page: Any) -> str:

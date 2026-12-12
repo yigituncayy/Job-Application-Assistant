@@ -323,7 +323,22 @@ def _held_languages_only(engine: FormEngine, field: DetectedField, answer: str) 
     # A single-language row holds ONE record; the held list is not its answer.
     if not getattr(field, "multiple", False) and field.kind in {"select", "combobox", "radio"}:
         return ""
-    keep = [o for o in lang_rows if lang_of(o) in held]
+    # ONE ROW PER LANGUAGE. DLL's 400-row list ticked "English, Old", "Creoles
+    # and pidgins, English based" and every English region with it (2026-12-08).
+    def row_rank(text: str, name: str) -> int:
+        said = normalize_text(text)
+        if said == name:
+            return 0
+        if re.search(r"\b(?:old|middle|ancient|creoles?|pidgins?|based|ottoman|low|swiss|sign)\b", said):
+            return 9
+        if re.match(rf"{name}\b", said):
+            return 1 if re.search(r"united kingdom|\buk\b|germany|turkey|turkiye", said) else 2
+        return 3
+    keep = []
+    for name in sorted(held, key=_LANGUAGE_NAMES.index):
+        rows = sorted((row_rank(o, name), i, o) for i, o in enumerate(lang_rows) if lang_of(o) == name)
+        if rows and rows[0][0] < 9:
+            keep.append(rows[0][2])
     if not keep:
         other = next((o for o in options if re.fullmatch(r"(?i)\s*other\b.*", o)), "")
         keep = [other] if other and field.kind in {"checkbox_group", "checkbox", "select", "combobox"} else []
@@ -1126,6 +1141,25 @@ def misplaced_bare_answer(label: str, kind: str, options: list | None, answer: s
     )
 
 
+def _bare_yes_as_sentence(label: str, answer: str) -> str:
+    """The true Yes, written the way a text box asks for it; "" when not ours.
+
+    360T: "I acknowledge that I apply for an onsite position." and DTN:
+    "Please provide sponsorship requirements either currently or in the
+    future:" were both answered Yes, refused as a bare word, and never
+    written -- both applications stopped there (2026-12-07/08).
+    """
+    if not is_affirmative_answer(answer):
+        return ""
+    own = re.sub(r"\s+", " ", re.sub(r"[\s*:]+$", "", str(label or ""))).strip()
+    if re.match(r"(?i)I (?:hereby )?(?:acknowledge|confirm|understand|agree|accept|am aware|certify)\b", own) and len(own) <= 300:
+        return f"Yes, {own.rstrip('.')}."
+    if re.search(r"(?i)\bsponsorship (?:requirements?|needs?|status|details?)\b", own):
+        return ("I am a Turkish citizen living in Istanbul, so I require visa sponsorship / a work permit "
+                "from the employer, both now and in the future.")
+    return ""
+
+
 def pre_submit_truth_sweep(engine: FormEngine) -> list[str]:
     """Re-read the finished form and hold every answer to the same gates.
 
@@ -1155,6 +1189,9 @@ def pre_submit_truth_sweep(engine: FormEngine) -> list[str]:
             if bare and not fix and not field.options and re.search(r"(?i)\(\s*if\b|\bif (?:applicable|current|previous|yes|any)\b", str(field.label or "")) \
                     and normalize_text(answer) in {"no", "none", "nein", "non", "nee", "hayir"}:
                 fix, why = "N/A", "koşullu kutu uygulanmıyor -> N/A"
+            if bare and not fix:
+                fix = _bare_yes_as_sentence(str(field.label or ""), answer)
+                why = why or "çıplak cevap cümleyle yazılıyor"
             if not why and not bare and not junk:
                 continue
             label = str(field.label or "")[:70]
@@ -3085,6 +3122,11 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             engine._mark_deliberate_blank(selected_field)
         engine._deferred_operations.add(engine._operation_key(selected_field))
         return None
+    if misplaced_bare_answer(own_label, str(selected_field.kind or ""), list(selected_field.options or []), str(answer)):
+        sentence = _bare_yes_as_sentence(own_label, str(answer))
+        if sentence:
+            print(f"      [SHAPE-GUARD] {own_label[:60]}: çıplak '{answer}' cümleyle yazılıyor")
+            answer = sentence
     if misplaced_bare_answer(own_label, str(selected_field.kind or ""), list(selected_field.options or []), str(answer)):
         print(f"      [SHAPE-GUARD] {own_label[:60]}: serbest metin kutusuna çıplak '{answer}' yazılmayacak")
         # A REFUSED ANSWER IS DECIDED ONCE. Unmarked, the ordered pass asked

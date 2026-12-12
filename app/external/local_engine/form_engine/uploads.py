@@ -1393,7 +1393,7 @@ class FileUploadMixin(FormEngineConstants):
                         obs.swallowed(_obs_exc, "_upload_into_shared_dropzone.restore")
                     return False
                 print(f"      [DOCUMENTS-FIRST] ortak belge alanı: {document.name}")
-                obs.event("file.shared_dropzone_upload", slot="cover", name=document.name)
+                obs.event("file.shared_dropzone_upload", slot="cover", document=document.name)
                 self._invalidate_dom_generation("shared dropzone upload")
                 return True
         return False
