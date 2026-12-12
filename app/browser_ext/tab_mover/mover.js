@@ -19,6 +19,14 @@ async function focusWork(except) {
   if (work && !work.focused && wins.some(w => w.focused)) await chrome.windows.update(work.id, {focused: true});
 }
 
+// Selects a tab INSIDE its own window; the window is neither focused nor raised.
+globalThis.eaaShowTab = async (url) => {
+  const tabs = (await chrome.tabs.query({})).filter(t => bare(t.url) === bare(url) || bare(t.pendingUrl) === bare(url));
+  if (!tabs.length) return 'no-tab';
+  await chrome.tabs.update(tabs[tabs.length - 1].id, {active: true});
+  return 'shown';
+};
+
 globalThis.eaaMoveToCaptchaWindow = async (url) => {
   const tabs = (await chrome.tabs.query({})).filter(t => bare(t.url) === bare(url) || bare(t.pendingUrl) === bare(url));
   if (!tabs.length) return 'no-tab';

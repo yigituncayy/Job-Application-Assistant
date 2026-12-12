@@ -656,13 +656,37 @@ class ATSAdapter(ABC):
         # page left banners over the form; accepting closes every one.
         if click_selector(accept_selectors):
             return
+        # A DIALOG THAT CALLS ITSELF THE COOKIE DIALOG, IN ANY LANGUAGE.
+        # Recruitee's says "Agree to all"; unlisted, it lay over Xebia's and
+        # DeepHealth's phone box and every click timed out (2026-12-08).
+        try:
+            dialog = self.page.locator(
+                '[role="dialog"][aria-labelledby*="cookie" i], [role="dialog"][id*="cookie" i], '
+                '[role="dialog"][aria-label*="cookie" i]'
+            ).first
+            if dialog.count() and dialog.is_visible():
+                buttons = dialog.locator("button, [role=button]")
+                for index in range(min(buttons.count(), 12)):
+                    button = buttons.nth(index)
+                    if button.is_visible() and re.search(
+                        r"(?i)\b(?:all|alle[mns]?|alles|tout|tous|toutes|tutt[ioe]|todo|todas|todos|tudo|wszystk\w+|"
+                        r"alla|kaikki|v[sš]e\w*|t[uü]m\w*|[oö]sszes\w*|toate)\b", button.inner_text(timeout=800) or "",
+                    ) and not re.search(
+                        r"(?i)reject|declin|refus|ablehn|weiger|rifiut|rechaz|recus|odrzu|avvis|afvis|odm[ií]t|reddet|deny",
+                        button.inner_text(timeout=800) or "",
+                    ):
+                        safe_click(button, timeout=3_000)
+                        self.page.wait_for_timeout(300)
+                        return
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "handle_cookie_banner.dialog")
         accept_first = find_clickable(
             self.page,
             (
                 r"^accept all(?: cookies)?$", r"^allow all(?: cookies)?$", r"^accept(?: cookies)?$",
                 # CCM19 (EOS, softgarden): SAVE / DECLINE / ACCEPT EVERYTHING.
                 r"^accept everything$", r"^allow everything$", r"^alles akzeptieren$",
-                r"^allow(?: cookies)?$", r"^i accept$", r"^i agree$", r"^agree$", r"^got it$",
+                r"^allow(?: cookies)?$", r"^agree to all(?: cookies)?$", r"^i accept$", r"^i agree$", r"^agree$", r"^got it$",
                 r"^alle akzeptieren$", r"^akzeptieren$", r"^zustimmen$",
                 r"^alle cookies (?:akzeptieren|zulassen|erlauben)$", r"^tout accepter$", r"^accepter$",
                 r"^j'accepte$", r"^accetta(?: tutt[io])?$", r"^aceptar(?: todo| todas)?$",

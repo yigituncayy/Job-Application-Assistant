@@ -422,7 +422,7 @@ class WorkdayAdapter(GenericAdapter):
                     if self.page.locator(self._DOCUMENT_DONE).count() > before:
                         break
                 print(f"      [WORKDAY] belge yüklendi ({slot}): {path.name}")
-                obs.event("workday.document_uploaded", slot=slot, name=path.name)
+                obs.event("workday.document_uploaded", slot=slot, document=path.name)
                 names += " " + path.name.casefold()
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_upload_workday_documents.set")
@@ -447,7 +447,7 @@ class WorkdayAdapter(GenericAdapter):
                     self.page.locator(self._DOCUMENT_INPUT).nth(index).set_input_files(str(path), timeout=5_000)
                     self.page.wait_for_timeout(2_500)
                     print(f"      [WORKDAY] belge yüklendi (zorunlu ek): {path.name}")
-                    obs.event("workday.document_uploaded", slot="required_attachment", name=path.name)
+                    obs.event("workday.document_uploaded", slot="required_attachment", document=path.name)
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_upload_workday_documents.required_extra")
 

@@ -1266,7 +1266,10 @@ class DropdownMixin(FormEngineConstants):
             self.page.wait_for_timeout(120)
             return True
         try:
-            row.click(timeout=2_000)
+            # A row with no box of its own (SmartRecruiters' spl-select-option
+            # is display:contents, drawn in its shadow root) never becomes
+            # "visible": the wait cost 2 s on every list (2026-12-12).
+            row.click(timeout=2_000 if row.is_visible() else 1)
             clicked = True
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_click_marked_option_row.pointer")

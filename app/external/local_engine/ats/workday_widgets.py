@@ -25,6 +25,7 @@ reports what it committed so the caller can leave those alone.
 from __future__ import annotations
 
 import re
+import time
 
 from playwright.sync_api import Page
 
@@ -263,6 +264,10 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), c
     targets = {_norm(choice) for choice in choices}
     if not choices or not _await_control(page, selector, what="listbox button"):
         return False
+    began = time.monotonic()
+    marks: dict[str, int] = {}
+    def mark(name: str) -> None:
+        marks[name] = int((time.monotonic() - began) * 1000)
     try:
         button = page.locator(selector).first
         if _norm(button.inner_text(timeout=1_500)) in targets:
@@ -276,7 +281,9 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), c
     # while the previous list was still closing read and clicked the old
     # list's rows: Magna's Turkish row got "Basic", English "Fluent" and the
     # wrong row was ticked. aria-controls names the list this button opened.
+    mark("open_ms")
     scope = _own_popup(page, button)
+    mark("popup_ms")
 
     row = ""
     deadline = _POPUP_TIMEOUT_MS
@@ -318,8 +325,10 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), c
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "workday_widgets.listbox_escape")
         return False
+    mark("row_ms")
     if not _click_row(page, row, scope):
         return False
+    mark("clicked_ms")
     try:
         committed = _norm(page.locator(selector).first.inner_text(timeout=1_500))
     except Exception:
@@ -329,7 +338,7 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), c
     obs.event(
         "workday.listbox_committed" if ok else "workday.listbox_refused",
         level="INFO" if ok else "WARNING",
-        selector=selector, wanted=str(wanted)[:40], now=committed[:40],
+        selector=selector, wanted=str(wanted)[:40], now=committed[:40], **marks,
     )
     return ok
 

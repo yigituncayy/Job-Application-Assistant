@@ -440,6 +440,18 @@ def answer_claims_unheld_citizenship(
     # Ja on "Verfuegbar fuer mehr als 50% der Arbeitszeit in Muenchen?".
     if not _contains_any(normalize_text(label), _CITIZENSHIP_CONFIRM_SHAPES):
         return False
+    # "DO YOU HAVE ..." POINTS BACK ONLY WHEN IT NAMES NOTHING OF ITS OWN.
+    # LiveEO's "Do you have in-depth knowledge of AWS services" borrowed the
+    # citizenship line of another question on the page, and the true Yes was
+    # refused until the job was dropped (2026-12-07).
+    if not re.search(
+        r"\b(?:requirement\w*|this|these|that|it|above|following|qualify|apply|applies|confirm\w*|citizen\w*|"
+        r"passport\w*|national\w*|status|permit\w*|visa\w*|right\w*|authori\w*|eligib\w*|legal\w*|"
+        r"voraussetz\w*|anforder\w*|erford\w*|vorausgesetzt|dies\w*|staats\w*|pass|"
+        r"dit|deze|eis\w*|exigenc\w*|ces?|cette|sart\w*|bu|vatandas\w*|pasaport\w*)\b",
+        normalize_text(label),
+    ):
+        return False
     both = f"{label} {str(context or '')[:600]}"
     context_required = required_citizenship_tokens(both)
     if not context_required or citizenship_meets_requirement(context_required, citizenship):

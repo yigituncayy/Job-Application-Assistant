@@ -197,6 +197,8 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         print("[SUBMIT-VERIFY] AI submitted hint ignored; success evidence yok.")
 
     print(f"    {adapter.name} adım {step}: {adapter.page.url}")
+    from app.browser import ensure_drawn
+    ensure_drawn(adapter.page)
     # A POSTING THAT SENDS YOU TO THE JOB LIST IS GONE. emagine redirected
     # /jobs/182434/... to /jobs/all; the supervisor called the list an
     # application form and typed the answers into its search filter

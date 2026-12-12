@@ -662,7 +662,7 @@ _MAIL_WORD_RE = re.compile(r"\be[\s-]?mail|\bmailbox\b|\binbox\b|\be[\s-]?posta"
 #: account, a registration, an address.
 _MAIL_NOUN = r"(?:e[^a-z0-9]{0,2}mail|mail|posta|correo|courriel|e[^a-z0-9]{0,2}post)"
 _SENT_VERB = (
-    r"(?:sent|gesendet|geschickt|zugesandt|envoye|envoyee|enviado|enviada|inviato|inviata"
+    r"\b(?:sent|gesendet|geschickt|zugesandt|envoye|envoyee|enviado|enviada|inviato|inviata"
     r"|verzonden|verstuurd|gonderildi|gonderdik|yollandi|skickat|sendt|wyslano|odeslan)"
 )
 _MAIL_WAS_SENT_RE = re.compile(
@@ -693,10 +693,14 @@ _VERIFY_THE_ACCOUNT_RE = re.compile(
 
 def _account_verification_page(normalized: str) -> bool:
     """Told to verify an account, and told a mail was sent: a mailed link."""
-    return bool(
-        _MAIL_WAS_SENT_RE.search(normalized)
-        and _VERIFY_THE_ACCOUNT_RE.search(normalized)
-    )
+    # THE TWO HALVES ARE ONE MESSAGE. Centric's Workday terms say "conSENT to
+    # receive emails" and, 3,000 characters earlier, "confirm your registration
+    # for an event": a logged-in step 4 waited 65 s for a mail and the job ran
+    # out of time (2026-12-12). A wall says both in the same few lines.
+    for sent in _MAIL_WAS_SENT_RE.finditer(normalized):
+        if _VERIFY_THE_ACCOUNT_RE.search(normalized[max(0, sent.start() - 300): sent.end() + 300]):
+            return True
+    return False
 
 
 def classify_security_challenge_text(text: str, *, active_captcha: bool = False) -> str | None:
@@ -947,6 +951,12 @@ def rendered_body_text(scope: Page | Frame) -> str:
 
 
 def _compute_security_challenge(page: Page) -> str | None:
+    # THE ADDRESS SAYS IT IN EVERY LANGUAGE. Teamtailor ends on
+    # ".../applications/email_verification_needed"; Artea's page is Lithuanian,
+    # no marker matched and five applications were left unconfirmed (2026-12-12).
+    if re.search(r"/(?:email[_-]verification[_-]needed|verify[_-]your[_-]email|check[_-]your[_-]email)(?:[/?#]|$)",
+                 str(page.url or ""), re.I):
+        return "email_verification"
     solved = _captcha_solution_present(page)
     active = _active_captcha_dom(page) and not solved
     # Read the visible text of both the top page and child frames.  Some drag

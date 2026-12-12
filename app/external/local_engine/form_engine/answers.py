@@ -1130,7 +1130,9 @@ class AnswerSelectionMixin(FormEngineConstants):
     @staticmethod
     def _semantic_profile_kind(field: DetectedField) -> str:
         """Profile firewall, with the control's own shape as the last word."""
-        if str(field.kind or "") == "file":
+        # A LONE TICK BOX IS NO ADDRESS LINE: "By clicking here, I STATE that I
+        # have read..." was the State box and got "Istanbul" (Centric, 2026-12-12).
+        if str(field.kind or "") in {"file", "checkbox"}:
             return ""
         semantic = AnswerSelectionMixin._semantic_profile_kind_by_label(field)
         if not semantic:
@@ -1394,7 +1396,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         # gender?" was given the applicant's province, "Istanbul".
         # "Immigration status in selected country/region" (Amazon) is a status.
         if re.search(r"(^|\b)(state|province|region)(\b|$)", label) and not re.search(
-            r"\b(please state|state (your|the|whether|if|which|why|how|any|what|in|on|a))\b", label
+            r"\b(please state|(?:i|we|hereby) state|state (your|the|whether|if|which|why|how|any|what|in|on|a))\b", label
         ) and not re.search(r"\b(status|immigration|visa|permit|authori[sz]\w*|sponsor\w*|citizenship)\b", label) \
                 and not re.search(
                     # "Kraj/region" is Polish for Country/region (Allegro): read

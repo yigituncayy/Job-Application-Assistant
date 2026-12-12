@@ -343,7 +343,8 @@ def resolve(
 
     if intent in {"LOCATION", "CURRENT_LOCATION", "PREFERRED_LOCATION"}:
         city = str(_fact(facts, applicant, "city") or "").strip()
-        role_location = str(job.get("location") or "").strip()
+        # "Porto, Portugal (Hybrid)": the bracket is LinkedIn's work mode, not a place.
+        role_location = re.sub(r"\s*\((?:hybrid|remote|on-?site)\)\s*$", "", str(job.get("location") or ""), flags=re.I).strip()
         preferred = role_location if intent == "PREFERRED_LOCATION" and role_location else city
         value = preferred or city
         if not value:
