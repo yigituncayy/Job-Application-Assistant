@@ -242,6 +242,13 @@ def resolve(
             currency_requested = True
             per = {"annual": "per year", "monthly": "per month", "hourly": "per hour"}.get(period, "")
             formatted = f"{amount} {currency} gross {per}".strip()
+        # "(please specify if the salary level is on a monthly or hourly
+        # basis)" got a bare "46000 DKK" (Terma, 2026-12-12).
+        elif re.search(r"\b(?:specify|indicate|state|mention)\b[^?]{0,60}\b(?:hourly|monthly|yearly|annual\w*|annum|hour|month|year)\s+or\s+"
+                       r"(?:per\s+|an?\s+)?(?:hourly|monthly|yearly|annual\w*|annum|hour|month|year)\b", q):
+            currency_requested = True
+            per = {"annual": "per year", "monthly": "per month", "hourly": "per hour"}.get(period, "")
+            formatted = f"{amount} {currency} {per}".strip()
         if str(kind or "").casefold() == "textarea":
             currency_requested = True
             per = {"annual": "per year", "monthly": "per month", "hourly": "per hour"}.get(period, "")
