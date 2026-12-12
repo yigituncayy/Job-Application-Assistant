@@ -648,7 +648,7 @@ class FileUploadMixin(FormEngineConstants):
     _ATTACHMENT_SLOT_RX = {
         "resume": r"(resume|curriculum vitae|lebenslauf|ozgecmis|ozgecmis|\bcv\b)",
         "cover": r"(cover letter|covering letter|motivation letter|anschreiben|motivationsschreiben|bewerbungsschreiben|sollicitatiebrief|"
-                 r"lettre de motivation|on yaz)",
+                 r"lettre de motivation|on yaz|(upload|attach|add) (your |a )?motivation\b)",
         # The cover letter's home on a form that has no slot named for it:
         # Karwendel's SuccessFactors page offers "Lebenslauf hochladen" and
         # "Zusätzliche Dokumente anhängen", nothing else.
@@ -745,6 +745,12 @@ class FileUploadMixin(FormEngineConstants):
                     if(el.matches('input,select,textarea,label')) continue;
                     const own=named(el);
                     if(own.length>160) continue;
+                    // A NAMELESS ICON THAT CLOSES IS NOT THE "+". Eneco's form
+                    // panel has <div class="close-form" onclick="toggleForm()">:
+                    // taken for the CV card's icon, it folded the whole form
+                    // away before the real button was tried (2026-12-12).
+                    if((!own || /^[x×✕✖]$/i.test(own)) && /(^|[^a-z])(close|dismiss|cancel|collapse|schlie(ss|ß)en|sluiten|fermer|cerrar|kapat)([^a-z]|$)/i.test(
+                        [el.getAttribute('class'),el.id,el.getAttribute('data-testid'),el.getAttribute('data-action'),el.getAttribute('onclick')].filter(Boolean).join(' '))) continue;
                     // THE CARD ALREADY HOLDS THIS FILE. "Resume Edit document
                     // Candidate_CV.pdf" was uploaded again on every pass;
                     // SuccessFactors parsed it again and emptied the whole
