@@ -2020,6 +2020,11 @@ class AccountFlowManager:
             return [host] if host else []
         take = 3 if len(labels) >= 3 and labels[-2] in self._PUBLIC_SECOND_LEVEL else 2
         registrable = ".".join(labels[-take:])
+        # EVERY EMPLOYER IS A SUBDOMAIN HERE. teamtailor.com also holds the
+        # vendor's site and every other employer's confirm link: EveryMatrix's
+        # wait opened another job's mail two seconds after its own submit.
+        if registrable == "teamtailor.com":
+            return [host]
         return [host] if registrable == host else [host, registrable]
 
     #: How far back the activation mail may be when the page is FOUND on a
@@ -2539,7 +2544,11 @@ class AccountFlowManager:
                 r"|(?:compl[ée]ter|confirmer|finaliser)\s+(?:la\s+|ma\s+|votre\s+)?candidature"
                 r"|sollicitatie\s+(?:voltooien|afronden|bevestigen)"
                 r"|ba[sş]vuruyu\s+tamamla)\s*$", re.I)
-            done = self.page.get_by_role("button", name=finish_rx)
+            # Teamtailor's own link, whatever the page's language (Lithuanian,
+            # Finnish and Portuguese captions were never pressed).
+            done = self.page.locator('a[href*="/applications/verify_email/"]')
+            if not done.count():
+                done = self.page.get_by_role("button", name=finish_rx)
             if not done.count():
                 done = self.page.get_by_role("link", name=finish_rx)
             if done.count() and done.first.is_visible():

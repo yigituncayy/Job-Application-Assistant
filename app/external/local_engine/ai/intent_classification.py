@@ -71,6 +71,13 @@ def classify_intent(
         intent = _classify_intent_cached(key)
     except TypeError:  # unhashable input: classify without the cache
         intent = _classify_intent(label, context, kind=kind, options=options)
+    # "I AGREE TO SHARE MY GENDER DATA" IS A CONSENT, NOT A GENDER. Ubisoft's
+    # required tick box was given "Male" and the application stopped
+    # (2026-12-12). The verb that opens the sentence decides, not its topic.
+    if intent == "VOLUNTARY_DEMOGRAPHICS" and not options and str(kind or "").casefold() in {"", "checkbox"} \
+            and re.match(r"(?i)[\s*]*(?:yes,?\s+)?i (?:hereby )?(?:agree|consent|accept|authori[sz]e|allow|give (?:my )?consent)\b.{0,160}\b(?:data|information|responses|answers)\b",
+                         str(label or "")):
+        return "APPLICATION_PRIVACY_CONSENT"
     # A PARSED SKILL ROW'S "TYPE" (Cornerstone: "Skill - Advanced /
     # Intermediate / Beginner / Certification / License"). medmix parsed the
     # CV into 130 rows; one model call each would never finish (2026-11-22).
