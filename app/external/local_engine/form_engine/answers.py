@@ -159,6 +159,17 @@ class AnswerSelectionMixin(FormEngineConstants):
     def _should_correct_prefilled_uncached(self, field: DetectedField) -> bool:
         if not field.answered or field.kind in {"file", "password", "checkbox_group"}:
             return False
+        # THE SUBMIT GATE REFUSES THIS VALUE, SO IT IS REWRITTEN HERE. The gate
+        # (hard_gate) stopped Cpl on "Yes, I am an Irish citizen" while this
+        # check called the same row answered; one reader for both.
+        if field.kind in {"select", "combobox", "radio"} and str(field.value or "").strip():
+            try:
+                from .answer_selection import _false_legal_claim
+                if _false_legal_claim(self, field, str(field.value)):
+                    print(f"      [LEGAL] sayfadaki '{str(field.value)[:50]}' doğru değil; yeniden cevaplanıyor: {str(field.label or '')[:60]}")
+                    return True
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "prefill.false_legal")
         # A REMEMBERED ANSWER THE RECORD DENIES. Microsoft's profile keeps the
         # last application's answers; "Have you ever worked with Microsoft as
         # ... intern, vendor ...?" came back prefilled Yes (2026-10-28).
