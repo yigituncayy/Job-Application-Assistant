@@ -836,11 +836,19 @@ class FormFillMixin(FormEngineConstants):
                 same_writes[(page_key, same_key)] = count + 1
                 continue
             same_writes[(page_key, same_key)] = count + 1
+            write_started = time.monotonic()
             written = write_answer(
                 self, AnswerDecision(field, str(answer), chosen_meta, chosen_from_ai),
                 ignored_optional,
             )
             clock.mark("write")
+            # A SLOW TEXT WRITE ASKS WHETHER THE TAB IS STILL THE SELECTED ONE.
+            # It is selected once per step; another tab brought forward after
+            # that leaves about a frame a second, and UpCloud's "Yigit" took
+            # 3.4 s, its cover letter timed out twice (2026-12-12).
+            if field.kind != "file" and time.monotonic() - write_started > 2.5:
+                from app.browser import ensure_drawn
+                ensure_drawn(self.page)
             if written is None:
                 continue
             field, answer = written.field, written.answer
