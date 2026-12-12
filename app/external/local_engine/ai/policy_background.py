@@ -305,6 +305,17 @@ def resolve(
         # years, so the floor is applied to the REPORTED figure and to the
         # threshold comparison alike, keeping both consistent.
         years = max(years, MIN_REPORTED_EXPERIENCE_YEARS)
+        # ANOTHER TRADE IS NOT HIS THREE YEARS. CBRE's "How many years ... in a
+        # reception, concierge, workplace experience ... environment?" went out
+        # as "3-4 years" right after "No" to having done such work
+        # (2026-12-12). The floor is for IT; a trade with no record is 0.
+        if not matched and re.search(
+            r"\b(?:receptionist|reception|front of house|concierge|hospitality|housekeeping|waiter|waitress|barista|chef de|"
+            r"cashier|retail sales|nurse|nursing|caregiver|teacher|teaching|accountant|bookkeeping|payroll processing|"
+            r"truck driver|forklift|warehouse|welding|welder|plumbing|carpentry|real estate|paralegal|event planning)\b", q
+        ) and not re.search(
+            r"\b(?:it|ict|system\w*|software|network\w*|infrastructure|server\w*|technical|technology|helpdesk|desk support|cloud|devops)\b", q):
+            years, grounding = 0.0, ["work_experience"]
         # A RANGE LIST ("Weniger als 1 Jahr / 1-2 Jahre / 2-5 Jahre", "1-3
         # years / 3-5 years") is answered with the band holding the figure.
         # A number typed at a select never lands; both languages went to the
