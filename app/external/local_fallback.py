@@ -3542,6 +3542,7 @@ class LocalFallbackProcessor:
             external_url=final_url,
             ats_name=str(row["ats"] or "generic"),
         )
+        job.posting_url = final_url
         provider = getattr(self, "search_location_provider", None)
         if callable(provider):
             try:
@@ -3879,10 +3880,26 @@ class LocalFallbackProcessor:
                         if new_url.startswith(("http://", "https://")):
                             job.external_url = new_url
                             job.ats_name = detect_ats(new_url)
+                            # AN ADDRESS WITHOUT THE JOB IN IT IS NOT STORED.
+                            # SuccessFactors' Apply POSTs the job to
+                            # "careers?company=X"; opened by address that page
+                            # is an error. 485 jobs kept it as their link and
+                            # every retry began on a dead page (2026-12-12).
+                            keep = final_url if (
+                                re.search(r"(?i)(?:successfactors|sapsf)\.[a-z.]+/careers?\?", new_url)
+                                and not re.search(r"(?i)career_job_req_id=|jobid=", new_url)
+                                and not re.search(r"(?i)(?:successfactors|sapsf)\.", str(final_url or ""))
+                                and "linkedin.com" not in str(final_url or "")
+                            ) else new_url
+                            # ...nor is the ATS vendor's own website.
+                            if re.match(r"(?i)https?://(?:www\.)?(?:sap|successfactors|workday|oracle|icims|greenhouse|lever"
+                                        r"|smartrecruiters|personio|teamtailor)\.(?:com|io|de)/", new_url) and final_url:
+                                keep = final_url
+                            job.posting_url = keep
                             self.tracking_db.set_resolution(
                                 job_id,
-                                external_url=new_url,
-                                final_url=new_url,
+                                external_url=keep,
+                                final_url=keep,
                                 ats=job.ats_name,
                                 route="local_pending",
                             )

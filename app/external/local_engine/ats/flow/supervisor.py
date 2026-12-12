@@ -259,6 +259,28 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "sf_error_listing")
             adapter.stage = "landing"
+    # THE SAME ERROR ON AN ADDRESS WITHOUT THE JOB (ENGIE, IDEMIA): the Apply
+    # POST was lost. The posting itself is opened once more; its own Apply
+    # posts the job again. Following the page's links led to sap.com.
+    posting = str(getattr(getattr(adapter, "job", None), "posting_url", "") or "")
+    if re.search(r"(?i)(?:successfactors|sapsf)\.", url_now) and not re.search(r"(?i)career_job_req_id=|jobid=", url_now) \
+            and posting.startswith("http") and not re.search(r"(?i)(?:successfactors|sapsf)\.", posting) \
+            and not adapter.job.posting_reopened:
+        try:
+            body = str(adapter.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 4000)") or "")
+        except Exception:  # noqa: BLE001
+            body = ""
+        if re.search(r"(?i)an error occurred while processing your request|page you requested|not authorized to access the functionality", body):
+            adapter.job.posting_reopened = True
+            print(f"      [SF-ERROR] SuccessFactors hata sayfası; ilan yeniden açılıyor: {posting[:120]}")
+            obs.event("successfactors.error_page_posting", url=posting[:200])
+            try:
+                adapter.page.goto(posting, wait_until="domcontentloaded", timeout=30000)
+                adapter.page.wait_for_timeout(2500)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "sf_error_posting")
+            adapter.stage = "landing"
+            url_now = str(adapter.page.url or "")
     # A SUCCESSFACTORS SEARCH PAGE IS NOT THE FORM. Belden's and BASF's links
     # land on "careers?company=..." with Keywords / Distance / Postal Code:
     # the engine filled the search as an application and the page agent looped
