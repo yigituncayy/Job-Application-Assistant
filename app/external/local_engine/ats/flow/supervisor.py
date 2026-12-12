@@ -318,6 +318,9 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                     # box matched the search's and the filled form was left
                     # as "posting not found" (H-FARM, 2026-12-12).
                     " || document.querySelectorAll('.rcmFormElement').length >= 4"
+                    # The newer wizard (Ryanair): address "#/ja", ui5-wizard.
+                    " || /#\\/ja\\b/.test(location.hash)"
+                    " || [...document.querySelectorAll('*')].some(e => /^UI5-WIZARD/.test(e.tagName))"
                 )
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "sf_search_is_application")
