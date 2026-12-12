@@ -133,6 +133,65 @@ def _contradicts_policy(form: Any, field: Any, chosen: str) -> str:
     return ""
 
 
+_MONEY_ROW_RX = re.compile(
+    r"\b(?:dollars?|euros?|pounds?(?: sterling)?|francs?|kron[ae]r?|zloty|koruna|forint|leu|lev|lira|dirham|rupees?|yen|yuan|pesos?|brazilian real|south african rand)\b"
+    r"|(?<![A-Za-z])(?:EUR|USD|GBP|CHF|CAD|AUD|NZD|SEK|NOK|DKK|PLN|CZK|HUF|RON|BGN|TRY|AED|INR|JPY|CNY|SGD|HKD|ZAR)(?![A-Za-z])",
+    re.I,
+)
+
+
+def _wrong_currency(form: Any, row: str) -> str:
+    """The job's own currency when ``row`` names another one, or ''.
+
+    Salute (ADP, Amsterdam): the currency list is a custom element no field
+    reader sees; the agent clicked "United States Dollar ( USD )" beside the
+    engine's 53,000 EUR figure and it was sent (2026-12-12).
+    """
+    row = str(row or "").split(" (in: ", 1)[0].strip()
+    if not row or len(row) > 60 or re.search(r"\d", row) or not _MONEY_ROW_RX.search(row):
+        return ""
+    try:
+        from .form_agent_v2 import plan_from_profile_object
+        from .policy_compensation import _CURRENCY_NAMES
+
+        plan = plan_from_profile_object(
+            "SALARY_CURRENCY", options=[], profile=form.answer_engine.profile, job=form.job,
+            required=True, question="Salary currency", profile_data=dict(form.profile_data or {}),
+        )
+        code = str((plan or {}).get("value") or "").strip().upper()
+        if not code or "europe_default" in str((plan or {}).get("grounding_keys")):
+            return ""  # country unknown: nothing to hold the row against
+        name = _CURRENCY_NAMES.get(code, code)
+        if re.search(rf"(?<![A-Za-z]){code}(?![a-z])", row) or name.lower() in row.lower() \
+                or (code == "USD" and re.search(r"(?i)united states dollar", row)):
+            return ""
+        return f"{name} ({code})"
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "page_agent.currency_gate")
+        return ""
+
+
+def _engine_answer_stands(form: Any, detected: Any, new: str) -> str:
+    """The engine's own accepted answer the agent is about to replace, or ''.
+
+    Salute: "I am not fluent in Dutch ..." was on the page and accepted; the
+    agent typed "Yes, fluent in local language" over it and it was sent
+    (2026-12-12). An answer the page does not complain about is finished.
+    """
+    try:
+        from .semantic_base import normalize_text as _norm
+
+        given = str(getattr(form, "_completed_operations", {}).get(form._operation_key(detected)) or "")
+        if not given or _norm(given) == _norm(new):
+            return ""
+        if str(getattr(detected, "error", "") or "").strip() or not getattr(detected, "valid", True):
+            return ""
+        return given if form._operation_already_accepted(detected) else ""
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "page_agent.engine_answer_gate")
+        return ""
+
+
 @dataclass(slots=True)
 class PageAgentResult:
     progressed: bool = False
@@ -342,6 +401,23 @@ class PageAgentMixin:
                     obs.event("ai.page_agent_legal_refused", target=target[:160])
                     previous = None
                     continue
+                own_money = _wrong_currency(form, target if name == "click" else str(raw.get("option_text") or raw.get("value") or ""))
+                if own_money:
+                    print(f"      [PAGE-AGENT] reddedildi (para birimi {own_money}): {did[:120]}")
+                    history.append({"step": str(step), "did": did[:160],
+                                    "result": f"refused: the salary figure is in {own_money}; choose that row"})
+                    obs.event("ai.page_agent_currency_refused", target=target[:120], expected=own_money)
+                    previous = None
+                    continue
+                if name != "click" and ref is not None and getattr(ref, "detected", None) is not None:
+                    stands = _engine_answer_stands(form, ref.detected, str(raw.get("value") or raw.get("option_text") or ""))
+                    if stands:
+                        print(f"      [PAGE-AGENT] reddedildi (motorun cevabı duruyor): {did[:120]}")
+                        history.append({"step": str(step), "did": did[:160],
+                                        "result": f"refused: already answered correctly with {stands[:40]!r}; fix something else"[:160]})
+                        obs.event("ai.page_agent_overwrite_refused", target=target[:120], kept=stands[:120])
+                        previous = None
+                        continue
             # A CLICK ON AN OPTION IS AN ANSWER TOO. Camunda: the agent clicked
             # "Yes" under "Are you legally eligible to work in the country...",
             # then "I am a citizen / permanent resident" (2026-11-14) -- the
@@ -417,7 +493,7 @@ class PageAgentMixin:
                     lie = _false_legal_claim(form, ref.detected, str(raw.get("value") or raw.get("option_text") or ""))
                     if not lie and name == "select_option":
                         lie = _contradicts_policy(form, ref.detected, str(raw.get("value") or raw.get("option_text") or ""))
-                    if not lie and name == "select_option":
+                    if not lie:
                         # The record, as on the click path (Hydro: Dutch fluency).
                         from .answer_truth import expected_yes_no, polarity
 
