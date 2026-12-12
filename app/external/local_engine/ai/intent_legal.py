@@ -937,7 +937,9 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "NOTICE_PERIOD"
     if has("how would you like to be notified", "preferred notification", "notification method", "contact preference", "preferred method of contact", "preferred contact method", "preferred method of communication"):
         return "NOTIFICATION_METHOD"
-    if has("notification language", "language for notifications", "preferred communication language"):
+    if has("notification language", "language for notifications", "preferred communication language",
+           "language of application", "application language", "language of your application",
+           "language of correspondence", "correspondence language"):
         return "NOTIFICATION_LANGUAGE"
     if has(
         "visibility as candidate", "candidate visibility",

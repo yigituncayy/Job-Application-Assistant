@@ -775,6 +775,9 @@
                 // A widget's type is not its question: HR4 labels every list
                 // aria-label="custom selector"; Province read as that name.
                 if (/^(custom selector|custom select|dropdown|select|selector|combobox|select an option|please select\.*|no selection)$/i.test(text)) return '';
+                // The formats a file box takes are not its name: Infineon's resume
+                // slot was "Accepted file format: doc, docx or pdf" and got no CV.
+                if (/^(?:accepted|supported|allowed|permitted|valid|erlaubte|zul[aä]ssige|unterst[uü]tzte)\s+(?:file\s*|datei)?(?:formats?|types?|files?|extensions?|formate?|typen)\b.{0,160}$/i.test(text)) return '';
                 // A link's call to action names nothing (jobposting.pro: the motivation
                 // box took "click here!" from the privacy line beside it).
                 if (/^(click here|here|read more|more info|cliquez ici|ici|hier klicken|klicken sie hier|haga clic aqu[ií]|clicca qui)[!.]?$/i.test(text)) return '';
@@ -860,7 +863,7 @@
               // Paylocity's <label for=country> read "Country United States";
               // "states" then renamed the country list Province / State.
               const WIDGET_TEXT = 'select, textarea, [role="listbox"], [role="option"],'
-                + '[class*="single-value" i],[class*="singleValue" i],[class*="placeholder" i]';
+                + '[class*="single-value" i],[class*="singleValue" i],.ng-value-label,[class*="placeholder" i]';
               const labelOwnText = label => {
                 // A <label> that names itself in aria-label says so; its text is
                 // the <select>'s 194 country names (Proximus "Nationality":
@@ -956,7 +959,7 @@
                       // degree editor: "Country of degree" took "Bachelor" (the
                       // Degree type box's chosen row, same line) and GPA took
                       // "Out of 4" (the Grading box above it).
-                      if (item.el.closest?.('[class*="value-container" i],[class*="single-value" i],[class*="singleValue" i],'
+                      if (item.el.closest?.('[class*="value-container" i],[class*="single-value" i],[class*="singleValue" i],.ng-value-label,'
                         + '[class*="__control" i],[class*="multi-value" i],.select2-selection__rendered,.choices__item,[role="combobox"],'
                         + '[aria-live],[class*="a11yText" i],[class*="sr-only" i],[class*="visually-hidden" i]')) return false;
                       // Ignore icon-only adornments such as the @/phone glyph
@@ -2084,7 +2087,7 @@
                 for (let a = node?.parentElement, d = 0; a && d < 4; d += 1, a = a.parentElement) {
                   if ([...a.querySelectorAll('input,select,textarea')]
                     .some(x => x !== node && String(x.type || '').toLowerCase() !== 'hidden')) break;
-                  const s = a.querySelector('[class*="single-value" i],[class*="singleValue" i]');
+                  const s = a.querySelector('[class*="single-value" i],[class*="singleValue" i],.ng-value-label');
                   if (s) return clean(s.innerText || s.textContent || '');
                 }
                 return '';
@@ -2187,8 +2190,8 @@
                 // Greenhouse's Location read '' after every commit, the damage
                 // guard re-read it on every field and once re-answered it.
                 const valueBox = node?.closest?.('[class*="value-container" i],[class*="valueContainer" i]');
-                const single = valueBox?.querySelector?.('[class*="single-value" i],[class*="singleValue" i]')
-                  || (n=>{for(let a=n?.parentElement,d=0;a&&d<4;d+=1,a=a.parentElement){if([...a.querySelectorAll('input,select,textarea')].some(x=>x!==n&&x.type!=='hidden'))break;const s=a.querySelector('[class*="single-value" i],[class*="singleValue" i]');if(s)return s;}return null;})(node);
+                const single = valueBox?.querySelector?.('[class*="single-value" i],[class*="singleValue" i],.ng-value-label')
+                  || (n=>{for(let a=n?.parentElement,d=0;a&&d<4;d+=1,a=a.parentElement){if([...a.querySelectorAll('input,select,textarea')].some(x=>x!==n&&x.type!=='hidden'))break;const s=a.querySelector('[class*="single-value" i],[class*="singleValue" i],.ng-value-label');if(s)return s;}return null;})(node);
                 if (single) {
                   const text = clean(single.innerText || single.textContent || '');
                   if (text && !isPlaceholder(text)) return text;
@@ -3595,6 +3598,37 @@
                 }
                 let label = faceLabel || apiLabel
                   || ((dataLabel && dataLabel.length <= 300 && (!found || machineName || !explicitOwn)) ? dataLabel : found);
+                // A FILE BOX IS NOT CALLED AFTER ITS FORMATS OR ITS FILE. Infineon's
+                // "Upload your resume *" read "Accepted file format: doc, docx or
+                // pdf" and got no CV; Mingle's read "Candidate_CV.pdf".
+                const notAFileName = t => !clean(t)
+                  || /^(?:accepted|supported|allowed|permitted|valid)\s+(?:file\s*)?(?:formats?|types?|files?|extensions?)\b/i.test(clean(t))
+                  || /^[^\s/]{1,80}\.(?:pdf|docx?|odt|rtf|txt)$/i.test(clean(t))
+                  || /^(?:upload|replace|change|select|choose|browse|attach|add)\s+(?:an?\s+|your\s+)?(?:other\s+)?files?\b/i.test(clean(t));
+                if (type === 'file' && notAFileName(label)) {
+                  for (let up = node.parentElement, d = 0; up && d < 14; d += 1, up = up.parentElement) {
+                    if (up.matches('form,body,main')
+                        || [...up.querySelectorAll('input:not([type=hidden]),select,textarea')].some(x => x !== node)) break;
+                    const named = [...up.querySelectorAll('label,legend')]
+                      .map(x => usableLabelText(x.innerText, true)).find(t => !notAFileName(t));
+                    if (named) { label = named; break; }
+                  }
+                }
+                // AN NG-SELECT'S CHOSEN ROW IS ITS VALUE, NOT ITS NAME. Angular's
+                // <ng-select> draws the choice in span.ng-value-label beside
+                // the input; once "Da / Yes" was chosen the question itself
+                // was called "Da / Yes" and answered again (HKSW / Mingle).
+                const ngSelect = node.closest?.('ng-select,.ng-select');
+                if (ngSelect && (!clean(label) || [...ngSelect.querySelectorAll('.ng-value-label,.ng-placeholder,.ng-option-label')]
+                    .some(x => clean(x.textContent || '') === clean(label)))) {
+                  for (let up = ngSelect.parentElement, d = 0; up && d < 5; d += 1, up = up.parentElement) {
+                    if ([...up.querySelectorAll('input:not([type=hidden]),select,textarea')].some(x => !ngSelect.contains(x))) break;
+                    const named = [...up.querySelectorAll('label,legend,[class*="label" i]')]
+                      .filter(x => !ngSelect.contains(x) && !x.contains(ngSelect))
+                      .map(x => usableLabelText(x.innerText, true)).find(Boolean);
+                    if (named) { label = named; break; }
+                  }
+                }
                 // A LONE BOX CALLED "YES" IS NAMED BY ITS QUESTION. Cpl asks "I
                 // agree to Cpl's Privacy Policy ... *" over one tick reading
                 // "Yes"; named "Yes" it was nobody's question and Submit was

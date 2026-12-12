@@ -410,8 +410,8 @@ class ValidationMixin(FormEngineConstants):
                 }
                 if(clean(control.value||'')) return true;
                 const chosen=control.closest?.('[class*="value-container" i],[class*="valueContainer" i],.v-field__input')
-                  ?.querySelector?.('[class*="single-value" i],[class*="singleValue" i],[class*="multi-value" i],[class*="multiValue" i],.v-autocomplete__selection,.v-select__selection,.v-combobox__selection,.ant-select-selection-item')
-                  || (n=>{for(let a=n?.parentElement,d=0;a&&d<4;d+=1,a=a.parentElement){if([...a.querySelectorAll('input,select,textarea')].some(x=>x!==n&&x.type!=='hidden'))break;const s=a.querySelector('[class*="single-value" i],[class*="singleValue" i]');if(s)return s;}return null;})(control);
+                  ?.querySelector?.('[class*="single-value" i],[class*="singleValue" i],.ng-value-label,[class*="multi-value" i],[class*="multiValue" i],.v-autocomplete__selection,.v-select__selection,.v-combobox__selection,.ant-select-selection-item')
+                  || (n=>{for(let a=n?.parentElement,d=0;a&&d<4;d+=1,a=a.parentElement){if([...a.querySelectorAll('input,select,textarea')].some(x=>x!==n&&x.type!=='hidden'))break;const s=a.querySelector('[class*="single-value" i],[class*="singleValue" i],.ng-value-label');if(s)return s;}return null;})(control);
                 return !!(chosen && clean(chosen.innerText||chosen.textContent||''));
               };
               const ownerOf=el=>{
@@ -946,7 +946,7 @@ class ValidationMixin(FormEngineConstants):
                             for(let depth=0;owner&&depth<8;depth++,owner=owner.parentElement){
                               if(depth>0 && [...(owner.querySelectorAll?.('input:not([type="hidden"]),select,textarea')||[])].some(x=>x!==el)) break;
                               const selected=owner.querySelector?.(
-                                '[class*="single-value" i],[class*="singleValue" i],'
+                                '[class*="single-value" i],[class*="singleValue" i],.ng-value-label,'
                                 +'[data-testid*="single-value" i],[class*="multi-value" i],'
                                 +'[class*="multiValue" i],[data-testid*="multi-value" i],'
                                 +'[class*="pills-module_label" i],[class*="pill-label" i],[class*="pill__value-text" i],[class*="chip-label" i],[class*="MuiChip-label" i],[class*="selected-option-pill" i],'
@@ -1129,8 +1129,8 @@ class ValidationMixin(FormEngineConstants):
                           // (Greenhouse keeps "This field is required." under a
                           // chosen "No" until the submit re-validates).
                           const chosen=owner?.closest?.('[class*="value-container" i],[class*="valueContainer" i],.v-field__input')
-                            ?.querySelector?.('[class*="single-value" i],[class*="singleValue" i],[class*="multi-value" i],[class*="multiValue" i],.v-autocomplete__selection,.v-select__selection,.v-combobox__selection,.ant-select-selection-item')
-                            || (owner ? (n=>{for(let a=n?.parentElement,d=0;a&&d<4;d+=1,a=a.parentElement){if([...a.querySelectorAll('input,select,textarea')].some(x=>x!==n&&x.type!=='hidden'))break;const s=a.querySelector('[class*="single-value" i],[class*="singleValue" i]');if(s)return s;}return null;})(owner) : null);
+                            ?.querySelector?.('[class*="single-value" i],[class*="singleValue" i],.ng-value-label,[class*="multi-value" i],[class*="multiValue" i],.v-autocomplete__selection,.v-select__selection,.v-combobox__selection,.ant-select-selection-item')
+                            || (owner ? (n=>{for(let a=n?.parentElement,d=0;a&&d<4;d+=1,a=a.parentElement){if([...a.querySelectorAll('input,select,textarea')].some(x=>x!==n&&x.type!=='hidden'))break;const s=a.querySelector('[class*="single-value" i],[class*="singleValue" i],.ng-value-label');if(s)return s;}return null;})(owner) : null);
                           if(chosen && clean(chosen.innerText||chosen.textContent||'')) continue;
                           // A saved row the ATS itself marks broken (Oracle
                           // "Fields to fix: 1") has no control to own the text.

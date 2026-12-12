@@ -1483,7 +1483,7 @@ class DropdownMixin(FormEngineConstants):
                   for(let i=0;i<4&&parent;i++,parent=parent.parentElement){
                     const local=parent.querySelector?.(
                       '[aria-selected="true"],[data-state="checked"],[data-selected="true"],'
-                      +'[class*="singleValue" i],[class*="single-value" i],[class*="selected-value" i]'
+                      +'[class*="singleValue" i],.ng-value-label,[class*="single-value" i],[class*="selected-value" i]'
                     );
                     const raw=clean(local?.innerText||local?.textContent||local?.getAttribute?.('aria-label'));
                     const text=norm(raw);
