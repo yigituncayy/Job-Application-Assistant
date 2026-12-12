@@ -23,6 +23,24 @@ from __future__ import annotations
 #: Slalom's "Continue" was pressed six times (3 + a new adapter + 3) into the
 #: same unchanged validation errors.
 _PRESSES: dict[str, tuple[tuple, int]] = {}
+#: What the page complained about before the first press of the current button.
+_COMPLAINTS: dict[str, str] = {}
+
+
+def _complaint(page: Any) -> str:
+    """The error text the page shows now, "" when none (or unreadable)."""
+    if page is None:
+        return ""
+    from ...probe import eval_deep
+
+    said = eval_deep(page, r"""() => {
+      const E = window.__EAA, S = E.surface();
+      return E.deepQueryAll('[role="alert"],[class*="error" i],[class*="invalid-feedback" i]')
+        .filter(el => E.live(el, 0, 0, S))
+        .map(el => String(el.innerText || '').replace(/\s+/g, ' ').trim()).filter(t => t.length > 3)
+        .join('|').slice(0, 800);
+    }""", default="")
+    return str(said or "")
 
 
 def repeated_click(adapter, label: str, limit: int = 2) -> bool:
@@ -33,6 +51,10 @@ def repeated_click(adapter, label: str, limit: int = 2) -> bool:
     applicant's account), Pauwels' in-page "Apply now" six times. The page is
     the URL without its fragment, its questions AND their values, plus the
     label: a press after a real change is a new press; any other press resets.
+
+    THE SITE ANSWERED THE FIRST PRESS WITH AN ERROR and nothing was changed
+    since: the same press gets the same answer (Cpl's Submit took 31 s each
+    time, three times, 2026-12-12). It is refused at once.
     """
     url = str(getattr(getattr(adapter, "page", None), "url", "") or "").split("#", 1)[0]
     # The questions on screen are part of the page: Workday keeps one URL for
@@ -47,6 +69,12 @@ def repeated_click(adapter, label: str, limit: int = 2) -> bool:
     if len(_PRESSES) > 200:
         _PRESSES.clear()
     _PRESSES[job] = (key, count)
+    said = _complaint(getattr(adapter, "page", None))
+    if count == 1:
+        _COMPLAINTS[job] = said
+    elif said and said != _COMPLAINTS.get(job, ""):
+        print(f"      [LOOP] '{str(label)[:40]}' zaten basıldı, site hata gösterdi ve hiçbir şey değişmedi: {said[:120]}")
+        limit = 1
     adapter._last_click_key = key
     adapter._last_click_count = count
     return count > limit
