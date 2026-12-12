@@ -2152,7 +2152,10 @@ class LocalFallbackProcessor:
         # google.com is many services: only its careers site has the cap
         # (a Google Forms application must not inherit it).
         if base == "google.com":
-            return "google.com/about/careers" if "/about/careers" in split.path else host
+            # LinkedIn links to careers.google.com, which redirects there: two
+            # Google jobs in a row were opened under a noted cap (2026-12-12).
+            careers = "/about/careers" in split.path or host == "careers.google.com"
+            return "google.com/about/careers" if careers else host
         # A shared ATS host is many employers: the cap is the tenant's
         # (jobs.ashbyhq.com/elevenlabs), never every Ashby job.
         if base in {"ashbyhq.com", "lever.co", "greenhouse.io", "workable.com", "smartrecruiters.com", "personio.de", "recruitee.com", "teamtailor.com"}:
