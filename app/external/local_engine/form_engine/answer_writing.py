@@ -304,6 +304,7 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
             ignored_optional.add(field.fingerprint)
             engine._deferred_operations.add(engine._operation_key(field))
             print(f"      ! {field.label}: alan atlandı ({exc.__cause__ or exc})")
+            _drop_foreign_number(engine, field)
             return None
 
     # A LATIN-ONLY BOX SAYS SO ONLY AFTER THE WRITE. Eurobank accepts "A.Ş."
@@ -337,6 +338,24 @@ n => {
   return '';
 }
 """
+
+
+def _drop_foreign_number(engine: FormEngine, field) -> None:
+    """An optional phone box left holding his digits under another country is emptied.
+
+    Salute (ADP): the second box is fixed on "+1"; the write was refused three
+    times and "+1 530 123 4567" -- nobody's number -- stayed and was sent.
+    """
+    if field.kind != "tel":
+        return
+    try:
+        shown = str(engine.field_locator(field.key).input_value(timeout=1_000) or "").strip()
+        digits = re.sub(r"\D", "", shown)
+        if shown.startswith("+") and len(digits) >= 9 and not digits.startswith("90"):
+            engine._clear_text_control(field)
+            print(f"      [PHONE] {field.label}: yabancı ülke kodlu numara silindi ({shown[:4]}...)")
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "_drop_foreign_number")
 
 
 def _own_message(engine: FormEngine, field) -> str:
