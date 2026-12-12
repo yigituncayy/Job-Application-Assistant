@@ -489,6 +489,11 @@ class LocalFallbackProcessor:
         try:
             from urllib.parse import urlsplit as _us, parse_qs as _pq
             u = _us(str(page.url or ""))
+            # Greenhouse answers a closed job with its board and "?error=true":
+            # Workleap's led on to the company's "book a demo" form (2026-12-12).
+            if (u.hostname or "").endswith("greenhouse.io") and "error=true" in (u.query or "") \
+                    and "/jobs/" not in (u.path or ""):
+                return "Greenhouse board ?error=true; job no longer listed"
             q = " ".join(_pq(u.query).get("q", []) + _pq(u.query).get("keyword", []))
             want = re.sub(r"\s*\((?:[mfwdx]\s*/\s*)+[mfwdx]\)\s*", " ", str(row["title"] or ""), flags=re.I).strip()
             if not (re.search(r"(?i)/search\b", u.path or "") and q.strip() and want):

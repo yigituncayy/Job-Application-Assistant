@@ -209,6 +209,8 @@ APPLY_ENTRY_WORDS: tuple[str, ...] = (
     "apply here", "apply online", "start application", "start your application",
     "begin application", "begin your application", "apply manually",
     "apply as guest", "continue application", "continue as guest",
+    # TÜV Rheinland: "Apply now" opens "Register and apply / Direct application".
+    "direct application", "direktbewerbung",
     # A saved draft resumes here; SuccessFactors' "My Applications" offers
     # "Continue Applying" beside a read-only "View Applications" whose Next is
     # disabled (K2/Kuok stood still on it, 2026-11-25).

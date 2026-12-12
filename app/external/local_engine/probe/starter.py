@@ -161,6 +161,10 @@ def refuse_reason(text: str, href: str = "") -> str:
     # pressed as the way in; the run then sat on the privacy page.
     if _LEGAL_TEXT.search(text):
         return "legal_document"
+    # A JUMP LINK TO A SECTION IS NOT THE WAY IN. TÜV's "Application process"
+    # (#applicationProcess) was pressed instead of "Direct application".
+    if re.match(r"\s*#[\w-]{2,}", str(href or "")) and not is_apply_entry(text):
+        return "in-page section link"
     if _VENDOR_CREDIT_TEXT.search(text) or (href and _VENDOR_CREDIT_HREF.search(href)):
         return "vendor_credit"
     if is_third_party_apply(text):

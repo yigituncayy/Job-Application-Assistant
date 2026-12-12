@@ -1991,6 +1991,14 @@ class FieldExtractionMixin(FormEngineConstants):
     @staticmethod
     def _clean_label(value: str) -> str:
         value = re.sub(r"\s+", " ", value or "").strip()
+        # THE OPEN CALENDAR IS NOT PART OF THE QUESTION. Workable's month picker
+        # put "Start date (Optional) SVGs not supported by this browser.
+        # Previous Year 2026 Jan Feb ..." into the label; read as a year box it
+        # got "2025", which its MM/YYYY mask drops (2026-12-12).
+        cut = re.search(r"(?i)\s*(?:svgs? (?:is |are )?not supported by this browser|"
+                        r"\b(?:previous|next) (?:year|month)\b\W*\w*\W*\d{4}\b(?=\W*$|\W*(?:jan|feb|su|mo|next)\w*\b)).*$", value)
+        if cut and cut.start() > 2:
+            value = value[: cut.start()].strip()
         # "(not required)" is a whole marker; the rule below took only
         # "required)" and left Dstny's "Motivation (not".
         value = re.sub(

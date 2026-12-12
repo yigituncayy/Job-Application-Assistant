@@ -196,6 +196,12 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             )
         print("[SUBMIT-VERIFY] AI submitted hint ignored; success evidence yok.")
 
+    # A SALES FORM IS NOT AN APPLICATION. Workleap's page led to /demo and the
+    # engine filled the "book a demo" form with the applicant's details.
+    if re.search(r"^https?://[^/]+/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:book-?a-?|request-?a?-?|get-?a-?|schedule-?a-?)?"
+                 r"(?:demo|contact-?sales|free-?trial|pricing)/?(?:[?#]|$)", str(adapter.page.url or ""), re.I):
+        from ...exceptions import ManualCheckpoint
+        raise ManualCheckpoint(f"Satış/demo sayfası; başvuru değil ({adapter.page.url[:80]})", code="vendor_site", recoverable=False)
     print(f"    {adapter.name} adım {step}: {adapter.page.url}")
     from app.browser import ensure_drawn
     ensure_drawn(adapter.page)

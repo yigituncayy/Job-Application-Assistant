@@ -308,7 +308,7 @@ def resolve(
         explicit_gender = str(_fact(facts, applicant, "gender", "sex") or "").strip()
         # "How do you identify?" names no topic; its rows are Man / Woman.
         if explicit_gender and ("gender" in q or q in {"sex", "gender sex"} or _options_name_genders(options)):
-            aliases = (explicit_gender, "Male", "Man", "M", "Erkek") if normalize_text(explicit_gender) in {"male","man","m","erkek"} else (explicit_gender,)
+            aliases = (explicit_gender, "Male", "Man", "M", "Erkek", "Mr", "Mr.", "Herr", "Mann", "Monsieur") if normalize_text(explicit_gender) in {"male","man","m","erkek"} else (explicit_gender,)
             if options:
                 choice = _match_any(options, aliases)
                 if choice:

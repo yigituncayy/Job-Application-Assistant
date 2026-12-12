@@ -36,6 +36,20 @@ NAME = "entry"
 # Before the page is classified: the common case, made fast
 # ---------------------------------------------------------------------------
 
+def _apply_href(starter: Any) -> str:
+    """The same-site ".../apply/..." address a starter link points to, or ""."""
+    try:
+        return str(starter.evaluate(
+            """el => { const a = el.closest('a[href]'); if (!a) return '';
+              const u = new URL(a.href, location.href);
+              return /^https?:$/.test(u.protocol) && u.hostname === location.hostname
+                && u.href.split('#')[0] !== location.href.split('#')[0]
+                && /\\/(apply|application|bewerben|bewerbung)(\\/|$)/i.test(u.pathname) ? u.href : ''; }"""
+        ) or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def open_from_landing(run: Any) -> None:
     """Press a visible Apply CTA before paying for anything else.
 
@@ -425,9 +439,27 @@ def require_entry(run: Any) -> PhaseResult:
             _close_notice_modal(adapter)
         except Exception as exc:  # noqa: BLE001
             obs.swallowed(exc, "entry.close_notice_before_starter")
+        before, target = str(adapter.page.url or ""), _apply_href(starter)
+        tabs = len(adapter.page.context.pages)
         adapter.click_application_starter_fast(
             starter, f"{adapter.name} entry {run.step}"
         )
+        # A LINK THAT NAMES THE FORM'S ADDRESS IS FOLLOWED TO IT. TÜV's
+        # "Direct application" (/apply/...) is a client-side route that took
+        # seconds; the next pass pressed "Apply now" over it and the menu
+        # opened and closed until the loop guard (2026-12-12).
+        if target and str(adapter.page.url or "") == before:
+            deadline = time.monotonic() + 6.0
+            while time.monotonic() < deadline and str(adapter.page.url or "") == before \
+                    and len(adapter.page.context.pages) == tabs:
+                adapter.page.wait_for_timeout(250)
+            if str(adapter.page.url or "") == before and len(adapter.page.context.pages) == tabs:
+                print(f"      [ENTRY] tık sayfayı açmadı; düğmenin adresine gidiliyor: {target[:90]}")
+                obs.event("entry.href_followed", url=target[:300])
+                try:
+                    adapter.page.goto(target, wait_until="domcontentloaded", timeout=20_000)
+                except Exception as exc:  # noqa: BLE001
+                    obs.swallowed(exc, "entry.href_followed")
         return restart(f"giriş aksiyonu: {label}")
 
     # A METHOD PAGE WHOSE WAY IN IS THE CV ITSELF. Frequentis / R&S offer

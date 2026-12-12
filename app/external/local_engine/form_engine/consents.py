@@ -158,7 +158,21 @@ class ConsentMixin(FormEngineConstants):
                         'button,[role="button"],a'
                       )].filter(visible).find(el=>{
                         const label=clean(el.innerText||el.textContent||el.getAttribute('aria-label')||'');
-                        if(!openerRx.test(label)) return false;
+                        if(!openerRx.test(label)){
+                          // TÜV Rheinland: "Please read and accept our Privacy
+                          // Policy to continue." with a button "Privacy notice"
+                          // -- the card asks, the button only names the paper.
+                          if(el.tagName!=='BUTTON'||label.length>40||!legal.test(label)) return false;
+                          if(el.closest('footer,nav,header')) return false;
+                          let card=el.parentElement, asks=false;
+                          for(let i=0;i<3&&card;i++,card=card.parentElement){
+                            const said=clean(card.innerText||'');
+                            if(said.length>400) break;
+                            if(card.querySelector('input[type=checkbox],[role=checkbox]')) break;
+                            if(/(?:read and accept|must accept|accept our).{0,40}(?:privacy|data protection)/i.test(said)){ asks=true; break; }
+                          }
+                          if(!asks) return false;
+                        }
                         const href=clean(el.getAttribute?.('href')||'');
                         return !el.matches('a[href]')||!href||href.startsWith('#')
                           ||/^javascript:/i.test(href);

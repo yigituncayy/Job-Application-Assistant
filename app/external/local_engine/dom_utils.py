@@ -957,6 +957,14 @@ def _compute_security_challenge(page: Page) -> str | None:
     if re.search(r"/(?:email[_-]verification[_-]needed|verify[_-]your[_-]email|check[_-]your[_-]email)(?:[/?#]|$)",
                  str(page.url or ""), re.I):
         return "email_verification"
+    # A RECEIPT IS NOT A CHALLENGE. TÜV Rheinland's /apply/success page adds
+    # "Please check your email inbox regularly"; the sent application waited
+    # for a verification link nobody sent (2026-12-12).
+    if re.search(r"/(?:apply|application|applications|jobs?)/(?:[^?#]*/)?(?:success|thank-?you|confirmation)/?(?:[?#]|$)",
+                 str(page.url or ""), re.I):
+        from .submission_state import SubmissionSuccessDetector
+        if SubmissionSuccessDetector.assess_text(text=rendered_body_text(page), url=str(page.url or "")).confirmed:
+            return None
     solved = _captcha_solution_present(page)
     active = _active_captcha_dom(page) and not solved
     # Read the visible text of both the top page and child frames.  Some drag
