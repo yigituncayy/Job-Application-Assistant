@@ -219,6 +219,21 @@ class FieldExtractionMixin(FormEngineConstants):
                   }
                   const owner=el.closest?.('label');
                   if(owner) labels.push(owner.innerText||owner.textContent||'');
+                  // A UI5 CONTROL'S NAME IS ON ITS HOST. Nearest text called
+                  // Ryanair's "When are you available to start?" by the section
+                  // heading "Application Information" and Country of Residence
+                  // "Skip to main content" (2026-12-12). The file uploader has
+                  // its own rule below.
+                  if(root.host && /^UI5-/.test(root.host.tagName) && !/file-uploader/i.test(root.host.tagName)){
+                    const host=root.host;
+                    let said=clean(host.getAttribute('accessible-name')||'');
+                    if(!said){
+                      const item=host.closest('[ui5-form-item]');
+                      const lab=item && item.querySelector('[slot="labelContent"]');
+                      if(lab && item.querySelectorAll('[ui5-input],[ui5-select],[ui5-combobox],[ui5-date-picker],[ui5-textarea]').length===1) said=clean(lab.textContent);
+                    }
+                    if(said.length>=2) labels.unshift(said);
+                  }
                   // A DRAWN SELECT'S OWN TEXT IS ITS VALUE, NOT ITS NAME. Red
                   // Bull's cosmos-select dial box shows "+90" in a span of its
                   // own shadow root; picked as the nearest text it became the
@@ -869,6 +884,7 @@ class FieldExtractionMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_extract_shadow_fields")
             triage = []
 
+        seen_prints: dict[str, int] = {}
         # Keys seen or handed out in THIS pass; see "one key, one control".
         claimed_keys: set[str] = set()
         for index, existing in enumerate(triage[:count]):
@@ -1077,6 +1093,12 @@ class FieldExtractionMixin(FormEngineConstants):
                 kind,
                 "shadow-playwright",
             )
+            # Two rows, two identities: UI5 gives every inner input the same
+            # id and each row's box the same label ("Language"), so row 2 and 3
+            # read as row 1 and all three went out Turkish (Ryanair).
+            seen_prints[fingerprint] = seen_prints.get(fingerprint, 0) + 1
+            if seen_prints[fingerprint] > 1:
+                fingerprint = stable_hash(fingerprint, f"row-{seen_prints[fingerprint]}")
             result.append(DetectedField(
                 key=key,
                 fingerprint=fingerprint,
