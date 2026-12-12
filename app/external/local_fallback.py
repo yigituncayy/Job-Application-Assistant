@@ -433,6 +433,8 @@ class LocalFallbackProcessor:
         # can't find that page." -- two Coherent jobs looked for Apply on it.
         r"|^\s*sorry,?\s+but\s+we\s+(?:can\s?t|cannot)\s+find\s+that\s+page\s*\.?\s*$"
         r"|^\s*(?:404\s*)?page\s+not\s+found\s*\.?\s*$"
+        # bp's dead apply link: "404 | NOT FOUND" and nothing else.
+        r"|^\s*404\s*[|:-]?\s*(?:page\s+)?not\s+found\s*\.?\s*$|^\s*404\s*$"
         # SuccessFactors after sign-in: "This job cannot be viewed at the
         # moment. It has either been filled or ..." (ESA, 2026-11-17).
         r"|\bjob\s+cannot\s+be\s+viewed\s+at\s+the\s+moment\b"

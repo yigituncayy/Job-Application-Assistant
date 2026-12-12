@@ -126,6 +126,19 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         said = str(adapter._action_label(action) or "")
         if is_apply_entry(said) and not (is_next(said) or is_submit(said)):
             other = adapter.find_action(exclude=(said,))
+            # A REVIEW PAGE ENDS ON "APPLY NOW". Infosys' footer link "Navigate
+            # your next" took its place and the finished form was left
+            # (2026-12-12): page furniture is never the form's own button.
+            if other is not None:
+                try:
+                    if other.evaluate(
+                        "el => !!el.closest('footer,nav,header,[role=contentinfo],[role=navigation],[class*=footer i],[id*=footer i]')"
+                        " || (el.tagName === 'A' && /^https?:/i.test(el.getAttribute('href') || '')"
+                        " && new URL(el.href).hostname !== location.hostname)"
+                    ):
+                        other = None
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "action.entry_other_owner")
             if other is not None:
                 print(f"      [ACTION] '{said}' giriş düğmesi; formun düğmesi: {adapter._action_label(other)}")
                 action = other
