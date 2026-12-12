@@ -195,6 +195,8 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "end_date": _words(
             "end", "to", "bis", "ende", "enddatum", "tot", "hasta", "fin", "bitis",
             "until", "graduation", "abschlussdatum", "ate", "termino", "fine",
+            # Ryanair's parser left "Date Obtained: 1 Sept 2020", the start date.
+            "date obtained", "obtained", "date awarded", "date conferred", "award date",
             "year completed", "date completed", "completion date", "completion year", "year of completion",
             # Only the DATE of leaving: "Reason for Leaving" (Flexjet) got "May 2026".
             "date of relieving", "relieving date", "date of leaving", "leaving date", "cikis tarihi",
@@ -1189,6 +1191,15 @@ class RepeatRowsMixin(FormEngineConstants):
             # A list that does not offer the record's own words is left to the
             # owners that map records onto lists (degree levels, countries).
             choice = find_option(value, list(field.options))
+            # THE NEAREST SUBJECT BEFORE "OTHER". Ryanair's list has no
+            # "Computer Engineering"; "Other" was kept beside "Computer Science".
+            if role == "major" and (not choice or normalize_text(str(choice)) in _OTHER_ROWS) \
+                    and re.search(r"(?i)\b(?:comput|software|informati)", value):
+                choice = next((o for want in (
+                    "computer engineering", "computer science", "computer sciences", "computer science engineering",
+                    "computer science it", "computing", "information technology", "informatics", "informatik",
+                    "computer science information technology", "engineering",
+                ) for o in field.options if normalize_text(str(o)) == want), None) or choice
             # A degree list names levels ("Bachelors"), the record its
             # abbreviation ("B.Sc."): SuccessFactors' searchable DEGREE box
             # got "B.Sc." typed and committed nothing. Never above the record.
