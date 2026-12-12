@@ -49,6 +49,32 @@ def _false_legal_answers(adapter: Any) -> list[str]:
     return found
 
 
+def _digits_where_refused(adapter: Any) -> None:
+    """A refused "41500 EUR" goes back in as "41500".
+
+    TÜV Rheinland's salary box says only "Please enter a valid salary."; the
+    same text was submitted three times (2026-12-12). Only a number followed or
+    preceded by a currency is touched, and only while the box is refused.
+    """
+    import re
+
+    for box in adapter.page.locator("input[aria-invalid='true']:not([type=tel])").all()[:8]:
+        try:
+            value = str(box.input_value(timeout=500) or "").strip()
+            hit = re.fullmatch(r"(?:[A-Z]{3}|[€$£])?\s*(\d[\d.,' ]*\d)\s*(?:[A-Z]{3}|[€$£])?", value)
+            if not hit or hit.group(1) == value:
+                continue
+            digits = re.sub(r"[.,]\d{2}$", "", hit.group(1))
+            digits = re.sub(r"\D", "", digits)
+            box.fill(digits, timeout=1500)
+            box.press("Tab")
+            adapter.page.wait_for_timeout(300)
+            print(f"      [HARD-GATE] '{value}' reddedildi; yalnız rakam yazıldı: {digits}")
+            obs.event("hard_gate.digits_only", value=value[:40], digits=digits)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "hard_gate.digits_only")
+
+
 def execute(run: Any) -> PhaseResult:
     adapter = run.adapter
     # NO FALSE LEGAL ANSWER LEAVES THE PAGE, WHOEVER WROTE IT. SuccessFactors
@@ -91,6 +117,7 @@ def execute(run: Any) -> PhaseResult:
           return n;
         }""") or 0)
         if refreshed:
+            _digits_where_refused(adapter)
             print(f"      [HARD-GATE] dolu ama geçersiz işaretli {refreshed} kutu yeniden doğrulatıldı")
             adapter.page.wait_for_timeout(400)
     except Exception as _obs_exc:  # noqa: BLE001

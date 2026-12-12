@@ -514,7 +514,13 @@ def _format_history_date_for_field(value: str, field) -> str:
     year, month, day = parsed
     kind = str(getattr(field, "kind", "") or "").casefold()
     input_type = str(getattr(field, "input_type", "") or "").casefold()
-    if kind == "date" or input_type == "date":
+    # THE BOX'S OWN MASK OUTRANKS ITS WIDGET. Workable's react-datepicker box
+    # is a text input that paints "MM/YYYY"; the ISO date was dropped twice on
+    # every row (D-ploy, Datacom, 2026-12-12). Only a native date input
+    # (which paints no mask) must have ISO.
+    masked = re.search(r"(?i)\b(?:mm\s*[/.\-]\s*(?:dd\s*[/.\-]\s*)?yy|dd\s*[/.\-]\s*mm|yyyy\s*[/.\-]\s*mm)",
+                       str(getattr(field, "placeholder", "") or ""))
+    if (kind == "date" or input_type == "date") and not masked:
         return f"{year:04d}-{month or 1:02d}-{day or 1:02d}"
     # A MASK THAT NAMES THE MONTH ("From Date MMM d, yyyy", SuccessFactors
     # UI5, Hydro 2026-11-28) takes the whole date; read as "yyyy" alone it

@@ -75,6 +75,8 @@ class SubmissionSuccessDetector:
             "successfully submitted",
             "we received your application",
             "application sent successfully",
+            "application successfully completed",
+            "application successfully sent",
             "your application is complete",
             "thank you for applying",
             "thanks for applying",

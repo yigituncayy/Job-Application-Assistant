@@ -522,6 +522,9 @@ class PhoneNumberMixin(FormEngineConstants):
                   const foreignEntry=el=>[...(window.__EAA.deepQueryWithin(el,
                     'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=search]):not([type=button]):not([type=submit]),textarea'
                   )||[])].some(other=>other!==node
+                    // Base UI's 1px aria-hidden twin of its own select (TÜV
+                    // Rheinland) is the picker's value, not another entry.
+                    && !(other.getAttribute('aria-hidden')==='true' && other.tabIndex<0)
                     && !other.closest('[role="listbox"],[class*="dropdown" i],[class*="country" i],[class*="dial" i],[class*="flag" i]')
                     // Rippling's dial picker is a search combobox labelled
                     // "Search" showing "+90 TR": a picker whose own value is
@@ -1870,6 +1873,9 @@ class PhoneNumberMixin(FormEngineConstants):
                   const foreignEntry=el=>[...(window.__EAA.deepQueryWithin(el,
                     'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=search]):not([type=button]):not([type=submit]),textarea'
                   )||[])].some(other=>other!==node
+                    // Base UI's 1px aria-hidden twin of its own select (TÜV
+                    // Rheinland) is the picker's value, not another entry.
+                    && !(other.getAttribute('aria-hidden')==='true' && other.tabIndex<0)
                     && !other.closest('[role="listbox"],[class*="dropdown" i],[class*="country" i],[class*="dial" i],[class*="flag" i]')
                     // Rippling's dial picker is a search combobox labelled
                     // "Search" showing "+90 TR": a picker whose own value is

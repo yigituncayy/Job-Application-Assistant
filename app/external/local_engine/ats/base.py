@@ -481,6 +481,8 @@ class ATSAdapter(ABC):
         candidate = find_clickable(
             self.page,
             (
+                # The open menu's own choice before the button that opened it.
+                r"^direct application$", r"^direktbewerbung$",
                 r"^apply(?: now)?$", r"^apply for this job$", r"^apply to this job$",
                 r"^start(?: your)? application$", r"^begin application$",
                 r"^apply manually$", r"^apply as guest$",
@@ -566,6 +568,7 @@ class ATSAdapter(ABC):
         candidate = find_clickable(
             self.page,
             (
+                r"^direct application$", r"^direktbewerbung$",
                 r"^apply(?: now)?$", r"^apply manually$", r"^apply as guest$",
                 r"^continue to application$", r"^continue application$",
                 r"^continue as guest$", r"^start application$",
