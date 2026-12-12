@@ -723,6 +723,11 @@ class FileUploadMixin(FormEngineConstants):
                     if(el.matches('input,select,textarea,label')) continue;
                     const own=named(el);
                     if(own.length>160) continue;
+                    // THE CARD ALREADY HOLDS THIS FILE. "Resume Edit document
+                    // Candidate_CV.pdf" was uploaded again on every pass;
+                    // SuccessFactors parsed it again and emptied the whole
+                    // form each time (EY, 10 minutes, LOOP, 2026-12-12).
+                    if(cfg.file && own.toLowerCase().includes(cfg.file.toLowerCase())) continue;
                     // A control that DELETES or DOWNLOADS a document is never
                     // an upload: SuccessFactors names it "Delete document X.pdf
                     // Opens a dialog", "opens a dialog" read as the upload verb,
@@ -767,7 +772,7 @@ class FileUploadMixin(FormEngineConstants):
                   return out.sort((a,b)=>Number(b.acts)-Number(a.acts));
                 }
                 """,
-                {"wanted": wanted, "other": other, "verb": self._ATTACH_VERB_RX},
+                {"wanted": wanted, "other": other, "verb": self._ATTACH_VERB_RX, "file": path.name},
             ) or []
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_upload_through_attachment_card.scan")
