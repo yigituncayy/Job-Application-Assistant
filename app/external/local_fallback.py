@@ -2084,6 +2084,8 @@ class LocalFallbackProcessor:
                     barren = "bu işverenin kayıt formu profil değerini sunmuyor (hesap açılamaz, DB kaydı)"
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "account_registry.cannot_register")
+        if not barren:
+            barren = self.tracking_db.resting_same_link(row)
         if barren and operator_rerun:
             barren = ""
         if barren:

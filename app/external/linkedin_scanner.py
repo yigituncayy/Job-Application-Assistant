@@ -2368,6 +2368,8 @@ class ExternalLinkedInScanner:
                     self.db.upsert_job(job)
                     if twin_status in {"EASY_APPLY_SKIPPED","LANGUAGE_SKIPPED"}:
                         self.db.set_status(job_id,twin_status,f"Aynı şirket+başlık: {twin}")
+                    elif twin_status == "ACCOUNT_IMPOSSIBLE":
+                        self.db.set_status(job_id,"LOCAL_SKIPPED",f"Aynı ilan {twin}: işveren Türkiye'den kayıt almıyor")
                     else:
                         self.db.set_status(job_id,"ALREADY_APPLIED",f"Aynı şirket+başlık: {twin} {twin_status}")
                         stats.already_applied+=1
