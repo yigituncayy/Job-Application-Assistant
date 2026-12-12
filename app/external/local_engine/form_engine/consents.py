@@ -101,7 +101,7 @@ class ConsentMixin(FormEngineConstants):
                       const marketing=/(newsletter|marketing|campaigns?|promotional|advertis|job alert|product update|commercial communication)/i;
                       // "I ACKNOWLEDGE" (Netflix/Eightfold's Candidate Privacy
                       // dialog over the whole form, 2026-11-17).
-                      const accept=/^(accept|i accept|accept all|accept and continue|agree|i agree|acknowledge|i acknowledge|i understand|consent|i consent|continue|proceed|ok|accepteren|akkoord|accepter|aceptar|accetta|zustimmen|akzeptieren|kabul et|kabul ediyorum)(?:\s*(?:&|\/|and|or)\s*(?:continue|accept|agree|consent|acknowledge))?$/i;
+                      const accept=/^(accept|i accept|accept all|accept and continue|agree|i agree|acknowledge|i acknowledge|i understand|(?:i have |i've )?read and (?:understood|understand|accept(?:ed)?|agreed?)|gelesen und verstanden|consent|i consent|continue|proceed|ok|accepteren|akkoord|accepter|aceptar|accetta|zustimmen|akzeptieren|kabul et|kabul ediyorum)(?:\s*(?:&|\/|and|or)\s*(?:continue|accept|agree|consent|acknowledge))?$/i;
                       const reject=/^(decline|reject|disagree|print|cancel|close|back|weigern|ablehnen|reddet)$/i;
                       const openerRx=/(read and accept|accept|acknowledge).{0,40}(privacy|data)|data privacy statement|provide consent to create|consent to create my (?:candidate )?profile/i;
 
@@ -262,6 +262,13 @@ class ConsentMixin(FormEngineConstants):
                         const target=acceptIn(dialog);
                         if(!target) continue;
                         const label=clean(target.innerText||target.value||'');
+                        // Some statements enable Accept only once read to the end.
+                        for(const pane of [dialog,...dialog.querySelectorAll('*')]){
+                          if(pane.scrollHeight>pane.clientHeight+20&&/auto|scroll/.test(getComputedStyle(pane).overflowY)){
+                            pane.scrollTop=pane.scrollHeight; pane.dispatchEvent(new Event('scroll',{bubbles:true}));
+                          }
+                        }
+                        await new Promise(r=>setTimeout(r,120));
                         target.click();
                         await new Promise(r=>setTimeout(r,150));
                         await new Promise(requestAnimationFrame);

@@ -358,7 +358,9 @@ class Guard:
         if name == "field.filled":
             key = (_norm(record.get("label")), _norm(record.get("answer")))
             job.writes[key] += 1
-            self._novel(("w",) + key)
+            # The same answer in the next ROW is progress (medmix: 30 skill
+            # rows); in the same box it is not.
+            self._novel(("w",) + key + (min(job.writes[key], max(1, int(record.get("rows") or 0))),))
             limit = int(self.s["same_write_limit"] or 0)
             if limit:
                 # One answer per row that stood on the page before the first
