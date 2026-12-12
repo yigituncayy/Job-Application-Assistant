@@ -1600,7 +1600,12 @@
                     clean(ariaOwner.getAttribute('aria-labelledby')).split(' ').filter(Boolean)
                       .map(id => clean(document.getElementById(id)?.innerText)).filter(Boolean).join(' ')
                     || ariaOwner.getAttribute('aria-label'), true);
-                  if (ariaName && !optionLabels.has(ariaName) && ariaName.length <= 700) return ariaName;
+                  // A LONG QUESTION IS STILL THE QUESTION. VICTUS (Workable)
+                  // asks its GDPR consent in 1,900 characters; dropped for its
+                  // length, the group was named "YES NO" and the job stopped.
+                  if (ariaName && !optionLabels.has(ariaName) && ariaName.length <= 4000) {
+                    return ariaName.length <= 700 ? ariaName : `${ariaName.slice(0, 500)} … ${ariaName.slice(-180)}`;
+                  }
                   // Its legend missing, each radio names the question itself:
                   // "Yes, Do you currently possess 3+ years ..." (Microsoft).
                   const asks = [...ariaOwner.querySelectorAll('input[aria-label]')]
@@ -1628,7 +1633,9 @@
                     || owner.getAttribute('aria-label')
                     || clean(owner.querySelector(':scope > legend')?.innerText)
                   , true);
-                  if (named && !optionLabels.has(named) && named.length <= 700) return named;
+                  if (named && !optionLabels.has(named) && named.length <= 4000) {
+                    return named.length <= 700 ? named : `${named.slice(0, 500)} … ${named.slice(-180)}`;
+                  }
                 }
 
                 // A radiogroup often owns only options. Its question is a
