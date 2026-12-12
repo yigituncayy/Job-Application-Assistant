@@ -700,6 +700,17 @@ class FormFillMixin(FormEngineConstants):
                     already_ok = refreshed_same is not None and self._field_effectively_answered(
                         refreshed_same, expected_answer=previous_answer
                     )
+                # TWO BOXES, ONE NAME. Workable calls the applicant's own text and
+                # each job row's text "Summary"; saving a row left the other
+                # box's answer as the receipt, and the finished VICTUS form was
+                # "reverted" until the loop guard dropped it. Nothing reverts to
+                # a different paragraph: the one standing there is the answer.
+                if not already_ok and field.kind == "textarea" and live_state:
+                    standing = str(live_state.get("value") or "").strip()
+                    if len(standing) >= 60 and bool(live_state.get("valid", True)):
+                        already_ok = True
+                        successful_answers[field.fingerprint] = standing
+                        self._completed_operations[self._operation_key(field)] = standing
                 if already_ok:
                     repeat_counts[field.fingerprint] = repeat_counts.get(field.fingerprint, 0) + 1
                     if repeat_counts[field.fingerprint] == 1:

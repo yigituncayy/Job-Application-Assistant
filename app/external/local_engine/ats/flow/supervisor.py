@@ -235,6 +235,12 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     ):
         from ...exceptions import ManualCheckpoint
         raise ManualCheckpoint(f"ATS sağlayıcısının kendi sitesine çıkıldı ({host}); başvuru değil", code="vendor_site", recoverable=False)
+    # A US FEDERAL JOB IS FOR US CITIZENS, and its questionnaire is signed
+    # under penalty of law. The run filled one for the Army Corps in
+    # Wiesbaden (2026-12-12), "I did not use a large language model" included.
+    if re.fullmatch(r"(?:[\w-]+\.)*(?:usajobs|usastaffing)\.gov", host):
+        from ...exceptions import ManualCheckpoint
+        raise ManualCheckpoint(f"ABD federal ilanı ({host}); yalnız ABD vatandaşına açık", code="vendor_site", recoverable=False)
     # SUCCESSFACTORS' DEEP APPLY LINK CAN LAND ON ITS ERROR PAGE ("An error
     # occurred while processing your request"): G+D, ALDI, Danish Crown,
     # Vantage Towers (2026-11-11). The posting's own job_listing page carries
