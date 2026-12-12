@@ -142,52 +142,63 @@ def _offline_prose_answer(engine: FormEngine, field: DetectedField) -> str:
     return answer
 
 
-def _applied_before(company: str, job_id: str) -> bool | None:
-    """Did an earlier application to this employer go out? None when unknown."""
+_COMPANY_NOISE = frozenset(
+    "the inc ltd pty group web services aws limited llc llp plc gmbh ag kg se sa sas sarl srl spa bv nv ab as oy aps "
+    "corp corporation company co holding holdings international global europe emea uk usa us germany deutschland "
+    "netherlands nederland ireland spain france poland polska romania italia italy portugal canada australia india".split()
+)
+
+
+def _same_employer(one: str, two: str) -> bool:
+    """One employer under two spellings of its name.
+
+    "Bauer Media Group" was read as any company starting with "Bauer", and a
+    form asking about earlier applications got a false "Yes" (2026-12-12).
+    The distinctive words must agree; a shorter name only counts as the
+    start of the longer one from two words up.
+    """
+    a, b = ([w for w in re.findall(r"[^\W_]+", str(n or "").casefold()) if w not in _COMPANY_NOISE] for n in (one, two))
+    if not a or not b:
+        return False
+    short, long = sorted((a, b), key=len)
+    return a == b or (len(short) >= 2 and long[: len(short)] == short)
+
+
+def _earlier_applications(company: str, job_id: str, title: str = "") -> list[str] | None:
+    """Dates of earlier applications to this employer (and role); None when unknown."""
     import sqlite3
 
-    words = [w for w in re.findall(r"[a-z0-9]+", company.casefold()) if w not in {"the", "inc", "ltd", "pty", "group", "web", "services"}]
-    if not words:
+    if not str(company or "").strip():
         return None
     db = Path(__file__).resolve().parents[4] / "data" / "external_apply.db"
     try:
         conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
         try:
             rows = conn.execute(
-                "SELECT linkedin_job_id FROM external_jobs WHERE status IN ('LOCAL_SUBMITTED','SHORTLIST_APPLIED','EASY_APPLIED')"
-                " AND lower(company) LIKE ? AND linkedin_job_id <> ?",
-                (f"%{words[0]}%", job_id),
+                "SELECT company, title, applied_at FROM external_jobs WHERE status IN "
+                "('LOCAL_SUBMITTED','SHORTLIST_APPLIED','EASY_APPLIED') AND linkedin_job_id <> ?",
+                (job_id,),
             ).fetchall()
         finally:
             conn.close()
     except Exception as _obs_exc:  # noqa: BLE001
-        obs.swallowed(_obs_exc, "_applied_before")
+        obs.swallowed(_obs_exc, "_earlier_applications")
         return None
-    return bool(rows)
+    return sorted(
+        str(when or "") for name, role, when in rows
+        if _same_employer(company, name) and (not title or normalize_text(role or "") == normalize_text(title))
+    )
+
+
+def _applied_before(company: str, job_id: str, title: str = "") -> bool | None:
+    """Did an earlier application to this employer go out? None when unknown."""
+    found = _earlier_applications(company, job_id, title)
+    return None if found is None else bool(found)
 
 
 def _first_application_date(company: str, job_id: str) -> str:
     """ISO date (YYYY-MM-DD) of the first application to this employer, or ""."""
-    import sqlite3
-
-    words = [w for w in re.findall(r"[a-z0-9]+", company.casefold()) if w not in {"the", "inc", "ltd", "pty", "group", "web", "services"}]
-    if not words:
-        return ""
-    db = Path(__file__).resolve().parents[4] / "data" / "external_apply.db"
-    try:
-        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
-        try:
-            row = conn.execute(
-                "SELECT min(applied_at) FROM external_jobs WHERE status IN ('LOCAL_SUBMITTED','SHORTLIST_APPLIED','EASY_APPLIED')"
-                " AND lower(company) LIKE ? AND linkedin_job_id <> ? AND applied_at IS NOT NULL",
-                (f"%{words[0]}%", job_id),
-            ).fetchone()
-        finally:
-            conn.close()
-    except Exception as _obs_exc:  # noqa: BLE001
-        obs.swallowed(_obs_exc, "_first_application_date")
-        return ""
-    return str(row[0] or "")[:10] if row else ""
+    return next((when[:10] for when in _earlier_applications(company, job_id) or [] if when), "")
 
 
 def _job_is_turkiye(job: dict) -> bool:
@@ -2234,7 +2245,11 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         r"(?i)\b(?:previously|ever|already|before)\b.{0,20}\bappl(?:ied|y)\b|\bappl(?:ied|y)\b.{0,40}\b(?:before|previously|in the past)\b",
         str(field.label or ""),
     ):
-        applied = _applied_before(str(getattr(engine.job, "company", "") or ""), str(getattr(engine.job, "job_id", "") or ""))
+        about_role = re.search(r"(?i)\b(?:to|for)\s+(?:the|this)\s+(?:same\s+)?(?:role|position|job|vacancy|opening)\b", str(field.label or ""))
+        applied = _applied_before(
+            str(getattr(engine.job, "company", "") or ""), str(getattr(engine.job, "job_id", "") or ""),
+            title=str(getattr(engine.job, "title", "") or "") if about_role else "",
+        )
         if applied is not None:
             from ..ai.option_matching import no_option, yes_option
             options = [str(o) for o in field.options]

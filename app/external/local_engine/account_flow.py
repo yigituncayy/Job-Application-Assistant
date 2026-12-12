@@ -3557,7 +3557,12 @@ class AccountFlowManager:
                 signed_in = self._login_with_stored(self._credentials())
                 print(f"      [ACCOUNT] giriş {'başarılı' if signed_in else 'olmadı'}")
                 return bool(signed_in)
+            # The sentence beside the form first: SuccessFactors' header "Log in"
+            # opens another tab, "Already a registered user? Please sign in"
+            # the login window over this form (Alstom, 2026-12-12).
             link = find_clickable(self.page, (
+                r"^\s*please sign in", r"^\s*please log ?in", r"^\s*sign in here", r"^\s*log ?in here",
+            )) or find_clickable(self.page, (
                 r"please sign in", r"please log ?in", r"sign in here", r"log ?in here",
                 r"^\s*(?:log ?in|sign ?in)\s+to\s+apply\s*$",
                 # CVWarehouse: "Log in to save time" / "I have applied before".
