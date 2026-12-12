@@ -135,6 +135,7 @@ _SCAN_JS = (
         const typedSubmit = type === 'submit' || type === 'image'
           || (tag === 'button' && !type && inForm);
         if (!text && !typedSubmit) continue;
+        if (E.fileCardButton(el)) continue;
         const rect = el.getBoundingClientRect();
         const bar = positioned(el);
         const below = rect.top + rect.height / 2 >= lastBottom - 4;

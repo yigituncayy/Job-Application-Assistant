@@ -773,6 +773,20 @@
    * MUI menu, a date picker -- is usually portaled to <body>, outside the
    * dialog but ON TOP of it, and stays live: that is what the hit test is
    * for. Pass `surface` when calling in a loop; null means "no modal". */
+  /* THE X ON A FILE CARD IS NOT THE FORM'S BUTTON. Schuberg Philis draws a
+   * captionless <button> (type defaults to "submit") beside each file input
+   * and its real Next outside the <form>: the two X's were pressed as "next"
+   * and removed the CV, then the letter (2026-12-12). A captionless button
+   * whose nearest field is one file input, inside that input's own box. */
+  NS.fileCardButton = (el) => {
+    if (!el || NS.actionText(el)) return false;
+    for (let n = el.parentElement, d = 0; n && d < 6; n = n.parentElement, d++) {
+      if (n.tagName === 'FORM' || n === document.body) return false;
+      const fields = n.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select');
+      if (fields.length) return fields.length === 1 && fields[0].type === 'file';
+    }
+    return false;
+  };
   NS.inert = (el, surface) => {
     const s = surface === undefined ? NS.surface() : surface;
     if (!s || !el) return false;

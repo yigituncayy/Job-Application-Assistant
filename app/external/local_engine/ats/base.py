@@ -1355,7 +1355,7 @@ class ATSAdapter(ABC):
                   const minFields = root ? 2 : 4;
                   let best = null, bestScore = -1, bestText = '';
                   for (const el of scope.querySelectorAll('button,input[type=submit],[role=button]')) {
-                    if (!visible(el)) continue;
+                    if (!visible(el) || (E && E.fileCardButton(el))) continue;
                     const text = clean([el.innerText, el.value,
                       el.getAttribute('aria-label'), el.getAttribute('title')]
                       .filter(Boolean).join(' '));
