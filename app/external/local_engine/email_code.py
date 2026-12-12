@@ -439,8 +439,11 @@ def _poll_mailbox(
     if not address or not password:
         print(f"      ! {label}: GMAIL_ADDRESS/GMAIL_APP_PASSWORD tanımlı değil")
         return ""
+    from ..unattended import offline_seconds
+
     started = time.monotonic()
     deadline = started + max(10.0, float(timeout_seconds))
+    offline_before = offline_seconds()
     # IMAP's SINCE granularity is a day; the message list is filtered by the
     # real timestamp below, so only mail newer than the click can win.
     search_date = time.strftime("%d-%b-%Y", time.gmtime(max(0.0, since - 86_400)))
@@ -449,6 +452,9 @@ def _poll_mailbox(
     held = ""
 
     while time.monotonic() < deadline and not stopped():
+        # No internet, no mail: that time does not count against the wait.
+        offline_now = offline_seconds()
+        deadline, offline_before = deadline + offline_now - offline_before, offline_now
         best, best_stamp = "", 0.0
         # A mailbox wait is work, not a hang: the unattended watchdog killed a
         # live verification-code wait at 180 s (2026-11-19 09:07).

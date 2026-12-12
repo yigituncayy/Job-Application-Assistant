@@ -92,11 +92,18 @@ class FormFillMixin(FormEngineConstants):
         self._budget_turn = None
         if current is not None:
             spent = self.__dict__.setdefault("_field_seconds", {})
-            spent[current[0]] = spent.get(current[0], 0.0) + time.monotonic() - current[1]
+            spent[current[0]] = spent.get(current[0], 0.0) + self._field_clock() - current[1]
 
     #: One field may not hold the form longer than this, in any mode. A SAP
     #: ComboBox write ran 187 s inside ONE turn and the run looked frozen.
     DEFAULT_FIELD_TIME_BUDGET = 90.0
+
+    @staticmethod
+    def _field_clock() -> float:
+        """Monotonic time without the minutes the internet was gone."""
+        from ...unattended import offline_seconds
+
+        return time.monotonic() - offline_seconds()
 
     def _field_budget_seconds(self) -> float:
         return float(getattr(self, "field_time_budget_seconds", 0) or 0) or self.DEFAULT_FIELD_TIME_BUDGET
@@ -106,7 +113,7 @@ class FormFillMixin(FormEngineConstants):
         turn = getattr(self, "_budget_turn", None)
         if turn is None:
             return
-        spent = self.__dict__.get("_field_seconds", {}).get(turn[0], 0.0) + time.monotonic() - turn[1]
+        spent = self.__dict__.get("_field_seconds", {}).get(turn[0], 0.0) + self._field_clock() - turn[1]
         if spent > self._field_budget_seconds():
             raise _FieldUnrecoverable(f"alan süresi aşıldı ({spent:.0f} sn)")
 
@@ -119,7 +126,7 @@ class FormFillMixin(FormEngineConstants):
             obs.event("field.time_budget_exceeded", level="WARNING", label=str(field.label)[:120],
                       required=bool(field.required), seconds=int(spent))
             return True
-        self._budget_turn = (key, time.monotonic())
+        self._budget_turn = (key, self._field_clock())
         return False
 
     _PAY_PERIOD_WORDS = (
