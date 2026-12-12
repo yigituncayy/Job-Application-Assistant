@@ -8,6 +8,7 @@ from __future__ import annotations
 from ..probe.vendor_frames import app_frames
 
 from .... import obs
+from ..probe import eval_deep
 from ..utils import normalize_text
 import re
 from .common import (
@@ -52,6 +53,36 @@ class ConsentMixin(FormEngineConstants):
                 except Exception:
                     continue
         return 0
+
+    def _accept_upload_consent(self) -> bool:
+        """Answer the privacy window a file choice opens, so the file is taken.
+
+        Infineon (Eightfold): choosing the CV opens "Privacy Policy ... Ok /
+        Cancel" and the upload starts only after Ok. Left open it made the
+        whole form inert (0 fields) and the CV was never attached
+        (2026-12-12). Only a window without any question of its own counts.
+        """
+        for _ in range(4):
+            self.page.wait_for_timeout(250)
+            try:
+                asking = bool(eval_deep(self.page, r"""() => {
+                  const ns=window.__EAA, root=ns.surface();
+                  if(!root) return false;
+                  const text=String(root.innerText||'');
+                  if(text.length>6000 || !/privacy|data protection|personal data|datenschutz|personenbezogen|privacidad|confidentialit|persoonsgegevens/i.test(text)) return false;
+                  return !ns.deepQueryWithin(root,'input:not([type=hidden]),textarea,select,[role=combobox]').some(el=>ns.visible(el));
+                }""", default=False))
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "_accept_upload_consent")
+                return False
+            if asking:
+                if not self.accept_privacy_dialog():
+                    return False
+                print("      [UPLOAD-CONSENT] dosya seçince açılan gizlilik penceresi onaylandı")
+                self._invalidate_dom_generation("upload consent")
+                self.page.wait_for_timeout(1_200)
+                return True
+        return False
 
     def accept_privacy_dialog(self) -> int:
         """Open a privacy statement, press its Accept, and prove it took.

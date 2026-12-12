@@ -256,13 +256,16 @@ def refuse_reason(text: str, href: str = "", *, tag: str = "", role: str = "", s
     if aw.is_decoy(label) and not (
         (typed_submit or tag == "input") and re.fullmatch(
             r"\s*(?:register|sign ?up|create (?:an |my )?account|registrieren|registreren|s'inscrire|registrarse)\s*",
-            label, re.I)):
+            label, re.I)) and not (
+        # Creatio's CV form ends in <input type=submit value="Share">: a real
+        # submit input of the filled form, not a social button (2026-12-12).
+        typed_submit and tag == "input" and re.fullmatch(r"\s*share\s*", label, re.I)):
         return "decoy"
     if _BACK.search(label) and not (aw.is_next(label) or aw.is_submit(label)):
         return "back"
     if _ADD.search(label):
         return "add_entry"
-    if _AUXILIARY.search(label) and not (aw.is_next(label) or aw.is_submit(label)):
+    if _AUXILIARY.search(label) and not (typed_submit and tag == "input" and label.casefold() == "share") and not (aw.is_next(label) or aw.is_submit(label)):
         return "auxiliary"
     if _LOGIN_ONLY.search(label):
         return "login"
