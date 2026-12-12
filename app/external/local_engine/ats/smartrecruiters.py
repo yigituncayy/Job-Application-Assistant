@@ -56,6 +56,7 @@ from pathlib import Path
 
 from .generic import GenericAdapter
 from ..probe import eval_deep
+from ..utils import normalize_text
 from .... import obs
 
 
@@ -293,7 +294,9 @@ class SmartRecruitersAdapter(GenericAdapter):
             // editor is an empty "Add" form -- saving it writes a blank row.
             const filled = NS.deepQueryWithin(section, 'input,textarea')
               .filter(el => el.type !== 'file' && String(el.value || '').trim()).length;
-            out.push({ section: section.tagName.toLowerCase(), over: long, filled });
+            const saved = NS.deepQueryWithin(section, '[data-test="education-entry-institution"]')
+              .map(p => String(p.textContent || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+            out.push({ section: section.tagName.toLowerCase(), over: long, filled, saved });
           }
           return out;
         }
@@ -312,6 +315,18 @@ class SmartRecruitersAdapter(GenericAdapter):
         if not drafts:
             return
         for draft in drafts:
+            # A DEGREE HE DOES NOT HAVE IS CANCELLED, NOT SAVED. The parser
+            # opened a second Education editor (Major "Research Office CRM", his
+            # graduation project) under the saved Anadolu card; saved, it sent
+            # the same university twice on some twenty applications, or stopped
+            # on its empty Institution (InPost, Ubisoft, CBRE).
+            if self._education_already_saved(draft):
+                if self._click_history_button("oc-education", r"^cancel\b"):
+                    self.page.wait_for_timeout(600)
+                    print("      [SMARTRECRUITERS] kayıtta olmayan eğitim taslağı iptal edildi")
+                    self.form._invalidate_dom_generation("smartrecruiters surplus education cancelled")
+                    self.mark_progress()
+                    continue
             if not int(draft.get("filled") or 0):
                 if self._click_history_button(draft.get("section", ""), r"^cancel\b"):
                     self.page.wait_for_timeout(600)
@@ -328,6 +343,15 @@ class SmartRecruitersAdapter(GenericAdapter):
                 except Exception as _obs_exc:  # noqa: BLE001
                     obs.swallowed(_obs_exc, "_settle_history_drafts.invalidate")
                 self.mark_progress()
+
+    def _education_already_saved(self, draft: dict) -> bool:
+        """Do the saved cards already show every school on record?"""
+        if str(draft.get("section") or "") != "oc-education":
+            return False
+        saved = " | ".join(normalize_text(str(s)) for s in draft.get("saved") or [])
+        schools = [normalize_text(self.form._record_name("education", r) or "")
+                   for r in self.form._history_records("education")]
+        return bool(saved and schools) and all(school and school in saved for school in schools)
 
     def _open_drafts(self) -> list[dict]:
         try:
