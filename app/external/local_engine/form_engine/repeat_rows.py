@@ -432,7 +432,7 @@ class RepeatRowsMixin(FormEngineConstants):
         specific = _ROLE_WORDS.get(kind, {})
         # A BARE "Name" IN AN EDUCATION ROW NAMES THE PROGRAMME. Bizneo's
         # Training row ("Name", "Center") got the applicant's full name.
-        if kind == "education" and label in {"name", "nombre", "nome", "nom", "full name", "title"}:
+        if kind == "education" and label in {"name", "nombre", "nome", "nom", "full name", "title", "programme"}:
             return "programme"
         if kind == "language":
             # "This is my native language" ticks the row's language as the
