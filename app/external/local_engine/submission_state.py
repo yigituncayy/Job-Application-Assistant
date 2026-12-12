@@ -526,6 +526,17 @@ class SubmissionSuccessDetector:
             return True
         return False
 
+    #: A THANK-YOU THAT OPENS THE APPLICATION. Sparkasse's chat greets with
+    #: "Thank you for applying! I'm Mia, and I'll guide you through this quick
+    #: application ... are you ready to get started?": no name was given yet
+    #: and the job was recorded as submitted (2026-12-12).
+    OPENING_GREETING_RE = re.compile(
+        r"\b(?:thank you for applying|thanks for applying|danke fur (?:deine|ihre) bewerbung|vielen dank fur (?:deine|ihre) bewerbung)\b"
+        r"(?=.{0,500}?\b(?:guide you through (?:this|the|your) (?:\w+ ){0,2}application|ready to get started|ready to start|let s (?:get started|start with)|"
+        r"start with your|bereit loszulegen|fuhre (?:dich|sie) durch)\b)",
+        re.I | re.S,
+    )
+
     @classmethod
     def assess_text(
         cls,
@@ -540,7 +551,7 @@ class SubmissionSuccessDetector:
         page_closed: bool = False,
         before_text: str = "",
     ) -> SuccessEvidence:
-        normalized = normalize_text(text)
+        normalized = cls.OPENING_GREETING_RE.sub(" ", normalize_text(text).replace("\u2019", "'").replace("'", " "))
         before_normalized = normalize_text(before_text) if before_text else ""
         ntitle = normalize_text(title)
         nurl = str(url or "").casefold()

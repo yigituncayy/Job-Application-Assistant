@@ -795,6 +795,20 @@ class FormFillMixin(FormEngineConstants):
                 except Exception as _obs_exc:  # noqa: BLE001
                     obs.swallowed(_obs_exc, "same_answer.row_owned")
             limit = 2 if identity else 8
+            # ROWS THAT WERE THERE BEFORE THE FIRST WRITE ARE QUESTIONS, NOT A
+            # GROWING LIST. medmix's CV parser made 23 skill rows, each with its
+            # own required "Type"; the seventh same answer ended the job as a
+            # LOOP (2026-12-12). Revolut's list starts with one box.
+            rows_at_start = self.__dict__.setdefault("_same_label_rows_at_start", {})
+            row_key = (page_key, same_key[0])
+            if row_key not in rows_at_start:
+                rows_at_start[row_key] = sum(
+                    1 for item in fields
+                    if normalize_text(str(item.label or ""))[:120] == same_key[0] and item.kind == field.kind
+                )
+            if not identity:
+                limit = max(limit, rows_at_start[row_key] + 2)
+            self._same_label_rows = rows_at_start[row_key]
             if count >= limit and field.kind not in {"radio", "checkbox", "checkbox_group", "file"}:
                 ignored_optional.add(field.fingerprint)
                 self._deferred_operations.add(self._operation_key(field))

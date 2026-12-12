@@ -525,6 +525,7 @@ class FormEngineCore(FormEngineConstants):
             required=bool(field.required),
             answer="[REDACTED]" if secret else str(answer)[:200],
             option_count=len(field.options or []),
+            rows=int(getattr(self, "_same_label_rows", 0) or 0),
         )
         key = self._operation_key(field)
         self._completed_operations[key] = str(answer)

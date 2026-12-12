@@ -413,6 +413,9 @@ class LocalFallbackProcessor:
         r"\b(?:this\s+)?(?:position|job|vacancy|role|posting|opening|job\s+offer)\s+(?:is\s+)?no\s+longer\s+"
         r"(?:open|available|active|accepting)"
         r"|\bno\s+longer\s+accepting\s+applications\b"
+        # Fitzii (Survalent) and UltiPro (Modern Niagara), 2026-12-12.
+        r"|\b(?:job\s+opening|position|job|vacancy|role|posting|opportunity)\s+is\s+(?:not\s+currently|currently\s+not)\s+"
+        r"(?:accepting\s+applications|available)\b"
         r"|\b(?:position|job|vacancy|posting)\s+has\s+(?:been\s+)?(?:closed|filled|expired)\b"
         r"|\bvacature\s+is\s+(?:gesloten|niet\s+meer\s+(?:beschikbaar|open)|verlopen)\b"
         r"|\b(?:stelle|stellenanzeige|stellenausschreibung)\s+ist\s+(?:nicht\s+mehr\s+(?:verfugbar|aktiv|ausgeschrieben)|bereits\s+besetzt)\b"
