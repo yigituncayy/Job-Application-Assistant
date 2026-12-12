@@ -474,7 +474,19 @@ class ConsentMixin(FormEngineConstants):
                           && !futureRx.test(text);
                       };
 
+                      // A RADIO IS A QUESTION'S ANSWER, NEVER A CONSENT BOX.
+                      // EY's privacy paragraph shares a container with "* Have
+                      // you ever worked at EY?": its first [aria-checked] node
+                      // was the YES radio, clicked as "required consent" after
+                      // every correct No (2026-12-12).
+                      const isRadio=el=>!!el && (
+                        el.matches?.('input[type="radio"],[role="radio"],[role="radiogroup"]')
+                        || !!el.closest?.('[role="radio"],[role="radiogroup"]')
+                        || !!el.querySelector?.('input[type="radio"],[role="radio"]')
+                        || el.control?.type==='radio');
+
                       const clickAndVerify=async(target,stateNode,wrapper)=>{
+                        if(isRadio(target)) return false;
                         const node=stateNode||target;
                         const native=(node?.matches?.('input[type="checkbox"]') ? node : null)
                           || wrapper?.querySelector?.('input[type="checkbox"]');
@@ -599,12 +611,12 @@ class ConsentMixin(FormEngineConstants):
                         if(!isRequired(native,wrapper,raw)) continue;
 
                         const candidate=(
-                          wrapper.querySelector?.(
+                          [...(wrapper.querySelectorAll?.(
                             'input[type="checkbox"],[role="checkbox"],'
                             +'[aria-checked],[aria-pressed],[data-state],'
                             +'label[for] [class*="checkbox" i],label[for] [class*="checkmark" i],'
                             +'[class*="checkbox" i],[class*="checkmark" i],[class*="check-box" i]'
-                          )
+                          )||[])].find(el=>!isRadio(el))
                           || (native ? textNode.closest?.('label') : null)
                         );
                         // Never fall back to arbitrary legal text. In particular
