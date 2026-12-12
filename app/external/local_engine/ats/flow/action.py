@@ -286,6 +286,16 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 if action is not None:
                     print(f"      [ACTION] sayfanın söylediği gönderim düğmesi: '{named.group(1).strip()}'")
                     obs.event("action.page_named_submit", label=named.group(1).strip()[:60])
+            # A stored application waiting for its owner (Oracle, Wesco).
+            if action is None and re.search(r"(?i)\bdo you want to confirm your (?:job )?application\b", said):
+                waiting = adapter.page.get_by_role("button", name="Confirm", exact=True).filter(visible=True).first
+                if waiting.count():
+                    action = waiting
+                    # The form was filled in an earlier visit: the thank-you
+                    # page after this press is its receipt.
+                    adapter._application_form_started = True
+                    print("      [ACTION] bekleyen başvuru onaylanıyor: 'Confirm'")
+                    obs.event("action.pending_application_confirm")
             # THE REVIEW STEP OF A STARTED APPLICATION SENDS WITH "APPLY".
             # SuccessFactors' new wizard (Hiab): steps 1-4 filled, step "5.
             # Review" shows the answers read-only over one bare "Apply" -- read

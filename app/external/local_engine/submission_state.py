@@ -537,6 +537,8 @@ class SubmissionSuccessDetector:
         re.I | re.S,
     )
 
+    PENDING_CONFIRM_RE = re.compile(r"\bdo you want to confirm your (?:job )?application\b", re.I)
+
     @classmethod
     def assess_text(
         cls,
@@ -552,6 +554,11 @@ class SubmissionSuccessDetector:
         before_text: str = "",
     ) -> SuccessEvidence:
         normalized = cls.OPENING_GREETING_RE.sub(" ", normalize_text(text).replace("\u2019", "'").replace("'", " "))
+        # Oracle (Wesco): "You already applied for this job ... Do you want to
+        # confirm your job application?" [Remove] [Confirm] -- unsent until
+        # Confirm is pressed, recorded as submitted (2026-12-12).
+        if cls.PENDING_CONFIRM_RE.search(normalized):
+            return SuccessEvidence()
         before_normalized = normalize_text(before_text) if before_text else ""
         ntitle = normalize_text(title)
         nurl = str(url or "").casefold()
