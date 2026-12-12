@@ -3030,7 +3030,13 @@
                 // split, each box got its own site name as its answer and the
                 // job stopped (2026-11-16).
                 const oneName = controls.every(control => control.name && control.name === controls[0].name);
-                if (!oneName && controls.length <= 4 && controls.every(control =>
+                // ...and unless the GROUP itself is what is required: Workday's
+                // "How long ago was your date of graduation?" is fieldset
+                // [aria-required] over three required boxes; split, all three
+                // durations were ticked (Ciena, 2026-12-12).
+                const groupDeclared = container?.getAttribute?.('aria-required') === 'true'
+                  || /CheckboxGroup$/.test(container?.getAttribute?.('data-automation-id') || '');
+                if (!oneName && !groupDeclared && controls.length <= 4 && controls.every(control =>
                     control.matches('input') && (control.required || control.getAttribute('aria-required') === 'true'))) continue;
                 controls.forEach(control => handledControls.add(control));
                 const checked = controls.filter(control => control.matches('input')
@@ -3040,7 +3046,19 @@
                 // .input_checkbox_label row matched [class*=label] and named
                 // the group "Yes".
                 const ownLabel = groupLabelFor(container);
-                const label = question
+                // Workday nests the list's fieldset in one that holds the
+                // question as its <legend>; unread, the list was called by its
+                // own rows ("<1 year 1-2 years 2+ years").
+                const outerLegend = (() => {
+                  for (let up = container?.parentElement, d = 0; up && d < 8; up = up.parentElement, d += 1) {
+                    if ([...up.querySelectorAll('input:not([type=hidden]),select,textarea')].some(x => !controls.includes(x))) return '';
+                    if (up.tagName !== 'FIELDSET') continue;
+                    const legend = [...up.children].find(x => x.tagName === 'LEGEND');
+                    return legend ? usableLabelText(legend.innerText, true) : '';
+                  }
+                  return '';
+                })();
+                const label = question || outerLegend
                   || (ownLabel && !options.some(option => clean(option) === clean(ownLabel)) ? ownLabel : '')
                   // The list's heading sits before it (Oracle's "Location
                   // Preference"), the way a radio group's question does.
