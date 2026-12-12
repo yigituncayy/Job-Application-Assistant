@@ -2142,6 +2142,7 @@ class AccountFlowManager:
             if attempt_key in self._verification_attempts:
                 return False
             self._verification_attempts.add(attempt_key)
+            self._code_step_at = time.time()
             print(f"      -> e-posta doğrulama kodu gelen kutusunda aranıyor (≤{int(timeout_seconds)}s)")
             self._waiting_for_code = True
             try:
@@ -2166,7 +2167,10 @@ class AccountFlowManager:
         # A CODE PORTAL DOES NOT ALSO MAIL A LINK. The code was found (and maybe
         # typed by the operator during a pause); waiting 90 s for a link that
         # never comes held the run on "doğrulama linki aranıyor".
-        if time.time() - float(getattr(self, "_code_found_at", 0.0) or 0.0) < 600:
+        # ...nor when the code step itself was here a moment ago: Oracle dropped
+        # Akamai back to its e-mail page after 1 s, and 90 s went on a link.
+        if time.time() - max(float(getattr(self, "_code_found_at", 0.0) or 0.0),
+                             float(getattr(self, "_code_step_at", 0.0) or 0.0)) < 600:
             return False
         return self._open_mailed_verification_link(since, timeout_seconds=timeout_seconds)
 
