@@ -544,7 +544,8 @@ class Guard:
             "ats": job.ats,
             "outcome": outcome,
             "db_status": status,
-            "seconds": int(time.monotonic() - job.started),
+            # the budget clock is moved by granted time; the report says real time
+            "seconds": int(time.time() - job.started_wall),
             "signature": "" if outcome == "SUBMITTED" else error_signature(outcome, detail),
             "detail": str(detail or "")[:400],
             "last_step": job.last_step,

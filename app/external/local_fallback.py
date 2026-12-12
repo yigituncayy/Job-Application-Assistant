@@ -438,6 +438,9 @@ class LocalFallbackProcessor:
         # SuccessFactors after sign-in: "This job cannot be viewed at the
         # moment. It has either been filled or ..." (ESA, 2026-11-17).
         r"|\bjob\s+cannot\s+be\s+viewed\s+at\s+the\s+moment\b"
+        # SuccessFactors' new career site (Ambu, CNH): "You can't view this
+        # job because it's not available at this time."
+        r"|\bcan\s?(?:t|not)\s+view\s+this\s+job\b"
         # Peoplise /Application/LinkExpired: "Linkinizin suresi doldu" (Aygaz).
         r"|^\s*linkinizin\s+suresi\s+doldu\s*\.?\s*$"
         r"|^\s*(?:bu\s+)?ilan(?:in)?\s+(?:suresi\s+doldu|yayindan\s+kaldirildi|kapandi|kapatilmistir|sona\s+erdi)\b"
@@ -496,7 +499,9 @@ class LocalFallbackProcessor:
                 return "Greenhouse board ?error=true; job no longer listed"
             q = " ".join(_pq(u.query).get("q", []) + _pq(u.query).get("keyword", []))
             want = re.sub(r"\s*\((?:[mfwdx]\s*/\s*)+[mfwdx]\)\s*", " ", str(row["title"] or ""), flags=re.I).strip()
-            if not (re.search(r"(?i)/search\b", u.path or "") and q.strip() and want):
+            # Danfoss sends a gone job to "/search?searchResultView=LIST".
+            listing = q.strip() or re.search(r"(?i)\bsearchresultview=", u.query or "")
+            if not (re.search(r"(?i)/search\b", u.path or "") and listing and want):
                 return ""
             links = page.evaluate("() => [...document.querySelectorAll('a')].map(a => (a.innerText||'').trim().toLowerCase())") or []
             if any(want.casefold() in str(t) for t in links):

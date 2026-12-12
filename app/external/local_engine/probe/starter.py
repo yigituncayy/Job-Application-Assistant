@@ -137,6 +137,14 @@ _VENDOR_CREDIT_TEXT = re.compile(
 _VENDOR_CREDIT_HREF = re.compile(r"utm_(?:campaign|content|medium)=(?:powered[-_]?by|referral)", re.I)
 
 
+#: The employer's mailing list, not a job: CNH's header "JOIN US" leads to
+#: SuccessFactors' lead form ("/lp/Data Capture/"), which was filled as the
+#: application (2026-12-12). "/talentcommunity/apply/<id>" is a real one.
+_TALENT_POOL_HREF = re.compile(
+    r"/lp/data(?:%20|[ +_-])?capture|/talent[-_]?(?:community|network|pool)(?=[/?#]|$)(?!/apply)", re.I,
+)
+
+
 _LEGAL_TEXT = re.compile(
     r"datenschutz|privacy|gdpr|dsgvo|impressum|imprint|gizlilik|kvkk|aydinlatma|aydınlatma"
     r"|privacidad|confidentialit|informativa|cookie|nutzungsbedingungen|terms of use"
@@ -165,6 +173,8 @@ def refuse_reason(text: str, href: str = "") -> str:
     # (#applicationProcess) was pressed instead of "Direct application".
     if re.match(r"\s*#[\w-]{2,}", str(href or "")) and not is_apply_entry(text):
         return "in-page section link"
+    if href and _TALENT_POOL_HREF.search(str(href)):
+        return "talent pool sign-up"
     if _VENDOR_CREDIT_TEXT.search(text) or (href and _VENDOR_CREDIT_HREF.search(href)):
         return "vendor_credit"
     if is_third_party_apply(text):

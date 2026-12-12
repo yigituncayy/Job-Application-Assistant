@@ -101,7 +101,7 @@ class ConsentMixin(FormEngineConstants):
                       const marketing=/(newsletter|marketing|campaigns?|promotional|advertis|job alert|product update|commercial communication)/i;
                       // "I ACKNOWLEDGE" (Netflix/Eightfold's Candidate Privacy
                       // dialog over the whole form, 2026-11-17).
-                      const accept=/^(accept|i accept|accept all|accept and continue|agree|i agree|acknowledge|i acknowledge|i understand|consent|i consent|continue|proceed|ok|accepteren|akkoord|accepter|aceptar|accetta|zustimmen|akzeptieren|kabul et|kabul ediyorum)(?:\s*(?:&|and)\s*continue)?$/i;
+                      const accept=/^(accept|i accept|accept all|accept and continue|agree|i agree|acknowledge|i acknowledge|i understand|consent|i consent|continue|proceed|ok|accepteren|akkoord|accepter|aceptar|accetta|zustimmen|akzeptieren|kabul et|kabul ediyorum)(?:\s*(?:&|\/|and|or)\s*(?:continue|accept|agree|consent|acknowledge))?$/i;
                       const reject=/^(decline|reject|disagree|print|cancel|close|back|weigern|ablehnen|reddet)$/i;
                       const openerRx=/(read and accept|accept|acknowledge).{0,40}(privacy|data)|data privacy statement|provide consent to create|consent to create my (?:candidate )?profile/i;
 
@@ -158,7 +158,15 @@ class ConsentMixin(FormEngineConstants):
                         'button,[role="button"],a'
                       )].filter(visible).find(el=>{
                         const label=clean(el.innerText||el.textContent||el.getAttribute('aria-label')||'');
-                        if(!openerRx.test(label)){
+                        // A REQUIRED POLICY THAT OPENS A DIALOG, whatever it
+                        // says: Dynatrace's "Please read our Privacy Notice to
+                        // learn more..." (required, aria-haspopup=dialog) was
+                        // never opened and Apply was pressed three times.
+                        const named=clean(el.getAttribute('aria-label')||'')+' '+label;
+                        const tied=el.id?document.querySelector('label[for="'+CSS.escape(el.id)+'"]'):null;
+                        const demanded=el.getAttribute('aria-haspopup')==='dialog'&&legal.test(named)
+                          &&(/\brequired\b/i.test(named)||!!(tied&&(/\*/.test(tied.innerText||'')||tied.querySelector('.required,[class*="required" i]'))));
+                        if(!demanded&&!openerRx.test(label)){
                           // TÜV Rheinland: "Please read and accept our Privacy
                           // Policy to continue." with a button "Privacy notice"
                           // -- the card asks, the button only names the paper.
