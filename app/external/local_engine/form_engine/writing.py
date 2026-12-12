@@ -561,6 +561,7 @@ class FieldWriterMixin(FormEngineConstants):
             self._begin_upload_watch()
             self._set_files_through_trigger(target, path)
             self._note_consumed_upload(target, path)
+            self._accept_upload_consent()
             # ONE INPUT FOR EVERY DOCUMENT: once the CV is filed the list drops
             # "CV" and the input reads as a generic optional upload -- Weibel's
             # hr-manager page required a cover letter that was never sent.
