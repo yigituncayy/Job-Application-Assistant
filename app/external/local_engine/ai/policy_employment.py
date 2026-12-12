@@ -159,6 +159,14 @@ def resolve(
     # Application Support for an IT System Administrator advert. Rank the
     # titles by the words they share with this advert's title and the
     # applicant's own roles; up to three, the advert's own first.
+    # A text box for it takes this advert's title: a model named the former
+    # job instead ("I am applying for the System & Network Assistant
+    # Specialist role", H-FARM, 2026-12-12).
+    if intent == "PREFERRED_POSITION" and not options and str(kind or "") == "text":
+        advert = str((job.get("title", "") if isinstance(job, dict) else getattr(job, "title", "")) or "").strip()
+        if advert:
+            return {"status": "planned", "intent": intent, "action": "fill_text", "value": advert,
+                    "confidence": 0.95, "grounding_keys": ["job.title"], "short_reason": "the role applied for"}
     if intent == "PREFERRED_POSITION" and options:
         import re as _re
 

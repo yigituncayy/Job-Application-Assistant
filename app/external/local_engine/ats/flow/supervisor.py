@@ -314,6 +314,10 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 has_search = not adapter.page.evaluate(
                     "() => /^[^:]{4,40}:\\s*\\S.*\\(\\d+\\)\\s*$/.test(document.title || '')"
                     " && !!document.querySelector('input[type=password]')"
+                    # Signed in, the application itself: its "Title" (Mr/Ms)
+                    # box matched the search's and the filled form was left
+                    # as "posting not found" (H-FARM, 2026-12-12).
+                    " || document.querySelectorAll('.rcmFormElement').length >= 4"
                 )
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "sf_search_is_application")

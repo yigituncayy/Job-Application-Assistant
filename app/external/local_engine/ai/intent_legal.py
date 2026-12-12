@@ -1008,4 +1008,6 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
            "beginndatum", "date de debut", "fecha de inicio", "data di inizio") and not has(
            "employment", "employer", "company", "previous", "worked", "position held", "degree", "study"):
         return "START_AVAILABILITY"
+    if re.search(r"\bdate (?:on which |that )?you (?:are|would be|will be|become) available\b|\bavailable for employment\b", own):
+        return "START_AVAILABILITY"
     return "UNKNOWN"

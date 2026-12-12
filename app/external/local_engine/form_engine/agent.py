@@ -448,7 +448,7 @@ class FieldAgentMixin(FormEngineConstants):
         was searched as "Türkiye" and given up. The rows that answer are one
         search away: ask the list itself, then decide.
         """
-        from ..utils import canonical_country_option
+        from ..utils import canonical_country_option, is_turkish_demonym
 
         if field.kind != "combobox":
             return merged
@@ -504,7 +504,11 @@ class FieldAgentMixin(FormEngineConstants):
             if canonical_country_option(row) == "turkiye":
                 return row
             joined = row.replace(" ", "")
-            return joined if canonical_country_option(joined) == "turkiye" else ""
+            if canonical_country_option(joined) == "turkiye":
+                return joined
+            # A nationality list names people: "Turkish" was found by the
+            # search and thrown away, "Asia/Pacific Other" sent (H-FARM).
+            return joined if intent != "RESIDENCE_COUNTRY" and is_turkish_demonym(joined) else ""
 
         found: list[str] = []
         for stem in self._COUNTRY_SEARCH_STEMS:

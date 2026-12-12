@@ -166,6 +166,18 @@ def canonical_gender(value: str) -> str | None:
 _COUNTRY_ROW_DECORATION_RX = re.compile(r"[+()\[\]{}\d/|-]+")
 
 
+def is_turkish_demonym(row: str) -> bool:
+    """"Turkish" and its spellings: the applicant's row in a nationality list.
+
+    Never a country name, so only a nationality/citizenship question may use it.
+    """
+    word = re.sub(r"\s+", "", str(row or "")).strip(" .*").casefold().replace("\u0307", "")
+    return word in {
+        "turkish", "turk", "t\u00fcrk", "t\u00fcrkisch", "tuerkisch", "turc", "turque", "turco", "turca",
+        "turks", "turkse", "tyrkisk", "turkisk", "turkkilainen", "turecka", "tureck\u00e1", "tureckie",
+    }
+
+
 def canonical_country_option(value: str) -> str | None:
     normalized = normalize_text(value)
     for canonical, aliases in COUNTRY_OPTION_CANONICAL.items():

@@ -852,6 +852,11 @@ def ats_key_of(ats: str, url: str) -> str:
     host = m.group(1).casefold()
     # A SHARED BOARD names the employer in the path: two failures at one
     # SmartRecruiters company must not hold back every other company there.
+    # SuccessFactors data centres (career5.successfactors.eu) serve hundreds of
+    # employers; without "company=" the address names none of them.
+    if re.search(r"(?:^|\.)(?:successfactors\.(?:com|eu)|sapsf\.(?:com|eu|cn))$", host):
+        tenant = re.search(r"(?i)[?&](?:career_)?company=([^&#]+)", str(url or ""))
+        return f"{host}/{tenant.group(1).casefold()}" if tenant else ""
     if host in _SHARED_BOARDS:
         first = next((seg for seg in (m.group(2) or "").split("/") if seg), "")
         return f"{host}/{first.casefold()}" if first else host

@@ -1259,6 +1259,12 @@ class FieldExtractionMixin(FormEngineConstants):
                                re.sub(r"[^A-Za-z]", "", str(row.get("dom_id", ""))))
             if signed:
                 label = f"Signature Date ({signed.group(1).capitalize()})"
+            # SuccessFactors reads its mask and widget into the name: "...
+            # available for employment DD/MM/YYYY datePicker" is a date box.
+            masked = re.search(r"(?i)\s*\b(?:dd|mm)[/.-](?:mm|dd)[/.-]yyyy\s+date ?picker\s*$", label)
+            if masked and kind == "text":
+                label, kind = label[:masked.start()].strip() or label, "date"
+                row = {**row, "kind": kind}
             # "Company" / "Title" ARE THE PRESENT JOB'S when the id says so
             # (SuccessFactors "currentCompany" / "currentTitle"): Alstom got
             # "Alstom" and "Mr" (2026-12-12).
@@ -1582,6 +1588,13 @@ class FieldExtractionMixin(FormEngineConstants):
                     field.fingerprint = stable_hash(
                         normalize_text(label), part, field.kind, str(occurrence), "split-date",
                     )
+        # "PREFIX" IN FRONT OF THE FIRST NAME IS MR/MS, not a dial code: EY's
+        # title list was searched for +90 until the job ran out of time.
+        for box, following in zip(fields, fields[1:]):
+            if re.fullmatch(r"(?i)\W*(?:name )?prefix\W*", str(box.label or "")) and re.search(
+                r"(?i)\b(?:first|given|legal|full|last|sur) ?-?name\b|\bfirst name\b", str(following.label or "")
+            ):
+                box.label = "Salutation (Mr/Ms)"
         return fields
 
     @staticmethod
