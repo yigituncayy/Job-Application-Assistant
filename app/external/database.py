@@ -506,7 +506,34 @@ class ExternalDatabase:
         for status in self.SETTLED_TWIN_STATUSES:
             if status in found:
                 return found[status], status
+        # ONE ADVERT, A CARD PER CITY. Colt posts the same job in Lisbon,
+        # Dublin, Amsterdam and Madrid; its sign-up form has no Türkiye, and
+        # each card cost a LinkedIn view and a minute of form (2026-12-12).
+        for row in self.conn.execute(
+            "SELECT linkedin_job_id, title FROM external_jobs WHERE company=? COLLATE NOCASE AND linkedin_job_id<>? "
+            "AND status IN ('LOCAL_MANUAL_REQUIRED','LOCAL_SKIPPED') AND updated_at>=? "
+            "AND (last_error LIKE '%hesap açılamaz%')",
+            (str(company).strip(), str(linkedin_job_id), since),
+        ):
+            if key(row[1]) == title_key:
+                return str(row[0]), "ACCOUNT_IMPOSSIBLE"
         return "", ""
+
+    def resting_same_link(self, row: Any) -> str:
+        """Why the same advert (same link, same title) under another id is resting, or ""."""
+        url = str(row["external_url"] or "").split("#")[0].rstrip("/")
+        title = " ".join(str(row["title"] or "").casefold().split())
+        if not url or not title:
+            return ""
+        for other in self.conn.execute(
+            "SELECT linkedin_job_id, title, external_url, status, last_error, retry_after FROM external_jobs "
+            "WHERE company=? COLLATE NOCASE AND linkedin_job_id<>? AND attempt_count>0 AND retry_after>?",
+            (str(row["company"] or "").strip(), str(row["linkedin_job_id"]), utc_now()),
+        ):
+            if (str(other["external_url"] or "").split("#")[0].rstrip("/") == url
+                    and " ".join(str(other["title"] or "").casefold().split()) == title):
+                return f"aynı ilan ({other['linkedin_job_id']}) dinleniyor: {str(other['last_error'] or '')[:120]}"
+        return ""
 
     def should_skip(self, linkedin_job_id: str) -> bool:
         row = self.get_job(linkedin_job_id)
