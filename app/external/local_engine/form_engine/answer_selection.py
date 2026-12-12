@@ -2074,6 +2074,12 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                             visible_profile_choice = str(row)
                             print(f"      [PROFILE-FIRST] {field.label[:60]}: bölge listesinin tek satırı '{row}' seçildi")
                             break
+                    # Curium (SuccessFactors): with Country = Türkiye the State
+                    # list holds one row, the country itself ("Turkey").
+                    if visible_profile_choice is None and len(real_rows) == 1 and re.fullmatch(
+                            r"(?i)\s*(?:t[uü]rk[iİ]ye|turkey|t[uü]rkei|turquie|turqu[ií]a|turchia|turkije)\s*", str(real_rows[0])):
+                        visible_profile_choice = str(real_rows[0])
+                        print(f"      [PROFILE-FIRST] {field.label[:60]}: bölge listesinin tek satırı ülkenin kendisi; '{real_rows[0]}' seçildi")
                 if visible_profile_choice is None:
                     if field.required:
                         raise ManualCheckpoint(
