@@ -1071,7 +1071,11 @@ class FieldAgentMixin(FormEngineConstants):
         # classified as UNKNOWN, no policy ever saw it, and the question
         # travelled to the model and then to a human -- while the Turkish
         # number went in beside an American dial code. Shape decides here.
-        if intent == "UNKNOWN" and self._is_phone_dial_field_runtime(policy_field):
+        # ...but a No/Yes list is no dial list: EY's "Are you an EY alumni?"
+        # beside the phone got "+90" (2026-12-12).
+        from ..ai.form_agent_v2 import _options_are_boolean as _boolean_rows
+        if intent == "UNKNOWN" and not (policy_options and _boolean_rows(policy_options)) \
+                and self._is_phone_dial_field_runtime(policy_field):
             intent = "PHONE_COUNTRY_CODE"
         # "Select all fields you have experience with" takes every row; the
         # model ticked one (ai/skill_checklist.py). Shape and wording, any intent.

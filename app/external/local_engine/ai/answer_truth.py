@@ -383,6 +383,13 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         employer = normalize_text(named.group(1))
         if employer and not any(h and (h.split()[0] in employer or employer.split()[0] in h) for h in held):
             return "no", "never worked for this employer"
+    # "Are you an EY alumni?" asks the same thing; a university's own alumni
+    # question is his education, not his employment.
+    alum = re.match(r"^are you (?:an? |part of the )?(.{2,40}?) (?:alumni|alumnus|alumna|alum)\b", q)
+    if alum and not re.search(r"universit|school|college|academy|program", q):
+        employer = normalize_text(alum.group(1))
+        if employer and not any(h and (h.split()[0] in employer or employer.split()[0] in h) for h in held):
+            return "no", "never worked for this employer"
     # Any "have you ever been employed by / worked in <Org>", however long:
     # Citi's "Have you ever been employed by KPMG LLP ... in a director or above
     # position and/or performed any services for Citi ..." and BNP Paribas'
