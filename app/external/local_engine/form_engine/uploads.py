@@ -383,7 +383,13 @@ class FileUploadMixin(FormEngineConstants):
                       for(const inp of document.querySelectorAll('input[type="file"]')){
                         if(inp.files?.length && [...inp.files].some(f=>clean(f.name)===wanted)) return true;
                       }
-                      const body=clean(document.body?.innerText||'');
+                      let body=clean(document.body?.innerText||'');
+                      // A row with its own "Use" only offers an old upload.
+                      for(const offer of document.querySelectorAll('a,button,[role=button]')){
+                        if(!/^(?:use|use this(?: file)?|select|choose|verwenden|auswählen|utiliser|choisir|usar|seleccionar|selecionar|usa|seleziona|gebruik(?:en)?|kullan|seç)$/i.test(clean(offer.innerText||''))) continue;
+                        const row=clean(offer.parentElement?.innerText||'');
+                        if(row && row.length<200) body=body.replace(row,' ');
+                      }
                       if(body.includes(wanted)) return true;
                       const dot=wanted.lastIndexOf('.');
                       const stem=dot>0 ? wanted.slice(0,dot) : wanted;
