@@ -233,7 +233,16 @@ class FileUploadMixin(FormEngineConstants):
     def _mark_upload_confirm(self, stems: list[str]) -> str:
         """"upload" / "final" for the button marked, "" when none is."""
         return str(eval_deep(self.page, r"""(stems) => {
-              const ns=window.__EAA, root=ns.surface();
+              const ns=window.__EAA;
+              let root=ns.surface();
+              // A WINDOW WITHOUT A BACKDROP IS STILL THE UPLOADER'S WINDOW.
+              // SuccessFactors' older "Upload CV" dialog dims nothing, so it
+              // is no surface; its Upload was never pressed, the CV stayed off
+              // file and the cover letter went into the same window (Terma).
+              if(!root){
+                const held=ns.deepQueryAll('input[type=file]').find(el=>el.files && el.files.length && ns.visible(el));
+                root=held && held.closest('[role=dialog],[role=alertdialog],dialog,[class*="dialogBox" i],[class*="fd-dialog--active" i]');
+              }
               if(!root) return false;
               const compact=v=>String(v||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
               const text=compact(root.innerText||root.textContent);
