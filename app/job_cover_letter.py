@@ -144,6 +144,17 @@ def compose_letter(*, company: str, title: str, template: str, description: str 
             .replace("{{STACK}}", _stack_sentence(description))
             .replace("{{RELOCATION}}", _relocation_sentence(location))
         )
+    # THE LETTER NAMES THE JOB'S OWN COUNTRY. Datacom's Sydney application said
+    # "open to relocation within Europe" (2026-12-12).
+    from .country_pay import country_of
+    country = country_of(str(location or ""))
+    if country in {"turkiye", "turkey"}:
+        template = template.replace("İstanbul and open to relocation within Europe.", "İstanbul.")
+        template = template.replace(" I would require the appropriate work authorization and employer sponsorship where applicable.", "")
+    elif country:
+        template = template.replace(
+            "open to relocation within Europe",
+            f"ready to relocate to {_COUNTRY_NAMES.get(country, country.title())}")
     paragraphs = template.split("\n\n")
     target = f"the {title} position" + (f" at {company}" if company else "")
     opening = f"I am interested in {target}."
