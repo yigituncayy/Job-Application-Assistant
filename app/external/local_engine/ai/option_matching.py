@@ -1163,6 +1163,7 @@ def _option_degree_level(option: str) -> int | None:
     if phrase in {"high school diploma", "high school", "ged", "secondary school"}:
         return 0
     levels = []
+    strange: list[str] = []
     for token in tokens:
         level = _DEGREE_TOKEN_LEVELS.get(token)
         if level is None and len(token) > 5 and token.endswith("s"):
@@ -1177,8 +1178,18 @@ def _option_degree_level(option: str) -> int | None:
             # a B.Sc. holder was entered as an associate (2026-10-18).
             if token in _DEGREE_SUBJECT_WORDS:
                 continue
-            return None
+            strange.append(token)
+            continue
         levels.append(level)
+    if strange:
+        # A national name beside a level said in full: "Bachelor Degree/ HEP1/
+        # IUFM" (H-FARM). Only a spelled-out level survives an unknown word,
+        # and never one the words take back.
+        said = {w for w in ("bachelor", "bachelors", "master", "masters", "doctorate", "phd") if w in tokens}
+        if len(levels) != 1 or not said or any(re.fullmatch(
+            r"post|pre|non|no|not|some|without|student|studying|partial|incomplete|pursuing|progress|current|currently|"
+            r"candidate|equivalent|higher|above|below|less|than|years?|credits?|certificate|diploma", t) for t in strange):
+            return None
     return max(levels) if levels else None
 
 

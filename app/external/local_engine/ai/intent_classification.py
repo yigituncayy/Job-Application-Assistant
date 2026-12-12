@@ -1370,7 +1370,12 @@ def _classify_intent(
     )) or own.strip() == "dob":
         return "DATE_OF_BIRTH"
 
-    if _contains_any(text, ("phone country", "country code", "dial code", "calling code", "phone code")):
+    # The neighbour's label is not this question: "Are you an EY alumni?"
+    # (Yes / No) stood beside "Phone Number (include country code...)" and was
+    # searched for +90 (2026-12-12).
+    yes_no = bool(options) and len(options) <= 4 and any(
+        normalize_text(str(o)) in {"yes", "no"} for o in options)
+    if not yes_no and _contains_any(text, ("phone country", "country code", "dial code", "calling code", "phone code")):
         return "PHONE_COUNTRY_CODE"
 
     if _contains_any(text, ("current company", "current employer", "present employer", "employer name")):
