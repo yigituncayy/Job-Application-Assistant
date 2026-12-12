@@ -3785,7 +3785,16 @@
                     // Many ATS uploaders reset the native input after upload.
                     // A visible nearby filename is strong evidence the upload
                     // actually persisted.
-                    const nearby = clean(container?.innerText || '');
+                    let nearby = clean(container?.innerText || '');
+                    // A FILE ON OFFER IS NOT A FILE ATTACHED. Oracle lists old
+                    // uploads beside the empty slot, each with "Use": the CV's
+                    // name there read as the slot's value and the required
+                    // resume was never uploaded (Digital Realty).
+                    for (const offer of container?.querySelectorAll?.('a,button,[role=button]') || []) {
+                      if (!/^(?:use|use this(?: file)?|select|choose|verwenden|auswählen|utiliser|choisir|usar|seleccionar|selecionar|usa|seleziona|gebruik(?:en)?|kullan|seç)$/i.test(clean(offer.innerText || ''))) continue;
+                      const row = clean(offer.parentElement?.innerText || '');
+                      if (row && row.length < 200) nearby = nearby.replace(row, ' ');
+                    }
                     // "Drop or select (.doc / .docx / .pdf)" is an accept
                     // hint, not an uploaded file. Require a real basename.
                     const fileMatch = nearby.match(/[^\s()[\]{}\/\\,;]*[\p{L}\p{N}_-][^\s()[\]{}\/\\,;]*\.(?:pdf|docx?|rtf|txt|jpg|jpeg|png)\b/iu);
