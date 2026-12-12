@@ -543,7 +543,11 @@ _LOGIN_CODE_MAIL = re.compile(
     r"|codice\s+(?:di\s+accesso|di\s+verifica)|verificatiecode|inlogcode"
     r"|(?:giri[sş]|do[gğ]rulama)\s+kodu"
     # Ikano: "Candidate registration code ... use this 6-digit code".
-    r"|registration\s+code|\b\d-digit\s+code|your\s+code\s*:",
+    r"|registration\s+code|\b\d-digit\s+code|your\s+code\s*:"
+    # Wesco (Oracle): "we need to confirm your identity. Please enter the code
+    # below when prompted" -- in the inbox a second after Submit, never read,
+    # the finished application expired (2026-12-12).
+    r"|confirm\s+your\s+identity|enter\s+(?:the|this)\s+(?:following\s+)?code|code\s+expires\s+in",
     re.I,
 )
 
