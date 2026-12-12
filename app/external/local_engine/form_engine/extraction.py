@@ -313,6 +313,25 @@ class FieldExtractionMixin(FormEngineConstants):
                     }
                   }
                   let context='';
+                  // A LONE BOX CALLED "YES" IS NAMED BY ITS QUESTION (the
+                  // light-DOM rule of extract_fields.js, for a shadow tree):
+                  // Cpl's "I agree to Cpl's Privacy Policy ... *" was an
+                  // optional box "Yes" and Submit was refused (2026-12-12).
+                  if(/checkbox/i.test(String(el.getAttribute('type')||el.getAttribute('role')||''))
+                     && /^(yes|true|evet|ja|oui|s[ií]|sim|tak|ano|da|kyllä|igen)\s*\*?$/i.test(clean(labels.find(t=>clean(t))||''))){
+                    const said=clean(labels.find(t=>clean(t))||'');
+                    let node=el;
+                    for(let depth=0;node && depth<6;depth++){
+                      const r2=node.getRootNode?.();
+                      node=node.parentElement || ((r2 && r2.nodeType===11) ? r2.host : null);
+                      if(!node) break;
+                      if((window.__EAA.deepQueryWithin(node,'input:not([type=hidden]),select,textarea,[role=checkbox],[role=radio],[role=combobox]')||[]).some(x=>x!==el)) break;
+                      const asked=[...node.querySelectorAll('label,legend,[class*="label" i],[class*="question" i]')]
+                        .filter(x=>!x.contains(el)).map(x=>clean(x.innerText||x.textContent||''))
+                        .find(t=>t.length>=8 && t.length<=900 && t!==said);
+                      if(asked){ labels.unshift(asked); context=asked; break; }
+                    }
+                  }
                   let cur=el.parentElement;
                   for(let depth=0;cur && depth<4;depth++,cur=cur.parentElement){
                     const text=clean(cur.innerText||cur.textContent||'');
