@@ -907,6 +907,13 @@ class AnswerSelectionMixin(FormEngineConstants):
                     field, str(field.value or ""), str(previous)
                 ):
                     return False
+                # A list whose chosen row IS the answer, the same way: medmix's
+                # 100 finished skill rows were asked again before every next
+                # one, 5 s a turn (2026-12-12). Equality only.
+                if field.kind == "select" and not getattr(field, "multiple", False) \
+                        and normalize_text(str(field.value or "")) \
+                        and normalize_text(str(field.value or "")) == normalize_text(str(previous)):
+                    return False
                 if field.kind == "file" and str(field.value or "").strip() and (
                     Path(str(field.value)).name.casefold() == Path(str(previous)).name.casefold()
                 ):
