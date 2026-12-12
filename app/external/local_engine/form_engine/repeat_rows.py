@@ -195,6 +195,7 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "end_date": _words(
             "end", "to", "bis", "ende", "enddatum", "tot", "hasta", "fin", "bitis",
             "until", "graduation", "abschlussdatum", "ate", "termino", "fine",
+            "year completed", "date completed", "completion date", "completion year", "year of completion",
             # Only the DATE of leaving: "Reason for Leaving" (Flexjet) got "May 2026".
             "date of relieving", "relieving date", "date of leaving", "leaving date", "cikis tarihi",
         ),

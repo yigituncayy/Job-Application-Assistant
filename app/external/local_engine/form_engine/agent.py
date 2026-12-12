@@ -540,8 +540,16 @@ class FieldAgentMixin(FormEngineConstants):
             self._check_cancelled()
             if not self._type_search_term(target, field, stem):
                 break
-            rows = self._wait_for_real_dropdown_options(1800, target)
-            found = [name for name in (applicant_row(row) for row in rows) if name]
+            # The filter answers from the server: read at once, the rows are
+            # still the first page ("Afghan ... "), and all three searches were
+            # over in 3 s without seeing Türkiye (H-FARM, 2026-12-12).
+            before = [str(row) for row in merged[:8]]
+            for _ in range(7):
+                rows = self._wait_for_real_dropdown_options(1800, target)
+                found = [name for name in (applicant_row(row) for row in rows) if name]
+                if found or (rows and [str(row) for row in rows[:8]] != before and len(rows) < 60):
+                    break
+                self.page.wait_for_timeout(350)
             if found:
                 break
         try:
@@ -1167,6 +1175,13 @@ class FieldAgentMixin(FormEngineConstants):
             # semantic answer into it corrupts the widget and leaves the real
             # question unanswered.
             calendar_part = self._is_calendar_part(policy_options)
+            # ...unless the box is named after a year of his life: "Year
+            # Completed" of the degree became this year (H-FARM, 2026-12-12).
+            if calendar_part and re.search(
+                r"(?i)\b(?:complet\w*|graduat\w*|finish\w*|attend\w*|obtained|awarded|birth|start year|end year|year of)\b",
+                str(policy_field.label or ""),
+            ):
+                calendar_part = ""
             if calendar_part:
                 today = date.today()
                 wanted = (
