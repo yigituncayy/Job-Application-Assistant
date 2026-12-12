@@ -2006,6 +2006,10 @@ class FieldExtractionMixin(FormEngineConstants):
                 raw = first
 
         if normalize_text(raw) in {"name", "your name", "applicant name", "candidate name"}:
+            # "Name" of a degree: Bizneo's ...professional_educations_attributes
+            # [..][degree] under "Training" got the applicant's own name.
+            if normalize_text(raw) == "name" and re.search(r"(?i)educations?_attributes.*degree", str(semantic_hint or "")):
+                return "Programme"
             return "Full Name"
         if kind == "email":
             return "Email"

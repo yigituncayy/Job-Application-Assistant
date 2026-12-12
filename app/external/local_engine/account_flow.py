@@ -1766,6 +1766,9 @@ class AccountFlowManager:
         r"^\s*verify\s*$", r"^\s*confirm\s*$", r"^\s*continue\s*$",
         r"^\s*submit\s*$", r"^\s*next\s*$", r"^\s*doğrula\s*$", r"^\s*dogrula\s*$",
         r"^\s*onayla\s*$", r"^\s*best[aä]tigen\s*$", r"^\s*bevestigen\s*$",
+        # Bizneo speaks the browser's or the country's language: "Verificar"
+        # (Noesis) stood beside the typed code and was never pressed.
+        r"^\s*(?:verificar|comprobar|validar|confirmar|v[eé]rifier|valider|confirmer|verifica|conferma|verifi[eë]ren|controleren|bekr[aä]fta|verifiera|bekræft|verifiser|vahvista|zweryfikuj|potwierd[zź]|ov[eě][rř]it|potvrdit|meger[oő]s[ií]t[eé]s|verific[aă]|confirm[aă]|[uü]berpr[uü]fen|verifizieren)\s*$",
     )
 
     def _page_is_fillable_form(self, *, after_create: bool = False) -> bool:
@@ -1943,6 +1946,7 @@ class AccountFlowManager:
         submit = find_clickable(self.page, (
             r"^\s*(?:verify|confirm|validate)(?:\s+(?:email|code|e-mail))?(?:\s+(?:and|&)\s+(?:submit|continue|apply|send))?\s*$",
             r"^\s*(?:doğrula|dogrula|onayla|best[aä]tigen|bevestigen)\s*$",
+            self.VERIFY_SUBMIT_PATTERNS[-1],
         ))
         if submit is None:
             try:
