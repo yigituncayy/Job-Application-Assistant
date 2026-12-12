@@ -71,6 +71,13 @@ def classify_intent(
         intent = _classify_intent_cached(key)
     except TypeError:  # unhashable input: classify without the cache
         intent = _classify_intent(label, context, kind=kind, options=options)
+    # "Current Employer?" BESIDE A DATE IS THE NEIGHBOUR'S NAME. Ryanair's "To
+    # Date", "From Date" and "Type of Business" were overwritten with "Not
+    # currently employed" (2026-12-12).
+    if intent in {"CURRENT_COMPANY", "CURRENT_JOB_TITLE"} and context and re.search(
+            r"(?i)\bdate\b|\btype of business\b|\bindustry\b|^\W*(?:from|to|start|end)\b", str(label or "")) \
+            and not re.search(r"(?i)\b(?:company|employer|job|title|position|role)\b", str(label or "")):
+        return _classify_intent(label, "", kind=kind, options=options)
     # "I AGREE TO SHARE MY GENDER DATA" IS A CONSENT, NOT A GENDER. Ubisoft's
     # required tick box was given "Male" and the application stopped
     # (2026-12-12). The verb that opens the sentence decides, not its topic.

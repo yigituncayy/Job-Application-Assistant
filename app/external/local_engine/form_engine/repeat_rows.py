@@ -727,6 +727,33 @@ class RepeatRowsMixin(FormEngineConstants):
         self._repeat_row_cache = None
         return True
 
+    def _shadow_row_info(self, field: DetectedField) -> dict | None:
+        """The row of a box when the WHOLE row lives in shadow roots.
+
+        Ryanair's UI5 history step: Job Title, Employer, Current Employer?,
+        From / To Date three times over, filled by the CV parser. No row was
+        seen, so "To Date" took its neighbour's meaning and was overwritten
+        with "Not currently employed". The n-th "To Date" belongs to the n-th
+        "Employer", and that box names the record.
+        """
+        cached = getattr(self, "_extract_cache", None)
+        fields = [f for f in (list(cached[1]) if cached else []) if str(f.key or "").startswith("s")]
+        own = normalize_text(field.label)
+        same = [str(f.key) for f in fields if normalize_text(f.label) == own]
+        if str(field.key) not in same:
+            return None
+        row = same.index(str(field.key))
+        for kind, role in (("work_experience", "company"), ("education", "school")):
+            names = [f for f in fields if self._repeat_field_role(kind, f) == role]
+            if len(names) != len(same):
+                continue
+            shown = normalize_text(str(names[row].value or ""))
+            record = next((i for i, r in enumerate(self._history_records(kind))
+                           if shown and normalize_text(self._record_name(kind, r) or "") == shown), None)
+            if record is not None:
+                return {"row": record, "rows": len(same), "row_labels": [str(names[row].label)], "heading": ""}
+        return None
+
     def _row_of_previous_field(self, field: DetectedField) -> tuple[dict | None, bool]:
         """The row of the nearest mapped history box above this one."""
         if not _has_word(normalize_text(field.label), _ROLE_WORDS["common"]["start_date"] + _ROLE_WORDS["common"]["end_date"]):
@@ -774,6 +801,7 @@ class RepeatRowsMixin(FormEngineConstants):
             # components the row scan cannot see; read as an availability
             # question, the education start date became today.
             info, editor = self._row_of_previous_field(field)
+            info = info or self._shadow_row_info(field)
         if not info:
             return None
         kind = self._repeat_section_kind(info)
