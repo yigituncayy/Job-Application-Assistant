@@ -35,6 +35,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -328,6 +329,58 @@ class Guard:
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "unattended.stall_stack")
 
+    # -- the connection -------------------------------------------------------
+    #: THE WI-FI DROPPED, THE FORM DID NOT FAIL. 2026-12-12: the adapter lost
+    #: the router for 1-3 minutes five times in an hour; a code mail "never
+    #: came", a finished form was refused ("not working right now") and a
+    #: country list never loaded. The watchdog notices, the main thread waits
+    #: at its next poll and the time offline is taken off every clock.
+    offline = False
+    offline_total = 0.0
+
+    @staticmethod
+    def _online() -> bool:
+        for host in ("1.1.1.1", "8.8.8.8"):
+            try:
+                with socket.create_connection((host, 443), timeout=3):
+                    return True
+            except OSError:
+                continue
+        return False
+
+    def _watch_connection(self, gap: float) -> bool:
+        """Watchdog tick: True while there is no internet."""
+        if self._online():
+            if self.offline:
+                self.offline = False
+                print("\n[NETWORK] bağlantı geri geldi; ilan kaldığı yerden sürüyor.")
+                obs.event("unattended.online_again", total_s=int(self.offline_total))
+            return False
+        job = self.job
+        if not self.offline:
+            # One failed probe is not an outage.
+            self.offline = not self._stop.wait(2) and not self._online()
+            if not self.offline:
+                return False
+            print("\n[NETWORK] internet bağlantısı koptu; geri gelene kadar bekleniyor (ilan süresi durduruldu).")
+            obs.event("unattended.offline", level="WARNING", in_job=job is not None)
+        self.offline_total += gap
+        if job is not None:
+            job.started += gap
+            job.offline_s = getattr(job, "offline_s", 0.0) + gap
+            job.novelty_at = time.monotonic()
+        self.beat()
+        return True
+
+    def _wait_while_offline(self) -> None:
+        """Main thread: touch nothing until the connection is back (15 min at most)."""
+        from ..browser import idle_sleep
+
+        end = time.monotonic() + 900
+        while self.offline and time.monotonic() < end:
+            idle_sleep(2)
+        idle_sleep(3)
+
     def touch(self, *, budget: bool = True) -> None:
         """New evidence from outside the engine (a manual pause): start over."""
         self.beat()
@@ -448,6 +501,8 @@ class Guard:
         if paused:
             job.novelty_at = time.monotonic()
             return
+        if self.offline and not (self.pending_abort or job.abort):
+            self._wait_while_offline()
         verdict = self.pending_abort or job.abort or self._verdict(job)
         self._ai_budget(job)
         if verdict is not None:
@@ -740,6 +795,8 @@ class Guard:
                 self.touch(budget=True)
                 continue
             try:
+                if self._watch_connection(gap):
+                    continue
                 self._watch_once()
             except Exception as exc:  # noqa: BLE001 - the watchdog never dies
                 obs.swallowed(exc, "unattended.watchdog")
@@ -971,6 +1028,11 @@ def current() -> Guard | None:
 def install(guard: Guard | None) -> None:
     global _CURRENT
     _CURRENT = guard
+
+
+def offline_seconds() -> float:
+    """Seconds this run has spent without internet (no clock may count them)."""
+    return _CURRENT.offline_total if _CURRENT is not None else 0.0
 
 
 def beat() -> None:

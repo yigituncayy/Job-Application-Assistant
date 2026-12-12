@@ -628,6 +628,8 @@ class LocalFallbackProcessor:
                 guard.touch()
         self._job_budget_generation = generation
         budget = float(self.local_cfg.get("job_time_budget_seconds", 480) or 0)
+        if budget > 0 and guard is not None:
+            budget += float(getattr(guard.job, "offline_s", 0.0) or 0.0)
         if started and budget > 0 and not self._manual_pause.paused and time.time() - started > budget:
             self._job_budget_started = 0.0
             print(f"[JOB-BUDGET] ilan {int(budget)} sn'yi aştı; bırakılıyor, sıradakine geçiliyor.")
