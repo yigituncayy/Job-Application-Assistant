@@ -717,6 +717,12 @@ class WriteRecoveryMixin(FormEngineConstants):
                         return
                     if stale and self._question_moved_on(field):
                         return
+                # THE STEP CHANGED UNDER A TEXT BOX. Cpl still showed the old
+                # page for a second after Continue; "First Name" was queued
+                # again, the next step replaced it and a question nobody asks
+                # any more stopped the form for 40 s, every run (2026-12-12).
+                elif stale and field.kind != "file" and self._question_moved_on(field):
+                    return
                 # The widget searched every spelling and answered without the
                 # row: another round types the same terms into the same list.
                 if {str(field.key or ""), str(target_field.key or "")} & self._search_verdict_keys:
