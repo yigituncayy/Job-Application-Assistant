@@ -3318,6 +3318,13 @@ class AccountFlowManager:
         if not typed:
             tried.discard(host)
             return False
+        # A KNOWN PORTAL'S CAPTCHA-GUARDED SIGN-IN IS THE PERSON'S TICK, NOT A
+        # REASON TO REGISTER. SuccessFactors (Liebherr, Deutsche Boerse, BT,
+        # Hexagon) drew a CAPTCHA on "Sign In": the press did nothing, the
+        # gate took that as "no account", filled the registration again and
+        # stopped on ITS CAPTCHA -- every day (user, 2026-12-15: "it should
+        # login directly"). E-mail + password stay typed; the tab is left.
+        self._captcha_guarded_sign_in(before_press=True)
         login = find_clickable(self.page, self.LOGIN_PATTERNS)
         if login is None and not self._registration_form_visible():
             login = find_clickable(self.page, self.PASSWORD_STEP_SUBMIT, prefer_bottom=True)
@@ -3416,6 +3423,7 @@ class AccountFlowManager:
         except Exception:  # noqa: BLE001
             still_asking = False
         if still_asking and str(self.page.url or "") == before_url:
+            self._captcha_guarded_sign_in(before_press=False)
             return False
         if not self._login_form_visible():
             self.registry.record(before_url, email, "login_ok")
@@ -3424,6 +3432,23 @@ class AccountFlowManager:
             self.registry.record(before_url, email, "login_ok")
             return True
         return False
+
+    def _captcha_guarded_sign_in(self, *, before_press: bool) -> None:
+        """Stop on a CAPTCHA'd sign-in of a portal the registry knows."""
+        try:
+            if not self.registry.known(str(self.page.url or "")):
+                return
+            if not _active_captcha_dom(self.page) or _captcha_solution_present(self.page):
+                return
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_captcha_guarded_sign_in")
+            return
+        obs.event("account.login_captcha_left", url=str(self.page.url)[:200], before_press=before_press)
+        print("      -> bu portalda hesap kayıtlı; giriş CAPTCHA korumalı: e-posta+parola yazıldı, tik + Sign In sende (kayıt açılmıyor)")
+        raise ManualCheckpoint(
+            "Giriş CAPTCHA korumalı; e-posta ve parola yazıldı, tikleyip giriş yap -- başvuruyu program doldurur.",
+            code="captcha", recoverable=False,
+        )
 
     def _email_only_login(self, email: str) -> bool:
         """A login box that asks only for the e-mail: fill it and press its button.

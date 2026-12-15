@@ -4908,7 +4908,10 @@ class LocalFallbackProcessor:
                             note = f"{ACCOUNT_CAPTCHA_NOTE}; CAPTCHA'yı çöz + hesabı aç, başvuruyu program doldurur"
                             try:
                                 flow = adapter.account_flow
-                                flow.registry.record(str(page.url), str(flow._credentials().get("email") or ""), "captcha_pending")
+                                # A sign-in left for the tick keeps what the
+                                # registry knows ("created" is not demoted).
+                                if not flow.registry.has_account(str(page.url)):
+                                    flow.registry.record(str(page.url), str(flow._credentials().get("email") or ""), "captcha_pending")
                             except Exception as _obs_exc:  # noqa: BLE001
                                 obs.swallowed(_obs_exc, "captcha_leave_open.registry")
                         self.tracking_db.set_status(job_id, status, note)
