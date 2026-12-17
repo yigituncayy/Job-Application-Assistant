@@ -90,6 +90,17 @@ _MAINTENANCE_LINE = re.compile(
 )
 
 
+def _operator_job(job_id: str) -> bool:
+    """Did the operator hand this job in by name? Then his choice beats the
+    title filter (2026-12-17: Cisco "Solutions Engineer" he listed himself was
+    skipped as off-profile). List: data/external_runtime/operator_jobs.json."""
+    try:
+        path = Path(__file__).resolve().parents[2] / "data" / "external_runtime" / "operator_jobs.json"
+        return str(job_id) in {str(x) for x in json.loads(path.read_text(encoding="utf-8"))}
+    except Exception:  # noqa: BLE001 - no list, no exception
+        return False
+
+
 def unattended_beat() -> None:
     """The unattended heartbeat, from a wait the person is part of."""
     from .unattended import beat
@@ -3528,7 +3539,8 @@ class LocalFallbackProcessor:
 
         from .job_filters import blocked_title_word
 
-        title_word = "" if (getattr(self, "_open_tabs_mode", False) or os.environ.get("EAA_OPEN_TABS_MODE") == "1") else blocked_title_word(str(row["title"] or ""), self.config)
+        title_word = "" if (getattr(self, "_open_tabs_mode", False) or os.environ.get("EAA_OPEN_TABS_MODE") == "1"
+                            or _operator_job(job_id)) else blocked_title_word(str(row["title"] or ""), self.config)
         if title_word:
             self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", f"skipped title word: {title_word}")
             obs.event("job.skipped_title", word=title_word, title=str(row["title"] or "")[:160])
