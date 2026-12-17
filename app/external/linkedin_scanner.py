@@ -2038,6 +2038,23 @@ class ExternalLinkedInScanner:
                     )
                     return url
 
+            # THE CLICK MAY OPEN LINKEDIN'S "Job search safety reminder"
+            # dialog instead of a tab (button-shaped Apply, 2026-12: Cisco,
+            # TrueCommerce). Its "Continue applying" is a safety/go link that
+            # already names the employer's URL; the wait never looked at it
+            # and the job went to the page agent, which lost it.
+            gate = self._safety_dialog_target()
+            if gate:
+                try:
+                    self.page.keyboard.press("Escape")
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_resolve_external_from_selected_detail")
+                print(
+                    f"[PERF-LI] safety dialog link captured: "
+                    f"{int((time.monotonic()-started)*1000)}ms"
+                )
+                return gate
+
             try:
                 current = str(self.page.url or "").strip()
             except Exception:
@@ -2086,6 +2103,27 @@ class ExternalLinkedInScanner:
             f"[PERF-LI] Apply clicked but external URL timeout: "
             f"{int((time.monotonic()-started)*1000)}ms"
         )
+        return ""
+
+    def _safety_dialog_target(self) -> str:
+        """Employer URL behind an open safety-reminder dialog's link, or ''."""
+        try:
+            hrefs = self.page.evaluate(
+                r"""() => [...document.querySelectorAll('[role=dialog] a[href*="/safety/go"], dialog a[href*="/safety/go"]')]
+                    .filter(a => { const r = a.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
+                    .map(a => a.href)"""
+            ) or []
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_safety_dialog_target")
+            return ""
+        for href in hrefs:
+            parts = urlsplit(str(href or ""))
+            if not parts.path.startswith("/safety/go"):
+                continue
+            target = dict(parse_qsl(parts.query)).get("url", "").strip()
+            host = (urlsplit(target).hostname or "").casefold()
+            if target.startswith(("http://", "https://")) and host and "linkedin.com" not in host:
+                return target
         return ""
 
     def _mark_linkedin_did_apply_yes(self) -> None:
