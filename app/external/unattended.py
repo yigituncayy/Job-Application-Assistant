@@ -591,7 +591,12 @@ class Guard:
     # -- job lifecycle -------------------------------------------------------
     def should_skip(self, job_id: str, ats_key: str) -> str:
         if str(job_id) in self.attempted:
-            return "bu çalışmada zaten denendi"
+            # An operator re-queue (data/external_runtime/operator_jobs.json)
+            # is a deliberate second try after a fix; the run's memory of the
+            # first try outlives a restart and refused it (2026-12-17).
+            from .local_fallback import _operator_job
+            if not _operator_job(job_id):
+                return "bu çalışmada zaten denendi"
         until = self.ats_cool_until.get(ats_key, 0.0)
         if until > time.time():
             return f"{ats_key} geçici bekletmede ({int((until - time.time()) / 60)} dk)"
