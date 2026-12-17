@@ -139,6 +139,13 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                         other = None
                 except Exception as _obs_exc:  # noqa: BLE001
                     obs.swallowed(_obs_exc, "action.entry_other_owner")
+            # AN ICON IS NOT A FORM'S BUTTON. Nordea's SuccessFactors form ends
+            # on "Apply"; passed over as an entry caption, the replacement was
+            # an icon-font glyph ('') and the filled form looped until
+            # LOOP abort (2026-12-17). A label without a word keeps the caption.
+            if other is not None and not re.search(r"[^\W\d_]{2,}", str(adapter._action_label(other) or "")):
+                print(f"      [ACTION] '{said}' giriş düğmesi ama aday sözsüz ikon; formun düğmesi '{said}' kalıyor")
+                other = None
             if other is not None:
                 print(f"      [ACTION] '{said}' giriş düğmesi; formun düğmesi: {adapter._action_label(other)}")
                 action = other
