@@ -90,6 +90,37 @@ def _form_layer(adapter: Any) -> str:
         return ""
 
 
+_ATS_HOST = re.compile(
+    r"(?:^|\.)(?:myworkdayjobs\.com|myworkdaysite\.com|successfactors\.(?:com|eu)|taleo\.net|icims\.com|"
+    r"oraclecloud\.com|greenhouse\.io|lever\.co|smartrecruiters\.com|ashbyhq\.com)$"
+)
+
+
+def _direct_ats_link(adapter: Any) -> str:
+    """The posting's own link into its ATS, when a chat button stands beside it.
+
+    Intact's "Apply Now" opens Paradox's chat window, which is not a form; the
+    link next to it ("Manual Application", aria "Apply directly on WorkDay")
+    is the application. Three jobs ended in a loop on the button (2026-12-20).
+    """
+    try:
+        found = adapter.page.evaluate(r"""() => {
+          if (!document.querySelector('[class*="ParadoxApply"], script[src*="paradox.ai"]')) return [];
+          return [...new Set([...document.querySelectorAll('a[href^="http"]')]
+            .filter(a => /\b(apply|application|postuler|bewerb)/i.test((a.innerText || '') + ' ' + (a.getAttribute('aria-label') || '')))
+            .map(a => a.href.split('#')[0]))];
+        }""") or []
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "entry.direct_ats_link")
+        return ""
+    from urllib.parse import urlsplit
+    links = [u for u in found if _ATS_HOST.search((urlsplit(str(u)).hostname or "").casefold())]
+    here = (urlsplit(str(adapter.page.url or "")).hostname or "").casefold()
+    if len(links) != 1 or _ATS_HOST.search(here):
+        return ""
+    return str(links[0])
+
+
 def open_from_landing(run: Any) -> None:
     """Press a visible Apply CTA before paying for anything else.
 
@@ -115,6 +146,15 @@ def open_from_landing(run: Any) -> None:
             run.starter_clicked = True
             return
         print("      -> form açık değil; normal Apply akışı")
+
+    direct = _direct_ats_link(adapter)
+    if direct:
+        print(f"      [ENTRY] sohbet botu yerine işverenin kendi ATS bağlantısı açılıyor: {direct[:110]}")
+        obs.event("entry.direct_ats_link", url=direct[:200])
+        adapter.page.goto(direct, wait_until="domcontentloaded", timeout=60_000)
+        run.starter_clicked = True
+        run.safe_url = str(adapter.page.url or run.safe_url)
+        return
 
     started = time.perf_counter()
     starter = adapter._fast_application_starter()
