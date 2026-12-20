@@ -3678,11 +3678,19 @@ class AccountFlowManager:
                 decline = self.page.locator(
                     '[value="I Decline" i], [value="Decline" i], [value="I Disagree" i], [value="Back to Home" i]'
                 )
-            if accept.count() != 1 or not decline.count():
+            # ADP's notice ("Certain jurisdictions require notice of how we use
+            # and process your data") holds one button, "Consent & Continue",
+            # and no Decline; unknown, every ADP job lost 25 s and two model
+            # calls before the page agent pressed it (2026-12-20).
+            consent = self.page.locator('button:visible, sdf-button:visible, [role="button"]:visible').filter(
+                has_text=re.compile(r"^\s*(?:i\s+)?consent\s*(?:&|and)\s*continue\s*$", re.I))
+            if not accept.count() and consent.count():
+                accept = consent
+            elif accept.count() != 1 or not decline.count():
                 return False
             body = str(self.page.evaluate(
                 "() => (document.body && document.body.innerText || '').slice(0, 3000)") or "")
-            if not re.search(r"(?i)privacy|agreement|terms|consent|datenschutz|confidential", body):
+            if accept is not consent and not re.search(r"(?i)privacy|agreement|terms|consent|datenschutz|confidential", body):
                 return False
             target = accept.first
             if click_and_wait is not None:

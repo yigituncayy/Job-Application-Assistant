@@ -31,10 +31,10 @@ _IDENTITY = {"ts", "time", "level", "event", "engine", "run_id", "job_id", "ats"
              "duration_ms", "occurrence", "fields", "field"}
 
 
-def _plain(text: Any) -> str:
+def _plain(text: Any, *, digits: bool = False) -> str:
     text = re.sub(r"https?://\S+", "<url>", str(text).casefold())
     text = re.sub(r"[a-z]:\\\S+", "<path>", text)
-    return re.sub(r"\d+", "#", text)[:160].strip()
+    return (text if digits else re.sub(r"\d+", "#", text))[:160].strip()
 
 
 def fingerprint(record: dict[str, Any], *, count: int = 1) -> tuple | None:
@@ -52,12 +52,17 @@ def fingerprint(record: dict[str, Any], *, count: int = 1) -> tuple | None:
         # Reaching a new place of a long page is a step of its own.
         if tag == "ORDERED-SCROLL":
             return ("say", tag, msg.split("container=")[-1][:160])
-        return ("say", tag, _plain(msg))
+        # AN ANSWER'S NUMBER IS THE ANSWER. "Start Date Year: 2025" in the job
+        # row read as the school row's "2020" again, and J.D. Irving's healthy
+        # fill was dropped as a loop (2026-12-20). The same value again is
+        # still a repeat.
+        return ("say", tag, _plain(msg, digits=tag == "ROW" or msg.startswith("✓")))
     if name == "form.detected":
         return (name, _plain(str(record.get("url") or "").split("?")[0]),
                 str(record.get("unanswered_count")), str(record.get("field_count")))
     said = {k: v for k, v in record.items() if k not in _IDENTITY}
-    return (name, _plain(json.dumps(said, ensure_ascii=False, default=str, sort_keys=True)), count)
+    return (name, _plain(json.dumps(said, ensure_ascii=False, default=str, sort_keys=True),
+                         digits=name == "field.filled"), count)
 
 
 class LoopTrace:
