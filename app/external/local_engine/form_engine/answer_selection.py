@@ -2547,6 +2547,23 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             chosen_meta = {"source": "SOURCE_DETAIL", "intent": "SOURCE_DETAIL"}
             print(f"      [SOURCE] {str(field.label or '')[:60]}: {linkedin}")
 
+    # THE SOURCE'S "PLEASE PROVIDE DETAILS" BOX IS THE SOURCE, NOT A STORY.
+    # Compugen's text box under "How did you hear: LinkedIn" got "a LinkedIn
+    # post from a recruiter" from the model (2026-12-21): nobody posted it.
+    if chosen is None and field.kind in {"text", "textarea"} and re.fullmatch(
+        r"(?i)\W*(?:please )?(?:provide (?:more )?details?|details?|specify|please specify|if other,? (?:please )?specify|source details?)\W*(?:required)?\W*",
+        str(field.label or ""),
+    ):
+        ids = [item.fingerprint for item in fields]
+        at = ids.index(field.fingerprint) if field.fingerprint in ids else -1
+        prev = fields[at - 1] if at > 0 else None
+        source = str(getattr(prev, "value", "") or "").strip() if prev is not None else ""
+        if source and re.search(r"(?i)hear about|how did you (?:find|learn|hear)|source|where did you (?:see|find)",
+                                str(prev.label or "")):
+            chosen = (field, f"{source} job posting" if not re.search(r"(?i)posting|advert|ad\b", source) else source)
+            chosen_meta = {"source": "SOURCE_DETAIL", "intent": "SOURCE_DETAIL"}
+            print(f"      [SOURCE] {str(field.label or '')[:60]}: {chosen[1]}")
+
     # A LIST OF HIS OWN UPLOADED FILES IS THE UPLOAD. Lenovo (Avature) asks
     # "Upload a Resume" with <select oldFilesSelector>: "Upload a new file" /
     # "Candidate_CV.pdf - 2" beside the file input. Sent to the policy it
