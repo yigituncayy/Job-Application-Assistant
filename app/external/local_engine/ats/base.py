@@ -45,6 +45,32 @@ from ..profile import ProfileStore
 from .... import obs
 
 
+#: True when the starter is covered where it can be clicked and an identical
+#: twin is not; the twin is tagged data-eaa-starter-twin="1".
+_STARTER_TWIN_JS = r"""
+el => {
+  const free = node => {
+    node.scrollIntoView({block: 'center', behavior: 'instant'});
+    const r = node.getBoundingClientRect();
+    if (!r.width || !r.height) return false;
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !!top && (top === node || node.contains(top));
+  };
+  const y = scrollY;
+  if (free(el)) { scrollTo(0, y); return false; }
+  const name = n => String(n.getAttribute('aria-label') || n.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const twins = [...document.querySelectorAll(el.tagName)].filter(n => n !== el && n.offsetParent
+    && name(n) === name(el) && (n.getAttribute('href') || '') === (el.getAttribute('href') || ''));
+  document.querySelectorAll('[data-eaa-starter-twin]').forEach(n => n.removeAttribute('data-eaa-starter-twin'));
+  for (const n of twins) {
+    if (free(n)) { n.setAttribute('data-eaa-starter-twin', '1'); return true; }
+  }
+  scrollTo(0, y);
+  return false;
+}
+"""
+
+
 class ATSAdapter(ABC):
     name = "generic"
     success_patterns = re.compile(
@@ -354,6 +380,18 @@ class ATSAdapter(ABC):
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "click_application_starter_fast.menu")
             is_toggle = False
+        # A COVERED STARTER HAS A TWIN. Schwarz draws "Apply Now" twice; the
+        # first sits under the site header at the page top, which takes every
+        # click -- 2 x 8 s before the start went on (2026-12-21). The same
+        # control lower on the page is pressed instead.
+        try:
+            if locator.evaluate(_STARTER_TWIN_JS):
+                twin = self.page.locator('[data-eaa-starter-twin="1"]').first
+                if twin.count():
+                    obs.event("action.starter_twin", stage=str(stage)[:80])
+                    locator = twin
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "click_application_starter_fast.twin")
         self.click_and_wait(locator, stage, scroll_answers=True)
         if is_toggle:
             self._press_starter_menu_row(locator, stage)
@@ -1652,11 +1690,16 @@ class ATSAdapter(ABC):
             # None when unreadable -- unknown is not a change.
             try:
                 if bring_into_view:
-                    locator.evaluate(
-                        "el => el.scrollIntoView({block: 'nearest', behavior: 'instant'})",
-                        timeout=1500,
-                    )
-                return locator.evaluate_all(
+                    js = "el => el.scrollIntoView({block: 'nearest', behavior: 'instant'})"
+                    try:
+                        locator.evaluate(js, timeout=1500)
+                    except TypeError:
+                        # An ElementHandle takes no timeout (every starter
+                        # click lost its scroll mark to this, 2026-12-21).
+                        locator.evaluate(js)
+                runner = locator.evaluate_all if hasattr(locator, "evaluate_all") else (
+                    lambda js: locator.evaluate("(el, js) => eval(js)([el])", js))
+                return runner(
                     """els => {
                       let x = window.scrollX, y = window.scrollY;
                       for (let n = els[0]; n; n = n.parentElement || n.getRootNode().host) {
