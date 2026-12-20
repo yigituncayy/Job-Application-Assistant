@@ -556,6 +556,20 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         from ...probe.form_action import _register_caption
         if _register_caption(str(run.action_label or "")) and not evidence.confirmed:
             run.submitted_once = adapter._submission_attempted = False
+            # THE SAME REGISTER FORM AGAIN: the account exists now, and the page's
+            # own e-mail login (PIN by mail) is the way in. Compugen (Salesforce)
+            # sent a fresh Register three times and the job looped (2026-12-20).
+            pressed = getattr(adapter, "_register_presses", 0) + 1
+            adapter._register_presses = pressed
+            flow = getattr(adapter, "account_flow", None)
+            if pressed >= 2 and flow is not None:
+                try:
+                    email = str(flow._credentials().get("email") or "")
+                    if flow._email_only_login(email):
+                        adapter.mark_progress()
+                        return restart("hesap açıktı; e-posta koduyla giriş yapıldı")
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "submit.register_then_login")
             obs.event("apply.submit_was_account", label=str(run.action_label or "")[:80], url=str(adapter.page.url)[:200])
             print(f"      [NEXT-STEP] '{run.action_label}' hesabı açtı; başvuru henüz gönderilmedi, devam ediliyor")
             adapter.mark_progress()
