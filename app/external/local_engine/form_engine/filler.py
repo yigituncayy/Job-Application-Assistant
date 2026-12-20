@@ -486,7 +486,9 @@ class FormFillMixin(FormEngineConstants):
             # (Buckland) got "No pager" in Pager and refused the character.
             no_device = (
                 not field.required
-                and re.fullmatch(r"(?i)\s*(fax|fax number|pager|pager number|telefax|faks)\s*\*?\s*", str(field.label or ""))
+                and re.fullmatch(r"(?i)\s*(fax|fax number|pager|pager number|telefax|faks"
+                                 # Name parts he does not have: "Suffix" asked four models (UltiPro, 2026-12-20).
+                                 r"|(?:name )?suffix|generational suffix|maiden name|former (?:last )?name|previous (?:last )?name)\s*\*?\s*", str(field.label or ""))
             )
             if no_device or (
                 not field.required

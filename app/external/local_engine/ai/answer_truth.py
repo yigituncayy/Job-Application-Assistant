@@ -699,6 +699,40 @@ def contradiction(label: str, options: list[str], answer: str, profile_data: Any
     return verdict
 
 
+_ZERO_RUNG = re.compile(r"^(?:no (?:experience|knowledge|skills?|proficiency)|none|not familiar|never(?: used)?|n/?a|not applicable)\b")
+_MIDDLE_RUNG = re.compile(r"^(?:intermediate|working|moderate|good|competent|average|medium)\b")
+
+
+def skill_rung(label: str, options: list[str], answer: str, profile_data: Any) -> str | None:
+    """The row a technical "skill level in ..." list gets instead of a bare none.
+
+    City of Richmond (2026-12-20): "skill level in VB.NET, Python, Java Script"
+    went "No experience" for an applicant with two years of Python. A skill on
+    record is at least the middle row; any other tool is the first row above
+    none -- a bare "none" is the one answer the doctrine calls wrong.
+    """
+    rows = [str(o).strip() for o in (options or []) if str(o).strip()]
+    q = normalize_text(str(label or ""))
+    if not 3 <= len(rows) <= 8 or str(answer).strip() not in rows:
+        return None
+    if not re.search(r"\b(?:skill|knowledge|proficiency|expertise|competenc\w+|experience) level\b|\blevel of (?:skill|knowledge|proficiency|expertise|experience)\b"
+                     r"|\brate your\b|\bproficiency (?:in|with)\b", q):
+        return None
+    if re.search(rf"\b(?:language proficiency|languages?|{_LANGUAGE_NAMES})\b", q) and not re.search(r"\b(?:query|programming|scripting) language", q):
+        return None
+    if re.search(r"\b(?:plc|scada|hmi|embedded|fpga|mechanical|medical|clinical|nursing|accounting|legal)\b", q):
+        return None
+    zero = [r for r in rows if _ZERO_RUNG.match(normalize_text(r))]
+    if len(zero) != 1 or rows[0] != zero[0]:
+        return None  # only a ladder written from none upwards
+    held = max((years for _k, years in _skill_hits(f" {q} ", _profile(profile_data))), default=0)
+    at = rows.index(str(answer).strip())
+    if held >= 2:
+        middle = next((i for i, r in enumerate(rows) if _MIDDLE_RUNG.match(normalize_text(r))), 0)
+        return rows[middle] if middle > at else None
+    return rows[1] if at == 0 else None
+
+
 def years_cap(label: str, context: str, answer: str, profile_data: Any) -> str | None:
     """A years-of-experience number above the record, corrected; else None.
 

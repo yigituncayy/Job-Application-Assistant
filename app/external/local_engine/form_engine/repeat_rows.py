@@ -1042,6 +1042,12 @@ class RepeatRowsMixin(FormEngineConstants):
                     except Exception as _obs_exc:  # noqa: BLE001
                         obs.swallowed(_obs_exc, "_repeat_row_answer.language_options_wait")
                 choice = self._pick_language_option(language, options) if options else None
+                if choice is None and len(options) >= 395 and field.kind in {"combobox", "text"} and not observe_only:
+                    # OUR READER STOPS AT 400 ROWS. Oracle lists ~600 locales;
+                    # "Turkish" sits past the cut, was called "not offered" and
+                    # the required row looped (Chartwell, 2026-12-20).
+                    typed = self._typed_rows(field, language)
+                    choice = self._pick_language_option(language, typed) if typed else None
                 # A native <select> is always read whole, however short: Slalom
                 # offers nine languages, no Turkish, and Turkish's "Native" went
                 # onto an English row (English twice, German never).
