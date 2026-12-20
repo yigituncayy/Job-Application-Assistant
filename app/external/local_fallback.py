@@ -1734,7 +1734,16 @@ class LocalFallbackProcessor:
             memo[key] = (dict(plan), {"source": "ANSWER_BANK"})
             return plan
         plan = self._ai_resolve_field_action_uncached(field, form_state, job, job_id, page)
-        if isinstance(plan, dict) and self._ai_answer_on_list(field, plan.get("value")):
+        # A REFUSAL IS NOT AN ANSWER TO REMEMBER. NEC (SmartRecruiters): every
+        # route was rate-limited, the below-gate plan was refused, memoized,
+        # and "restrictions on your working hours?" was never asked again --
+        # the job looped on it (2026-12-21).
+        usable = isinstance(plan, dict) and (
+            str(plan.get("status") or "").lower() in {"planned", "complete", "action_planned", "ok"}
+            and (str(plan.get("value") or plan.get("option_text") or "").strip()
+                 or str(plan.get("action") or "") not in {"fill_text", "select_option", ""})
+        )
+        if usable and self._ai_answer_on_list(field, plan.get("value")):
             memo[key] = (dict(plan), dict(getattr(self._ai, "last_answer_meta", {}) or {}))
         return plan
 
