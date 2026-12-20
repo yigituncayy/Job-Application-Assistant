@@ -546,6 +546,29 @@ class FieldRescueMixin(FormEngineConstants):
                 current = str(loc.input_value(timeout=500) or "").strip()
                 current_digits = re.sub(r"\D+", "", current)
                 accepted = bool(current)
+                if semantic == "phone" and current.startswith("+") and not current_digits.startswith("90"):
+                    # HIS DIGITS UNDER ANOTHER COUNTRY ARE NOBODY'S NUMBER. ADP's
+                    # Home Phone kept its Canada flag: "+1 530 123 4567" (IT
+                    # Support Co-op, 2026-12-21). The widget takes the dial from
+                    # a typed "+90"; if it still will not, the box is emptied.
+                    local = re.sub(r"\D", "", str(value or ""))
+                    local = local[2:] if local.startswith("90") and len(local) > 10 else local.lstrip("0")
+                    try:
+                        loc.fill("", timeout=1200)
+                        loc.press_sequentially(f"+90{local}", delay=25)
+                        loc.press("Tab", timeout=500)
+                        self.page.wait_for_timeout(200)
+                        current = str(loc.input_value(timeout=500) or "").strip()
+                        current_digits = re.sub(r"\D+", "", current)
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_rescue_core_contact_fields.foreign_dial")
+                    if current.startswith("+") and not current_digits.startswith("90"):
+                        try:
+                            loc.fill("", timeout=1200)
+                        except Exception as _obs_exc:  # noqa: BLE001
+                            obs.swallowed(_obs_exc, "_rescue_core_contact_fields.foreign_clear")
+                        print(f"      [CONTACT-RESCUE] phone: yabancı ülke kodu değişmedi ({current[:3]}); boş bırakıldı")
+                        current_digits = ""
                 if semantic == "phone":
                     # +90 / +353 alone is just a dial prefix. Require a real
                     # subscriber number before claiming the repair succeeded.
