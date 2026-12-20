@@ -2181,6 +2181,32 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             print(f"      [PROFILE-FIRST] optional missing -> skipped: {field.label[:100]}")
             return None
 
+    # A COUNTRY LIST WITHOUT HIS COUNTRY HAS NO TRUE ROW. UltiPro's optional
+    # Country (Canada / United States) got "Canada" from the model; that made a
+    # required Province list appear and the job was dropped after 90 s (BFL and
+    # Toromont, 2026-12-20). Optional stays blank; required is a residence list.
+    if chosen is None and field.kind in {"select", "combobox"} and re.fullmatch(
+            r"(?:country|country region|country of residence|residence country|home country|land|pays|pais|paese)",
+            normalize_text(str(field.label or "")).replace("/", " ").strip(" *:")):
+        from ..country_names import is_turkiye_option
+        real_rows = [str(o).strip() for o in (field.options or [])
+                     if str(o).strip() and not re.match(r"(?i)\W*(?:select|choose|please|bitte|--)", str(o).strip())]
+        if 2 <= len(real_rows) < 30 and not any(
+            is_turkiye_option(r) or re.search(r"(?i)\b(?:other|autre|andere|rest of|international|outside|any)\b", r)
+            for r in real_rows
+        ) and any(re.fullmatch(r"(?i)(?:united states(?: of america)?|usa?|canada|united kingdom|uk|germany|australia|france|ireland)", r)
+                  for r in real_rows):
+            if field.required:
+                raise LocationBlocked(
+                    f"Adres listesi başvuranın ülkesini içermiyor: {field.label[:60]}; {real_rows[:6]}",
+                    phrase="residence list", kind="explicit",
+                )
+            _skip(ignored_optional, field, "ülke listesinde Türkiye yok (opsiyonel)")
+            engine._deferred_operations.add(engine._operation_key(field))
+            engine._mark_deliberate_blank(field)
+            print(f"      [PROFILE-FIRST] {field.label[:60]}: listede Türkiye yok; boş bırakıldı ({', '.join(real_rows[:4])})")
+            return None
+
     # V70 repeatable collection policy.  Generic labels such as
     # ``Language`` / ``Proficiency Level`` carry too little information
     # for a field-only model, but their DOM occurrence unambiguously maps
