@@ -3665,13 +3665,23 @@ class AccountFlowManager:
                 url = urljoin(url, target)
             now = str(self.page.url or "")
             job = re.search(r"(?i)[?&](?:jobid|job_id|reqid|requisitionid|folderid|postingid|jobreqid|req_id|vacancyid|vacancyno)=([\w-]+)", url) \
-                or re.search(r"(?i)/(?:jobs?|offers?|ofertas?|vacanc\w*|positions?)/([\w-]{6,})", url)
+                or re.search(r"(?i)/(?:jobs?|offers?|ofertas?|vacanc\w*|positions?|jobdetail|job-detail|requisitions?|postings?)/([\w-]{5,})", url)
             # Altia (Bizneo) signs in onto /cv/<name>/candidacies (2026-11-17).
             if (job and job.group(1) not in now
                     and re.search(r"(?i)profile|dashboard|myaccount|my-account|home|applications?\b|myapplication|/cv/|candidac|perfil", now)):
                 print("      [ACCOUNT] giriş panele indi; başvuru sayfasına dönülüyor")
                 self.page.goto(url, wait_until="domcontentloaded", timeout=45_000)
                 self.page.wait_for_timeout(2_500)
+                # The register/login URL itself sends a signed-in user to the
+                # dashboard again (Siemens Avature: Register?folderId= ->
+                # Profile, 2026-12-21): the job's own posting continues it.
+                posting = str(getattr(self, "job_url", "") or "")
+                again = str(self.page.url or "")
+                if (posting and job.group(1) not in again and posting.split("#")[0] != url.split("#")[0]
+                        and re.search(r"(?i)profile|dashboard|myaccount|my-account|home|applications?\b|myapplication|/cv/|candidac|perfil", again)):
+                    print("      [ACCOUNT] panel yine açıldı; ilanın kendi sayfası açılıyor")
+                    self.page.goto(posting, wait_until="domcontentloaded", timeout=45_000)
+                    self.page.wait_for_timeout(2_500)
         except Exception as exc:  # noqa: BLE001
             obs.swallowed(exc, "sign_in_via_page_link.back")
 
