@@ -1354,7 +1354,15 @@ class FieldRescueMixin(FormEngineConstants):
                     r"""
                     el => ({
                       value:String(el.tagName==='TEXTAREA' ? el.value : (el.innerText||el.textContent||'')).trim(),
-                      invalid:el.getAttribute('aria-invalid')==='true',
+                      // ADP marks every question aria-invalid from load, its error
+                      // label empty: a stale flag over our own text is not a fault
+                      // (JHFOSTER stalled with the answer written, 2026-12-21).
+                      invalid:el.getAttribute('aria-invalid')==='true' && (()=>{
+                        const ids=String(el.getAttribute('aria-describedby')||'').split(/\s+/).filter(Boolean);
+                        const near=[...ids.map(i=>document.getElementById(i)).filter(Boolean),
+                          ...(el.parentElement?el.parentElement.querySelectorAll('[role=alert],[class*="error" i]'):[])];
+                        return near.some(n=>String(n.innerText||n.textContent||'').trim().length>0);
+                      })(),
                       validation:(()=>{try{return el.validationMessage||''}catch(_){return ''}})()
                     })
                     """
