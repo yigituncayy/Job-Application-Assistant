@@ -469,23 +469,21 @@ class PhoneNumberMixin(FormEngineConstants):
             return False
         return local_have == local_want
 
-    def _phone_country_verified_near_target(self, target: Locator) -> bool:
-        """Verify the ACTUAL selected phone country next to one tel input.
-
-        Never trusts an earlier click attempt or cache flag.  It inspects live
-        select/button/combobox/data attributes around the phone control and
-        requires Turkey/Türkiye/TR/+90 evidence on the selected country widget.
-        """
+    def _named_dial_list_shows_turkey(self, target: Locator) -> bool:
+        """A list NAMED as the phone's country code shows Türkiye."""
         # A LIST NAMED AS THE PHONE'S COUNTRY CODE IS ITS DIAL, WHEREVER IT
         # SITS. Schwarz (SAP UI5) asks "Country / Country code" two rows below
         # "Telephone number without 0/+"; the bare 5301234566 was correct and
         # failed verification because no dial sat beside the box (2026-12-21).
         try:
-            if target.evaluate("node => {" + turkiye_js() + r"""
+            return bool(target.evaluate("node => {" + turkiye_js() + r"""
                   const named=el=>{
                     const by=String(el.getAttribute('aria-labelledby')||'').split(/\s+/).filter(Boolean)
                       .map(i=>(document.getElementById(i)||{}).innerText||'').join(' ');
-                    return [el.getAttribute('aria-label'),by,...[...(el.labels||[])].map(l=>l.innerText)].join(' ');
+                    // UI5 points the label at the list's hidden input (__select0-hiddenInput).
+                    const ids=[el.id,...[...el.querySelectorAll('input[id]')].map(i=>i.id)].filter(Boolean);
+                    const fors=ids.map(i=>document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(i)}"]`)).filter(Boolean).map(l=>l.innerText);
+                    return [el.getAttribute('aria-label'),by,...fors,...[...(el.labels||[])].map(l=>l.innerText)].join(' ');
                   };
                   const rx=/country\s*(?:\/\s*)?(?:dial(?:ing)?\s*)?code|l[äa]ndervorwahl|landesvorwahl|indicatif (?:pays|t[ée]l)|c[óo]digo de pa[ií]s|prefisso internazionale/i;
                   for(const host of document.querySelectorAll('.sapMSlt')){
@@ -501,10 +499,20 @@ class PhoneNumberMixin(FormEngineConstants):
                     if(o && isTurkiye(o.text, o.value)) return true;
                   }
                   return false;
-                }"""):
-                return True
+                }"""))
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_phone_country_verified_near_target.named_code")
+            return False
+
+    def _phone_country_verified_near_target(self, target: Locator) -> bool:
+        """Verify the ACTUAL selected phone country next to one tel input.
+
+        Never trusts an earlier click attempt or cache flag.  It inspects live
+        select/button/combobox/data attributes around the phone control and
+        requires Turkey/Türkiye/TR/+90 evidence on the selected country widget.
+        """
+        if self._named_dial_list_shows_turkey(target):
+            return True
         try:
             return bool(target.evaluate(deep_script(
                 "node => {" + turkiye_js() + r"""
@@ -2129,7 +2137,14 @@ class PhoneNumberMixin(FormEngineConstants):
         # autocomplete="tel-national" and refused "+905301234566" with
         # "Please enter in a valid format" until the job was dropped.
         national_box = str(state.get("autocomplete") or "") == "tel-national"
-        if state.get("plusLabel") and not state.get("noLead"):
+        # THE COUNTRY CODE IS ASKED BY ITS OWN NAMED LIST: the box takes the
+        # national number, whatever a CV parser left in it (Schwarz typed the
+        # parser's "+905301234566" and the site refused it, 2026-12-21).
+        named_list = not str(state.get("placeholder") or "").strip().startswith("+") \
+            and self._named_dial_list_shows_turkey(target)
+        if named_list:
+            ordered = [re.sub(r"\D", "", local), re.sub(r"\D", "", local_zero)]
+        elif state.get("plusLabel") and not state.get("noLead"):
             ordered = [international, international_digits, local_zero]
         elif state.get("noLead"):
             ordered = [international_digits, re.sub(r"\D", "", local)]
