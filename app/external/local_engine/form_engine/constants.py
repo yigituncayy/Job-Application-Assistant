@@ -35,7 +35,7 @@ class FormEngineConstants:
         # ktera Vas doporucila" got the applicant's own e-mail).
         # "connections within Lepaya ... their full name", "made aware by a
         # Boehringer employee ... first and last name", Telekom "ajanlo email".
-        r"referr|referred|recommended by|doporu|empfohlen|consigliat|recomend|aanbevolen|polecon|tavsiye|"
+        r"referr|referred|recommend|doporu|empfohlen|consigliat|recomend|aanbevolen|polecon|tavsiye|"
         # "...applying as a teaching couple, the full name of your spouse"
         # got the applicant's own name (H-FARM, 2026-12-12).
         r"spouse|partner|husband|wife|next of kin|parent|guardian|"

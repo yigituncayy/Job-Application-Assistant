@@ -96,6 +96,12 @@ def classify_intent(
             and re.match(r"(?i)[\s*]*(?:yes,?\s+)?i (?:hereby )?(?:agree|consent|accept|authori[sz]e|allow|give (?:my )?consent)\b.{0,160}\b(?:data|information|responses|answers)\b",
                          str(label or "")):
         return "APPLICATION_PRIVACY_CONSENT"
+    # "Which internal employee recommended you? Enter the first and last name"
+    # is long, so it took the lexicon branch and came back UNKNOWN; the name
+    # rules then typed his own surname as the referrer (Schwarz, 2026-12-20).
+    if intent == "UNKNOWN" and str(kind or "").casefold() not in {"radio", "checkbox", "checkbox_group"} \
+            and re.search(r"(?i)\b(?:who|which|name of the|name of)\b.{0,40}\b(?:recommended|referred) you\b", str(label or "")):
+        return "EMPLOYEE_REFERRAL_DETAIL"
     if intent == "UNKNOWN" and re.search(r"(?i)\bhow many hours (?:a|per|each) week\b|\bhours (?:a|per) week (?:can|are|would|could) you\b", str(label or "")):
         return "WEEKLY_AVAILABILITY_HOURS"
     # A PARSED SKILL ROW'S "TYPE" (Cornerstone: "Skill - Advanced /
@@ -1298,6 +1304,7 @@ def _classify_intent(
     if _contains_any(own, (
         "personal recommendation", "recommended by", "referred by", "referrer",
         "name of referrer", "referral name", "who referred you", "who recommended you",
+        "employee recommended you", "recommended you", "referred you",
     )) and _norm_kind(kind) not in {"radio", "checkbox", "checkbox_group"}:
         return "EMPLOYEE_REFERRAL_DETAIL"
 

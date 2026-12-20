@@ -114,7 +114,7 @@ _LANGUAGE_LEVEL_RUNGS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "Intermediate", "B1", "Conversational", "Good", "Mittelstufe",
         "Mittlere Kenntnisse", "Erweiterte Grundkenntnisse", "Mittel", "Orta",
         "Intermedio", "Intermédiaire", "Intermediário", "Conversacional",
-        "Gemiddeld", "Medel", "Mellan", "Middel", "Tyydyttävä",
+        "Gemiddeld", "Medel", "Mellan", "Middel", "Tyydyttävä", "Medium", "Medio", "Moyen",
     )),
     ("basic", (
         "Basic", "Basic Knowledge", "Basic knowledge", "Elementary",
