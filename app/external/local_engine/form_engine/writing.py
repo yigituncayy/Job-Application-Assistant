@@ -410,6 +410,58 @@ class FieldWriterMixin(FormEngineConstants):
         return int(memory.get(name, 0) or 0)
 
     def fill_field(self, field: DetectedField, answer: str) -> None:
+        self._fill_field_core(field, answer)
+        self._ui5_commit(field, answer)
+
+    # SAP UI5 KEEPS ITS OWN MODEL. Typed text and a clicked row radio change
+    # the DOM; the model behind them changes on the control's change /
+    # selectionChange event. Schwarz re-rendered the parser's "+905301234566"
+    # over our 5301234566 and rejected the submit ("Please also fill in
+    # Telephone number and Consider my application data...", 2026-12-21).
+    _UI5_COMMIT_JS = r"""
+    (el, answer) => {
+      const core = window.sap && sap.ui && sap.ui.getCore && sap.ui.getCore();
+      if (!core) return '';
+      const inputHost = el.closest && el.closest('.sapMInputBase');
+      if (inputHost && el.matches('input,textarea')) {
+        const ctl = core.byId(inputHost.id);
+        if (ctl && ctl.setValue && ctl.fireChange) {
+          ctl.setValue(el.value);
+          ctl.fireChange({value: el.value});
+          return 'input';
+        }
+      }
+      // A single-choice table (radio per row): the row whose text is the answer.
+      const table = el.closest && (el.closest('.sapMList, .sapMListTbl') || el.querySelector?.('.sapMList, .sapMListTbl'));
+      if (!table || !answer) return '';
+      const norm = v => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      const want = norm(answer).slice(0, 60);
+      const row = [...table.querySelectorAll('tr.sapMLIB, li.sapMLIB')].find(r => norm(r.innerText).startsWith(want) || norm(r.innerText).includes(want));
+      if (!row) return '';
+      let list = null;
+      for (let n = table; !list && n; n = n.parentElement) list = n.id ? core.byId(n.id) : null;
+      const item = core.byId(row.id);
+      if (!list || !item || !list.setSelectedItem) return '';
+      list.setSelectedItem(item, true);
+      if (list.fireSelectionChange) list.fireSelectionChange({listItem: item, listItems: [item], selected: true});
+      return 'list';
+    }
+    """
+
+    def _ui5_commit(self, field: DetectedField, answer: str = "") -> None:
+        if field.kind not in {"text", "textarea", "tel", "email", "number", "radio", "radio_group", ""}:
+            return
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            if not target.count():
+                return
+            done = target.evaluate(self._UI5_COMMIT_JS, str(answer or "") if field.kind in {"radio", "radio_group"} else "")
+            if done:
+                obs.event("field.ui5_commit", kind=str(field.kind), how=str(done))
+        except Exception as _obs_exc:  # noqa: BLE001 - advisory
+            obs.swallowed(_obs_exc, "_ui5_commit")
+
+    def _fill_field_core(self, field: DetectedField, answer: str) -> None:
         # OUR OWN STATUS WORDS ARE NEVER AN ANSWER. A model replied
         # "manual_required" as the VALUE of SafeAD's "Average grade of masters
         # studies" and it was typed into the box, one click from Submit.
