@@ -3588,6 +3588,7 @@ class AccountFlowManager:
             # The sign-in form may already be on screen (an inline panel):
             # pressing its button first sends an empty password.
             if self._email_only_login(str(self._credentials().get("email") or "")):
+                self._back_to_application(url)
                 return True
             if self._login_form_visible():
                 print("      [ACCOUNT] giriş formu zaten açık; kayıtlı parola yazılıyor")
@@ -3645,19 +3646,34 @@ class AccountFlowManager:
         # candidate's dashboard (ProfileApplications); the job's own apply page
         # is where the application continues (2026-11-10).
         if signed_in:
-            try:
-                now = str(self.page.url or "")
-                job = re.search(r"(?i)[?&](?:jobid|job_id|reqid|requisitionid|folderid|postingid|jobreqid|req_id|vacancyid)=([\w-]+)", url) \
-                    or re.search(r"(?i)/(?:jobs?|offers?|ofertas?|vacanc\w*|positions?)/([\w-]{6,})", url)
-                # Altia (Bizneo) signs in onto /cv/<name>/candidacies (2026-11-17).
-                if (job and job.group(1) not in now
-                        and re.search(r"(?i)profile|dashboard|myaccount|my-account|home|applications\b|/cv/|candidac|perfil", now)):
-                    print("      [ACCOUNT] giriş panele indi; başvuru sayfasına dönülüyor")
-                    self.page.goto(url, wait_until="domcontentloaded", timeout=45_000)
-                    self.page.wait_for_timeout(2_500)
-            except Exception as exc:  # noqa: BLE001
-                obs.swallowed(exc, "sign_in_via_page_link.back")
+            self._back_to_application(url)
         return bool(signed_in)
+
+    def _back_to_application(self, url: str) -> None:
+        """Signed in onto a dashboard: reopen the job's own apply page."""
+        try:
+            from urllib.parse import unquote, urljoin
+            # A login page that carries its way back (Salesforce: startURL=
+            # /apex/fRecruit__Apply?...vacancyNo=VN10345) is followed there.
+            back = re.search(r"(?i)[?&](?:starturl|returnurl|redirect(?:_?url)?|next)=([^&#]+)", url)
+            if back:
+                target = unquote(back.group(1))
+                # Salesforce Sites: "/apex/Page" lives under the site prefix ("/recruit/Page").
+                prefix = re.match(r"https?://[^/]+/([^/?#]+)/", url)
+                if target.startswith("/apex/") and prefix and prefix.group(1).lower() != "apex":
+                    target = f"/{prefix.group(1)}/" + target[len("/apex/"):]
+                url = urljoin(url, target)
+            now = str(self.page.url or "")
+            job = re.search(r"(?i)[?&](?:jobid|job_id|reqid|requisitionid|folderid|postingid|jobreqid|req_id|vacancyid|vacancyno)=([\w-]+)", url) \
+                or re.search(r"(?i)/(?:jobs?|offers?|ofertas?|vacanc\w*|positions?)/([\w-]{6,})", url)
+            # Altia (Bizneo) signs in onto /cv/<name>/candidacies (2026-11-17).
+            if (job and job.group(1) not in now
+                    and re.search(r"(?i)profile|dashboard|myaccount|my-account|home|applications?\b|myapplication|/cv/|candidac|perfil", now)):
+                print("      [ACCOUNT] giriş panele indi; başvuru sayfasına dönülüyor")
+                self.page.goto(url, wait_until="domcontentloaded", timeout=45_000)
+                self.page.wait_for_timeout(2_500)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "sign_in_via_page_link.back")
 
     def _accept_agreement_page(self, click_and_wait: Callable | None = None) -> bool:
         """Press "I Accept" on a page that is only an Accept/Decline agreement."""
