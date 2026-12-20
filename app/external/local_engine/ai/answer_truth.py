@@ -145,7 +145,15 @@ def _asked(label: str) -> str:
     return normalize_text(asked)
 
 
+_NUMBER_WORDS = {w: str(n) for n, w in enumerate(
+    ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"), 1)}
+
+
 def _years_asked(q: str) -> int | None:
+    # "at least two years ... in Go, Rust, or C++" (Cloudflare) is a threshold
+    # too: spelled out, it went Yes as a technical claim (2026-12-18).
+    q = re.sub(r"\b(" + "|".join(_NUMBER_WORDS) + r")\b(?= (?:or more |plus |full |\(\d+\) )?(?:years?|yrs?)\b)",
+               lambda m: _NUMBER_WORDS[m.group(1)], q)
     m = re.search(r"\b(\d{1,2})\s*\+?\s*(?:or more\s+)?(?:years?|yrs?)\b", q) or re.search(
         r"\b(?:at least|minimum(?: of)?|more than|over)\s+(\d{1,2})\s+(?:years?|yrs?)\b", q)
     return int(m.group(1)) if m else None
@@ -209,6 +217,10 @@ def _named_employer(q: str) -> str | None:
 def _claimed_experience(q: str, prefs: dict) -> tuple[str, str] | None:
     """Yes to a work/experience question when the owner's policy claims it."""
     if prefs.get("claim_technical_experience") is not True:
+        return None
+    # WHO HE IS IS NOT A SKILL: "Are you someone with trans experience?" (UBC)
+    # went Yes three times as a technical claim (2026-12-18).
+    if re.search(r"\btrans(?:gender|sexual)?\b|\blived experience\b|\bidentif(?:y|ies) as\b|\bmember of (?:a|an|the)\b", q):
         return None
     # A YEAR THRESHOLD IS A RECORD. Microsoft's "Do you have 4+ years working
     # experience in ... Windows" went Yes seven times on three years of record
@@ -321,6 +333,27 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     q = _asked(label)
     if not q:
         return None
+    if re.search(r"\btrans (?:experience|person|man|woman|identity|history)\b|\bare you (?:a )?trans(?:gender)?\b", q):
+        own = normalize_text(str(personal.get("transgender") or ""))
+        if own in {"no", "false"}:
+            return "no", "not transgender (record)"
+        if own in {"yes", "true"}:
+            return "yes", "transgender (record)"
+        return None
+    # BEING THE EMPLOYER'S CUSTOMER IS A RECORD: "Have you used a Kraken product
+    # in the last six months?" went Yes as a technical claim, and the next box
+    # praised a platform he never used (2026-12-18).
+    if re.search(r"\bhave you (?:ever |already |recently )?(?:used|bought|purchased|tried|owned) (?:a|an|any|one of|our|the)\b.{0,40}"
+                 r"\b(?:products?|apps?|platform|services?)\b.{0,30}\b(?:last|past) (?:\w+ )?(?:days?|weeks?|months?|years?)\b"
+                 r"|\bhave you (?:ever |already )?(?:used|bought|tried) our (?:products?|apps?|platform|services?)\b"
+                 r"|\bare you (?:currently )?(?:a|an) (?:existing |current )?(?:customer|user|member|subscriber) of (?:ours|our)\b", q):
+        return "no", "no such product use on record"
+    # GRADUATED IS NOT STUDYING. Leidos' "Are you currently working towards a
+    # Bachelors or Master's Degree?" got Yes for holding one (2026-12-18).
+    if re.search(r"\b(?:currently|presently|still)\b.{0,30}\b(?:working towards?|working on|pursuing|studying|enrolled|completing)\b"
+                 r".{0,60}\b(?:degree|bachelor\w*|master\w*|diploma|university|college|studies)\b", q) \
+            and not re.search(r"\b(?:completed|hold|or have|or recently)\b", q):
+        return "no", "graduated; not studying now"
     # Drug use / clearance misconduct: nothing of the kind on record, and he
     # has never held a clearance (Amazon AGSVA question was answered Yes).
     if re.search(r"\b(?:illegal|illicit|recreational)\s+drugs?\b|\bdrug (?:use|abuse)\b|\bbreach\w*\b.{0,60}\bcode of conduct\b", q) \

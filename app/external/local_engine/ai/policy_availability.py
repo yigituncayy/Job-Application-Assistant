@@ -1,6 +1,8 @@
 """Deterministic availability answers. None declines an answer; UNHANDLED delegates to the next policy."""
 from __future__ import annotations
 
+import re
+
 from .option_matching import (
     _availability_date,
     _fact,
@@ -108,6 +110,17 @@ def resolve(
             "short_reason": "signature block signed with the applicant's name and today's date",
         }
 
+    if intent == "START_AVAILABILITY" and options and _norm_kind(kind) == "checkbox_group" \
+            and re.search(r"\bshifts?\b|\bschedule\b|\bwhich days\b", normalize_text(question)):
+        # "Shift availability (select all that apply)" is every shift: he works
+        # any; a model ticked "Evening" alone (Four Seasons, 2026-12-18).
+        rows = [str(o) for o in options if not re.search(
+            r"(?i)\b(?:none|not available|n/?a|other|part[- ]?time|casual|seasonal|temporary|on[- ]call)\b", str(o))]
+        if rows:
+            return {"status":"planned","intent":intent,"action":"select_option","value":"||".join(rows),
+                    "confidence":0.97,"grounding_keys":["start_availability"],
+                    "short_reason":"available for every shift offered"}
+
     if intent == "START_AVAILABILITY":
         # A DATE CONTROL CANNOT BE ANSWERED WITH A WORD.
         #
@@ -179,6 +192,19 @@ def resolve(
     if intent == "REMOTE_WORK_EXPERIENCE":
         return _remote_experience(intent, options=options, facts=facts, applicant=applicant, kind=kind)
 
+    if intent == "WEEKLY_AVAILABILITY_HOURS" and options:
+        # The band that holds a 40-hour week; "49 hours or more" was sent to
+        # eleven employers (2026-12-18).
+        for row in options:
+            nums = [int(n) for n in re.findall(r"\d{1,3}", str(row))]
+            low = normalize_text(str(row))
+            if (len(nums) == 2 and nums[0] <= 40 <= nums[1]) or (nums == [40]) or (
+                    len(nums) == 1 and nums[0] <= 40 and re.search(r"\bor more\b|\+", str(row), re.I)) or (
+                    not nums and re.search(r"\bfull ?time\b", low)):
+                return {"status":"planned","intent":intent,"action":"select_option","value":str(row),
+                        "confidence":0.98,"grounding_keys":["permanent_employment"],
+                        "short_reason":"full-time week (40 h) in the offered band"}
+        return None
     if intent == "WEEKLY_AVAILABILITY_HOURS":
         return {"status":"planned","intent":intent,"action":"fill_number","value":"40",
                 "confidence":0.98,"grounding_keys":["permanent_employment"],

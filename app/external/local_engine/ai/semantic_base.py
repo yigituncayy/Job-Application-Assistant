@@ -78,6 +78,10 @@ def find_option(value: str, options: Iterable[str]) -> str | None:
         matches = [
             original for norm, original in pairs
             if len(norm) >= 4 and (wanted in norm or norm in wanted)
+            # "White" is not "Non-Caucasian in race or Non-white in colour"
+            # (AtkinsRéalis sent exactly that for a White record, 2026-12-18).
+            and not (re.search(rf"\b(?:non|not|no|other than) {re.escape(wanted)}", norm)
+                     and not re.match(r"(?:non|not|no)\b", wanted))
         ]
         if len(matches) == 1:
             return matches[0]

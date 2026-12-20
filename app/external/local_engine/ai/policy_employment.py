@@ -95,6 +95,14 @@ def resolve(
             "short_reason": f"{company} is not in the applicant's work history",
         }
 
+    if intent == "FORMER_EMPLOYEE_DETAIL" and re.search(r"\bcountr", normalize_text(question)) \
+            and re.search(r"\b(?:dates?|lived|resid\w*)\b", normalize_text(question)) and not options:
+        # "Have you lived outside Canada ... If yes, details of countr(y)ies and
+        # dates" got N/A under a Yes (Thales, 2026-12-18).
+        return {"status": "planned", "intent": intent, "action": "fill_text",
+                "value": "Türkiye (Istanbul) - resident since birth, up to the present", "confidence": 0.97,
+                "grounding_keys": ["citizenship"], "short_reason": "country of residence from the record"}
+
     if intent == "FORMER_EMPLOYEE_DETAIL":
         # A worker id or a company email address from an employment that never
         # happened. Optional means leave it alone; required means say so.

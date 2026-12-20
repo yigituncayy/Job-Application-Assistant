@@ -167,8 +167,13 @@ def resolve(
                 # asks "Select your faculty" over Arts / Business / Finance /
                 # STEM ...; a model chose Finance for Computer Engineering.
                 if re.search(r"\b(engineer|computer|software|informat|science|technolog|math|physic|chemi|electr)", normalize_text(value)):
-                    for word in ("stem", "engineering", "computer", "technology", "informatics", "science"):
-                        choice = next((o for o in options if re.search(rf"\b{word}\b", normalize_text(str(o)))), None)
+                    # "Electrical Engineering" is another field; "Software
+                    # Engineering" is the nearest one (Epiroc, 2026-12-18).
+                    foreign = re.compile(r"\b(?:electric\w*|mechanic\w*|mechatron\w*|civil|chemical|safety|aero\w*|industrial|"
+                                         r"biomedic\w*|material\w*|environment\w*|petroleum|mining|social|political|life|natural)\b")
+                    for word in ("stem", "computer", "software", "informatics", "information technology", "engineering", "technology", "science"):
+                        choice = next((o for o in options if re.search(rf"\b{word}\b", normalize_text(str(o)))
+                                       and not foreign.search(normalize_text(str(o)))), None)
                         if choice:
                             break
             if choice:
@@ -315,6 +320,14 @@ def resolve(
             r"truck driver|forklift|warehouse|welding|welder|plumbing|carpentry|real estate|paralegal|event planning)\b", q
         ) and not re.search(
             r"\b(?:it|ict|system\w*|software|network\w*|infrastructure|server\w*|technical|technology|helpdesk|desk support|cloud|devops)\b", q):
+            years, grounding = 0.0, ["work_experience"]
+        # AN INDUSTRY IS A RECORD: "years of experience in the Aerospace
+        # Industry" went out as 2-5 on nine Airbus forms (2026-12-18). His
+        # employers are IT services, e-commerce and glass manufacturing.
+        if not matched and re.search(
+            r"\b(?:aerospace|aviation|aircraft|defen[cs]e|space|pharma\w*|biotech\w*|life sciences?|medical devices?|healthcare|banking|"
+            r"financial services|insurance|automotive|rail(?:way)?|maritime|shipping|oil (?:and|&) gas|mining|energy|utilities|"
+            r"construction|real estate|legal|public sector|government|nuclear|telecom\w*)\s+(?:industry|sector|field|domain|environment)\b", q):
             years, grounding = 0.0, ["work_experience"]
         # A RANGE LIST ("Weniger als 1 Jahr / 1-2 Jahre / 2-5 Jahre", "1-3
         # years / 3-5 years") is answered with the band holding the figure.
