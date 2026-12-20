@@ -585,6 +585,15 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 "Gönderim reddedildi (site hata satırı): " + refused[:240],
                 code="hard_required_fields_remaining",
             )
+        # A BOT CHECK OPENED BY THE SUBMIT IS THE PERSON'S STEP. Schwarz (UI5)
+        # shows Friendly Captcha "I am human" in a dialog after Apply; filed
+        # UNCONFIRMED, its tab was closed (2026-12-21).
+        if not evidence.confirmed and _captcha_widget_on_page(adapter.page):
+            obs.event("apply.captcha_after_submit", frame="widget")
+            raise ManualCheckpoint(
+                "Gönderimden sonra CAPTCHA açıldı; çözüp gönder.",
+                code="captcha", recoverable=False,
+            )
         if evidence.probable and "visible_error" not in evidence.reasons:
             return SubmissionResult(
                 "UNCONFIRMED",
@@ -726,7 +735,7 @@ def _captcha_widget_on_page(page) -> bool:
     # Cloudflare Turnstile mounts its iframe inside a closed shadow root on
     # Personio (SQUER, ENPULSION): no selector sees it, the frame list does.
     try:
-        if any(re.search(r"challenges\.cloudflare\.com|recaptcha|hcaptcha\.com|/captcha", str(getattr(f, "url", "") or ""), re.I)
+        if any(re.search(r"challenges\.cloudflare\.com|recaptcha|hcaptcha\.com|/captcha|friendlycaptcha|frcapi", str(getattr(f, "url", "") or ""), re.I)
                for f in list(getattr(page, "frames", []) or [])):
             return True
     except Exception:  # noqa: BLE001
@@ -743,7 +752,7 @@ def _captcha_widget_on_page(page) -> bool:
         try:
             if frame.evaluate(
                 r"""() => !!document.querySelector(
-                  '.cf-turnstile,[data-sitekey],.g-recaptcha,.h-captcha,iframe[src*="challenges.cloudflare.com"],'
+                  '.cf-turnstile,[data-sitekey],.g-recaptcha,.h-captcha,.frc-captcha,frc-widget,[class*="frc-"],iframe[src*="challenges.cloudflare.com"],'
                   + 'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="/captcha"],'
                   + 'input[name="cf-turnstile-response"],[name="g-recaptcha-response"],[name="h-captcha-response"]')"""
             ):
@@ -757,7 +766,7 @@ def _visible_captcha_challenge(page) -> str:
     """A CAPTCHA challenge frame that is open on screen right now."""
     for frame in list(getattr(page, "frames", []) or []):
         url = str(getattr(frame, "url", "") or "")
-        if not re.search(r"recaptcha/(?:api2|enterprise)/bframe|hcaptcha\.com/.*frame=challenge|challenges\.cloudflare\.com|/captcha", url, re.I):
+        if not re.search(r"recaptcha/(?:api2|enterprise)/bframe|hcaptcha\.com/.*frame=challenge|challenges\.cloudflare\.com|/captcha|friendlycaptcha", url, re.I):
             continue
         try:
             box = frame.frame_element().bounding_box()

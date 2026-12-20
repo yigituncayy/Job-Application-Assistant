@@ -246,6 +246,28 @@ def resolve(
 
     if intent == "WORK_MODE":
         q = _text(question)
+        # THE ROWS NAME THE MODES. "What is your preferred working model?" --
+        # "I am comfortable with a hybrid model" / "I am only looking for full
+        # remote roles": yes_option() picked the remote row (Schwarz STACKIT,
+        # 2026-12-21). He relocates and works hybrid or on site; a row that
+        # restricts him to remote only is never his answer.
+        named = [str(o) for o in (options or [])]
+        if len(named) >= 2 and sum(bool(re.search(r"(?i)hybrid|remote|on.?site|office|in.?person|home", o)) for o in named) >= 2:
+            def _mode_rank(o: str) -> int:
+                n = normalize_text(o)
+                if re.search(r"\b(?:only|exclusively|strictly|nur|uniquement|solo)\b", n) and re.search(r"remote|home|telework", n):
+                    return 9
+                if "hybrid" in n or "flexib" in n or re.search(r"\b(?:any|all|either|open to all|no preference)\b", n):
+                    return 0
+                if re.search(r"on.?site|office|in.?person|presencial|vor ort", n):
+                    return 1
+                if re.search(r"remote|home|telework", n):
+                    return 3
+                return 5
+            best = min(named, key=_mode_rank)
+            if _mode_rank(best) < 5:
+                return {"status":"planned","intent":intent,"action":"select_option","value":best,
+                        "confidence":0.96,"grounding_keys":["hybrid_work"],"short_reason":"work-mode row: hybrid/on-site, never remote-only"}
         if "remote" in q:
             value = _fact(facts, applicant, "remote_work")
             key = "remote_work"
