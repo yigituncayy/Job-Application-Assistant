@@ -641,7 +641,9 @@ SIGN_IN_WORDS: tuple[str, ...] = (
 
 
 def sign_in_alternation() -> str:
-    return _alternation(SIGN_IN_WORDS)
+    """...also written twice on a bilingual site (Compugen: "Login/Se connecter")."""
+    words = _alternation(SIGN_IN_WORDS)
+    return rf"(?:{words})(?:\s*[/|]\s*(?:{words}))*"
 
 
 def is_account_action(label: str) -> bool:

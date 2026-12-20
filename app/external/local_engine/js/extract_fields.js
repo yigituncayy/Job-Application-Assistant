@@ -315,7 +315,7 @@
                   if (said && said.length < 200) purposeText = purposeText.replace(said, ' ');
                 }
                 if (badRootRx.test(purposeText) && !sendsApplication && !applicationProof) score -= 55;
-                else if (signsIn(root) && !sendsApplication) score -= 55;
+                else if (signsIn(root) && !sendsApplication && !applicationProof) score -= 55;
                 // A SALES CONTACT FORM HAS NAMES AND AN EMAIL TOO. Service Global's
                 // footer "Let's Connect" (First/Last name, Email, Company Name,
                 // "Send message") was taken for the application, so "Apply Now"
@@ -464,8 +464,15 @@
               // 'big' ends the climb, 'login' excludes, '' keeps climbing.
               const loginBox = perScan(box => {
                 if ([...box.querySelectorAll(controlSelector)].filter(rawVisible).length > 3) return 'big';
-                return [...box.querySelectorAll('input[type="password"]')].some(rawVisible) && !box.querySelector('input[type="file"]')
-                  && signsIn(box) ? 'login' : '';
+                if (box.querySelector('input[type="file"]') || !signsIn(box)) return '';
+                if ([...box.querySelectorAll('input[type="password"]')].some(rawVisible)) return 'login';
+                // AN E-MAIL-ONLY SIGN-IN BESIDE THE REAL FORM. Compugen (Salesforce)
+                // draws Register (names, e-mail, CV) and "Login/Se connecter" (one
+                // e-mail box) in one <form>; counted as ours, that box put the form's
+                // end below its own Register button (2026-12-20).
+                const mine = [...box.querySelectorAll(controlSelector)].filter(rawVisible);
+                return mine.length === 1 && /e-?mail|login|user/i.test([mine[0].id, mine[0].name, mine[0].type].join(' '))
+                  && [...document.querySelectorAll(controlSelector)].filter(node => rawVisible(node) && !box.contains(node)).length >= 3 ? 'login' : '';
               });
               const foreignOwner = perScan(owner => {
                 let text=plain(owner.innerText||owner.textContent||'').slice(0,4000);
