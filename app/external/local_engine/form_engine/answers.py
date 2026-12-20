@@ -156,6 +156,57 @@ class AnswerSelectionMixin(FormEngineConstants):
             self._prefill_decisions[cache_key] = decision
         return decision
 
+    _START_WORDS_RX = re.compile(
+        r"(?i)\b(?:available to start|availability|available from|when (?:are you|can you|could you) (?:available|start)|earliest|(?:desired|preferred|possible|expected|planned) start|eintrittstermin|fr[uü]hester|verf[uü]gbar ab|disponib)")
+
+    def _past_start_date(self, field: DetectedField) -> bool:
+        """Is this prefilled availability date (or one part of it) before today?"""
+        # The label decides; a bare "Month"/"Year" part borrows only its own
+        # question (the context's last segment), never a neighbour's.
+        own = str(field.label or "")
+        if getattr(field, "date_part", "") or re.fullmatch(r"(?i)\W*(?:month|day|year)\W*", own):
+            own += " " + str(field.context_text or "").split(" | ")[-1][:160]
+        if re.search(r"(?i)\b(?:employ|experience|education|school|degree|job title|employer|company)\b", own):
+            return False
+        if not str(field.value or "").strip() or not self._START_WORDS_RX.search(own):
+            return False
+        if field.kind not in {"date", "text", "select", "combobox"} and not getattr(field, "date_part", ""):
+            return False
+        try:
+            shown = self._scope.locator(f'[data-eaa-field="{field.key}"]').first.evaluate(r"""el => {
+              const val = n => String(n.value || n.innerText || '').trim();
+              let box = el.parentElement;
+              for (let d = 0; box && d < 6; d++, box = box.parentElement) {
+                const parts = [...box.querySelectorAll('[data-eaa-field]')];
+                if (parts.length >= 3 && parts.length <= 4) return parts.map(val).join(' ');
+                if (parts.length > 4) break;
+              }
+              return val(el);
+            }""") or ""
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "prefill.past_start")
+            return False
+        import datetime as _dt
+        text = normalize_text(str(shown))
+        months = ["january", "february", "march", "april", "may", "june", "july", "august",
+                  "september", "october", "november", "december"]
+        when = None
+        iso = re.search(r"\b(20\d\d)-(\d{1,2})-(\d{1,2})\b", text)
+        if iso:
+            when = (int(iso.group(1)), int(iso.group(2)), int(iso.group(3)))
+        else:
+            year = re.search(r"\b(20\d\d)\b", text)
+            month = next((i + 1 for i, m in enumerate(months) if re.search(rf"\b{m[:3]}\w*\b", text)), None)
+            day = re.search(r"(?<!\d)([0-3]?\d)(?!\d)", re.sub(r"\b20\d\d\b", " ", text))
+            if year and month:
+                when = (int(year.group(1)), month, int(day.group(1)) if day else 28)
+        if not when:
+            return False
+        try:
+            return _dt.date(*when) < _dt.date.today()
+        except ValueError:
+            return False
+
     def _should_correct_prefilled_uncached(self, field: DetectedField) -> bool:
         if not field.answered or field.kind in {"file", "password", "checkbox_group"}:
             return False
@@ -170,6 +221,12 @@ class AnswerSelectionMixin(FormEngineConstants):
                     return True
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "prefill.false_legal")
+        # A START DATE THE SITE REMEMBERED CAN BE IN THE PAST. J.D. Irving's
+        # Oracle profile kept "December 1 2026" from an earlier application and
+        # it went out on 2026-12-21 (Month/Day/Year boxes read as answered).
+        if self._past_start_date(field):
+            print(f"      [START-DATE] önceden dolu tarih geçmişte; yeniden cevaplanıyor: {str(field.label or '')[:60]}")
+            return True
         # A REMEMBERED ANSWER THE RECORD DENIES. Microsoft's profile keeps the
         # last application's answers; "Have you ever worked with Microsoft as
         # ... intern, vendor ...?" came back prefilled Yes (2026-10-28).
