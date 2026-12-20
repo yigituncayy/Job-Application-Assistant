@@ -3647,7 +3647,7 @@ class AccountFlowManager:
         if signed_in:
             try:
                 now = str(self.page.url or "")
-                job = re.search(r"(?i)[?&](?:jobid|job_id|reqid|requisitionid)=([\w-]+)", url) \
+                job = re.search(r"(?i)[?&](?:jobid|job_id|reqid|requisitionid|folderid|postingid|jobreqid|req_id|vacancyid)=([\w-]+)", url) \
                     or re.search(r"(?i)/(?:jobs?|offers?|ofertas?|vacanc\w*|positions?)/([\w-]{6,})", url)
                 # Altia (Bizneo) signs in onto /cv/<name>/candidacies (2026-11-17).
                 if (job and job.group(1) not in now
