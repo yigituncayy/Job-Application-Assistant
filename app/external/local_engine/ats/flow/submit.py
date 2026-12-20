@@ -550,6 +550,27 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         if _continue_incomplete_application(adapter):
             adapter.mark_progress()
             return restart("başvuru eksik dendi; kalan adıma geçildi")
+        # MAKING THE ACCOUNT SENDS NOTHING. College of New Caledonia's "Create
+        # account" emptied the registration form and the job was filed as an
+        # unconfirmed application that never existed (2026-12-20).
+        from ...probe.form_action import _register_caption
+        if _register_caption(str(run.action_label or "")) and not evidence.confirmed:
+            run.submitted_once = adapter._submission_attempted = False
+            obs.event("apply.submit_was_account", label=str(run.action_label or "")[:80], url=str(adapter.page.url)[:200])
+            print(f"      [NEXT-STEP] '{run.action_label}' hesabı açtı; başvuru henüz gönderilmedi, devam ediliyor")
+            adapter.mark_progress()
+            return restart("hesap oluşturuldu; başvuruya dönülüyor")
+        # THE PAGE LISTS WHAT IT REFUSED. PartnerRe (SuccessFactors): "Please
+        # complete all required fields and re-submit. The following fields
+        # require a valid input: ..." over the mounted form was stored
+        # UNCONFIRMED and never tried again (2026-12-20).
+        refused = _page_refusal_line(adapter.page)
+        if refused and not evidence.confirmed:
+            obs.event("apply.submit_refused_page", text=refused[:300])
+            raise ManualCheckpoint(
+                "Gönderim reddedildi (site hata satırı): " + refused[:240],
+                code="hard_required_fields_remaining",
+            )
         if evidence.probable and "visible_error" not in evidence.reasons:
             return SubmissionResult(
                 "UNCONFIRMED",
@@ -860,6 +881,35 @@ def _continue_incomplete_application(adapter: Any) -> bool:
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "submit.continue_incomplete")
     return False
+
+
+_REFUSAL_LINE = re.compile(
+    r"(?im)^.{0,12}?((?:please (?:complete|fill (?:in|out)) (?:all )?(?:the )?required fields|the following fields? (?:require|are required|need|contain)"
+    r"|there (?:was|were|are) (?:an? )?(?:\d+ )?(?:errors?|problems?) (?:with|in|on) (?:your|the) (?:application|form|submission)"
+    r"|bitte f[uü]llen sie alle (?:pflichtfelder|erforderlichen)).{0,260})$"
+)
+
+
+def _page_refusal_line(page: Any) -> str:
+    """The site's own sentence that the form was not accepted, or "".
+
+    Read from visible error/alert nodes only, and only while the form is still
+    mounted: a form that went away was not refused.
+    """
+    try:
+        text = str(page.evaluate(
+            r"""() => {
+              const seen = e => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
+              if ([...document.querySelectorAll('input:not([type=hidden]),select,textarea')].filter(seen).length < 3) return '';
+              return [...document.querySelectorAll('[role=alert],[class*=error i],[class*=alert i],[id*=error i]')]
+                .filter(seen).map(e => (e.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 400)).join('\n');
+            }"""
+        ) or "")
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "submit.page_refusal_line")
+        return ""
+    hit = _REFUSAL_LINE.search(text)
+    return hit.group(1).strip() if hit else ""
 
 
 def _visible_error_dialog(page) -> str:

@@ -2255,6 +2255,9 @@ class LocalFallbackProcessor:
         r"|maximum number of (?:active )?applications"
         r"|reached the application limit"
         r"|limiting applications"
+        # OpenAI (Ashby): "Candidates may not apply more than 5 times in any
+        # 180 day span" was stored as sent-unconfirmed, twice (2026-12-19).
+        r"|may not apply more than \d+ times"
         r"|applied for a position in this \w+ within the last \d+ days",
         re.I,
     )
