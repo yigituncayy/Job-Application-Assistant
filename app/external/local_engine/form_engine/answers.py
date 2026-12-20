@@ -884,7 +884,12 @@ class AnswerSelectionMixin(FormEngineConstants):
         if not expected_answer:
             # Kırmızı doğrulama hatası taşıyan bir alan, içi dolu olsa bile
             # "cevaplanmış" sayılamaz; aksi halde düzeltme turu hiç başlamaz.
-            if str(field.error or "").strip() or not field.valid:
+            if str(field.error or "").strip():
+                return False
+            # A bare aria-invalid over a written paragraph is ADP's load-time
+            # flag (every question carries it, its error label empty); the
+            # free-text rescue's answer stalled JHFOSTER as "unanswered".
+            if not field.valid and not (field.kind == "textarea" and len(current) >= 20):
                 return False
             return field.answered or field.kind in {
                 "text", "email", "url", "password", "textarea", "date", "number"
