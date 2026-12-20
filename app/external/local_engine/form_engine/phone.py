@@ -2153,4 +2153,12 @@ class PhoneNumberMixin(FormEngineConstants):
         for value in ordered:
             if value and value not in result:
                 result.append(value)
+        # A NUMBER THE BOX WOULD CUT IS NOT A CANDIDATE. W3Global's box holds
+        # 10 characters: "05301234566" was left as "0530123456" (2026-12-20).
+        if max_length > 0:
+            fitting = [value for value in result if len(value) <= max_length]
+            digits = re.sub(r"\D", "", local)
+            if not fitting and digits and len(digits) <= max_length:
+                fitting = [digits]
+            result = fitting or result
         return result

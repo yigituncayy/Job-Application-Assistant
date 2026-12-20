@@ -457,6 +457,14 @@ class SubmissionSuccessDetector:
         re.I,
     )
 
+    FORM_SUBMITTED_RE = re.compile(
+        r"\b(?:the|your|this) form (?:was|has been|is) "
+        r"(?:successfully (?:submitted|sent)|(?:submitted|sent) successfully)\b"
+        r"|\bform (?:submitted|sent) successfully\b"
+        r"|\b(?:le|votre) formulaire a (?:bien )?ete (?:envoye|soumis)(?: avec succes)?\b",
+        re.I,
+    )
+
     #: AFTER A SUBMIT, "ALREADY APPLIED" MEANS THE APPLICATION EXISTS.
     #:
     #: Heidelberg (talentsconnect) answered a press of its "Bewerben" with
@@ -586,6 +594,16 @@ class SubmissionSuccessDetector:
             for match in cls.ALREADY_APPLIED_RE.finditer(normalized):
                 if not cls.CONDITIONAL_PREFIX_RE.search(normalized[: match.start()]):
                     strong_hits = ["ats_reports_existing_application"]
+                    break
+        # "The form was submitted successfully." (Ateko) says FORM, not
+        # application: after our own submit it is the receipt. Unread, the same
+        # application was sent three times (2026-12-20).
+        if not strong_hits and submitted:
+            for match in cls.FORM_SUBMITTED_RE.finditer(normalized):
+                if match.group(0) not in before_normalized and not cls.CONDITIONAL_PREFIX_RE.search(
+                    normalized[max(0, match.start() - 40): match.start()]
+                ):
+                    strong_hits = ["form_reported_submitted"]
                     break
         # THE THANK-YOU THAT WAS ALREADY THERE PROVES NOTHING. softgarden (EOS)
         # renders "Thank you, we have successfully received your application!"

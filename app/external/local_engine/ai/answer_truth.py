@@ -98,7 +98,10 @@ _LANGUAGE_NAMES = (
     "arabic|hebrew|persian|farsi|urdu|hindi|bengali|punjabi|tamil|chinese|mandarin|cantonese|japanese|korean|"
     "thai|vietnamese|indonesian|malay|tagalog|filipino|swahili|catalan|basque|galician|luxembourgish|maltese|irish|welsh"
 )
-_CHECKS = re.compile(r"\b(?:background|criminal record|drug|reference|credit|police|national police|federal police)\s+(?:checks?|screen\w*|test\w*|verification)\b")
+_CHECKS = re.compile(
+    r"\b(?:background|criminal records?|drug|reference|credit|police|national police|federal police|vulnerable sector"
+    r"|site.access|pre.?employment|employment|identity|security)\s+(?:checks?|screen\w*|test\w*|verifications?)\b"
+    r"|\b(?:site.access|background|security)\b.{0,40}\bchecks\b")
 
 
 @lru_cache(maxsize=1)
@@ -475,6 +478,17 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     claimed = _claimed_experience(q, prefs)
     if claimed:
         return claimed
+    # THE APPLICATION'S OWN TRUTH STATEMENT. Salesforce: "I acknowledge that I
+    # have read, reviewed and answered the above questions truthfully ...
+    # select yes if you acknowledge" went No (2026-12-15).
+    if re.match(r"^(?:i|by \w+ing\b.{0,60}\bi) (?:hereby )?(?:acknowledge|certify|confirm|declare|attest)\b", q) \
+            and re.search(r"\b(?:truthful\w*|accurate\w*|true and (?:correct|complete|accurate))\b", q):
+        return "yes", "the application is answered truthfully"
+    # "Are you willing to complete the applicable site-access and
+    # work-authorisation checks?" is consent, not standing (2026-12-16).
+    if len(q) <= 220 and _CHECKS.search(q) and not _NEGATED.search(q) and re.search(
+            r"\b(?:are you|would you be) (?:willing|prepared|happy|able) to (?:complete|undergo|submit to|pass|consent to)\b", q):
+        return "yes", "consents to pre-employment checks"
     if len(q) > 220:
         return None
     if _LEGAL.search(q):
@@ -601,7 +615,9 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
             return verdicts[0]
 
     # -- checks the applicant consents to ---------------------------------
-    if _CHECKS.search(q) and re.search(r"\b(?:willing|consent|agree|undergo|submit|pass|able)\b", q) and not negated:
+    # Chartwell: "are you in agreement with completing a Vulnerable Sector
+    # Screen or Criminal Record Check?" went No (2026-12-20).
+    if _CHECKS.search(q) and re.search(r"\b(?:willing\w*|consent|agree|agreement|undergo|submit|pass|able|comfortable|complete|completing)\b", q) and not negated:
         return "yes", "consents to pre-employment checks"
 
     # -- years of a skill --------------------------------------------------
