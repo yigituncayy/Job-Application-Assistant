@@ -343,6 +343,12 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         if own in {"yes", "true"}:
             return "yes", "transgender (record)"
         return None
+    # HIS OWN PASSPORT IS THE ANSWER to "are you a citizen of a third State?".
+    from .legal_claim import asks_third_state_national
+    if asks_third_state_national(label):
+        own = normalize_text(str(personal.get("country_citizenship") or personal.get("citizenship") or ""))
+        if re.search(r"turk", own):
+            return "yes", "Turkish citizen: outside the EU/EEA (record)"
     # BEING THE EMPLOYER'S CUSTOMER IS A RECORD: "Have you used a Kraken product
     # in the last six months?" went Yes as a technical claim, and the next box
     # praised a platform he never used (2026-12-18).

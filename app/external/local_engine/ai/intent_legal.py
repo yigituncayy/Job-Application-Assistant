@@ -413,7 +413,7 @@ def answer_claims_unheld_citizenship(
     # "Are you a third-country national (out of European Union)?" -> Yes says
     # he is NOT an EU citizen; the EU named in it is what he lacks (Luxair).
     if re.search(
-        r"\b(?:third country|non eu|non eea|non european|out of (?:the )?(?:eu|eea|europe\w*)"
+        r"\b(?:third country|third state|non eu|non eea|non european|out of (?:the )?(?:eu|eea|europe\w*)"
         r"|outside (?:of )?(?:the )?(?:eu|eea|europe\w*))\b",
         normalize_text(label),
     ):

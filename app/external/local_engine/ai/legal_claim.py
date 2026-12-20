@@ -283,6 +283,22 @@ _AGE_BRACKET_RX = re.compile(
 )
 
 
+def asks_third_state_national(question: str) -> bool:
+    """Does it ask whether he is a citizen of a country OUTSIDE the EU/EEA?
+
+    Schwarz/Lidl: "Do you hold citizenship of a (another) third State, meaning
+    not from an EU Member State ...?" -- the true Yes of a Turkish citizen was
+    refused as an EU claim and corrected to No (2026-12-20).
+    """
+    return bool(re.search(
+        r"\b(?:third country national|non e[ue]a? (?:citizen|national)"
+        r"|(?:citizen\w*|national\w*|passport)\b.{0,40}\b(?:third (?:state|country)|non e[ue]a?\b)"
+        r"|third (?:state|country) (?:citizen\w*|national\w*)"
+        r"|staatsangehorig\w*.{0,40}\bdrittsta\w*|drittstaats?angehorig\w*)",
+        normalize_text(question),
+    ))
+
+
 def asks_age_bracket(question: str) -> bool:
     """ "...can you specify if you are under 30 years or above 30 years old?" """
     return bool(_AGE_BRACKET_RX.search(str(question or "")))
@@ -403,7 +419,7 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
         return None
     # "Are you a third-country national (out of the EU)?" asks whether he LACKS
     # the standing; "No" here would be the EU claim. Not a standing question.
-    if re.search(r"\b(?:third country national|non eu (?:citizen|national)|non eea (?:citizen|national))", normalize_text(question)):
+    if asks_third_state_national(question):
         return None
     # "What is your country of citizenship?" wants a country typed into a box.
     # It asserts nothing, so it is not this module's question.
