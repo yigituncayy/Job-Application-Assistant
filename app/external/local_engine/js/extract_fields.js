@@ -4,6 +4,55 @@
               // was no e-mail field and the name boxes had no name at all.
               const clean = value => String(value || '').replace(/[\uE000-\uF8FF]/g, ' ').replace(/\s+/g, ' ').trim();
               const norm = value => clean(value).toLowerCase();
+              // SAP UI5 SPEAKS ITS OWN DIALECT (Schwarz / Lidl / Kaufland easyapply).
+              // Its switch is a role=switch named "Reject", its single-choice table
+              // names every radio "Item Selection", and one label ("Zip code / City")
+              // sits over two boxes. Same node, standard name: the rest of the engine
+              // reads it like any other page. Re-applied each read; UI5 re-renders.
+              const ui5Core = (() => { try { return document.querySelector('[data-sap-ui]') && window.sap?.ui?.getCore?.() || null; } catch (_) { return null; } })();
+              if (ui5Core) {
+                const nameBy = (node, source) => {
+                  if (!source) return;
+                  if (!source.id) source.id = 'eaa-ui5-' + Math.random().toString(36).slice(2, 9);
+                  if (node.getAttribute('aria-labelledby') !== source.id) node.setAttribute('aria-labelledby', source.id);
+                };
+                for (const sw of document.querySelectorAll('.sapMSwtCont[role="switch"],.sapMSwtCont[data-eaa-ui5-switch]')) {
+                  let said = null;
+                  for (let up = sw, d = 0; up && d < 3 && !said; d += 1, up = up.parentElement) {
+                    const before = up.previousElementSibling;
+                    if (before && clean(before.innerText) && clean(before.innerText).length < 600) said = before;
+                  }
+                  if (!said) continue;
+                  sw.setAttribute('data-eaa-ui5-switch', '1');
+                  sw.setAttribute('role', 'checkbox');
+                  nameBy(sw, said);
+                  // The star is drawn by a class on the label, not written in it.
+                  if (said.querySelector('.sapMLabelRequired') || said.matches('.sapMLabelRequired')) sw.setAttribute('aria-required', 'true');
+                }
+                for (const radio of document.querySelectorAll('tr [role="radio"].sapMRb')) {
+                  const native = radio.querySelector('input[type="radio"]');
+                  const cell = [...radio.closest('tr').querySelectorAll('td')].find(td => !td.contains(radio) && clean(td.innerText));
+                  if (!native?.name || !cell) continue;
+                  radio.setAttribute('name', native.name);
+                  nameBy(radio, cell);
+                }
+                const shared = new Map();
+                for (const box of document.querySelectorAll('input.sapMInputBaseInner[aria-labelledby]')) {
+                  const id = box.getAttribute('aria-labelledby');
+                  shared.set(id, [...(shared.get(id) || []), box]);
+                }
+                for (const [id, boxes] of shared) {
+                  const parts = clean(document.getElementById(id)?.innerText || '').split(/\s*\/\s*/).filter(Boolean);
+                  if (boxes.length < 2 || parts.length !== boxes.length) continue;
+                  boxes.forEach((box, i) => { box.removeAttribute('aria-labelledby'); box.setAttribute('aria-label', parts[i].replace(/[:*\s]+$/, '')); });
+                }
+              }
+              const ui5Select = node => {
+                if (!ui5Core) return null;
+                const host = node.closest?.('.sapMSlt');
+                const control = host && ui5Core.byId(host.id);
+                return control && typeof control.getItems === 'function' && typeof control.getSelectedItem === 'function' ? control : null;
+              };
               // A TYPING BOX NOBODY CAN SEE IS NOT A QUESTION. Workable puts
               // <input name="city" aria-hidden="true" tabindex="-1"> and
               // name="country" inside a 1x1 overflow:hidden box under Address,
@@ -501,10 +550,13 @@
                   // ... marketing messages" box; read as a newsletter form, all
                   // of it was dropped and 0 fields were answered.
                   || (!owner.querySelector('input[type="password"]')
+                      // Schwarz/Lidl (SAP UI5) names its boxes __input0: the label
+                      // says "First name"; its "talent pool" switch dropped names,
+                      // e-mail, phone and address from the form (2026-12-20).
                       && [...owner.querySelectorAll('input,select,textarea')].some(n => /first.?name|given.?name|vorname|prenom/i
-                        .test([n.name, n.id, n.getAttribute('autocomplete'), n.getAttribute('aria-label')].join(' ')))
+                        .test([n.name, n.id, n.getAttribute('autocomplete'), n.getAttribute('aria-label'), n.labels?.[0]?.innerText].join(' ')))
                       && [...owner.querySelectorAll('input,select,textarea')].some(n => /last.?name|surname|family.?name|nachname/i
-                        .test([n.name, n.id, n.getAttribute('autocomplete'), n.getAttribute('aria-label')].join(' ')))
+                        .test([n.name, n.id, n.getAttribute('autocomplete'), n.getAttribute('aria-label'), n.labels?.[0]?.innerText].join(' ')))
                       && [...owner.querySelectorAll(controlSelector)].filter(rawVisible).length >= 5);
                 return (badRootRx.test(text) || signsIn(owner)) && !strong;
               });
@@ -4048,6 +4100,12 @@
                     value = chosen ? rowText(chosen) : '';
                   } else {
                     value = selectedValueFor(node, container) || committedChipsFor(node);
+                  }
+                  const ui5 = !options.length ? ui5Select(node) : null;
+                  if (ui5) {
+                    options = ui5.getItems().map(item => clean(item.getText?.())).filter(text => text && !isPlaceholder(text));
+                    const picked = clean(ui5.getSelectedItem()?.getText?.());
+                    value = picked && !isPlaceholder(picked) ? picked : '';
                   }
                   if (!mirrored && !pairedNative && listRows.length) {
                     options = [...new Set(
