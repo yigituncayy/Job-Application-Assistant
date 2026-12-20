@@ -1158,6 +1158,11 @@ class RepeatRowsMixin(FormEngineConstants):
             _words("city", "town", "stadt", "ort", "ville", "ciudad", "citta", "plaats", "sehir", "locality", "county", "province", "provincia"),
         ):
             value = value.split(",")[0].strip()
+        if role == "degree" and field.kind == "checkbox":
+            # "Graduated" is a tick, not the degree's name (UltiPro, Oracle).
+            if re.search(r"(?i)\b(?:graduated|degree (?:obtained|completed|received|earned)|completed)\b", str(field.label or "")):
+                return ("answer", "Yes") if value else ("blank", "")
+            return None
         if not value:
             # The record says nothing here (no end date on a current job):
             # an empty box is the true answer, not a model's guess.
@@ -1423,6 +1428,10 @@ def _date_part_answer(value: str, field: DetectedField) -> str | None:
     year_part = re.search(r"(?<!\w)(year|jahr|annee|anno|ano|jaar|yil)(?!\w)", label)
     if not month_part and not year_part:
         return None
+    # "Start date (Month/Year)" is one whole date, not its month ("April" was
+    # typed there and refused on Jacobs, 2026-12-20).
+    if month_part and year_part:
+        return None
     parsed = _parse_history_date(value)
     if not parsed:
         return ""
@@ -1436,6 +1445,10 @@ def _date_part_answer(value: str, field: DetectedField) -> str | None:
         wanted = [name.title() for name in _MONTH_NAMES[month][:1]] + [f"{month:02d}", str(month)]
         wanted += list(_MONTH_NAMES[month][1:])
     if not options:
+        # A typed month is digits: Workday's MM box dropped "April" and stood
+        # empty after the Workday page had filled it.
+        if month and not (year_part and not month_part) and field.kind in {"text", "number", "tel"}:
+            return f"{month:02d}"
         return wanted[0]
     for candidate in wanted:
         exact = [o for o in options if normalize_text(o) == normalize_text(candidate)]

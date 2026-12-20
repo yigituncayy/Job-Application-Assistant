@@ -3306,6 +3306,8 @@
                 // question that could never be typed into (Neko Health).
                 if (node.getAttribute?.('role') === 'textbox' && !/^(INPUT|TEXTAREA)$/.test(node.tagName)
                     && norm(node.getAttribute('contenteditable')) === 'false') continue;
+                // The filter box of a web component's own list (ADP sdf-select).
+                if (node.hasAttribute?.('data-eaa-shadow-filter')) continue;
                 // "I DECLINE TO SAY" UNDER AN ANSWERED LIST IS THAT LIST'S OTHER
                 // ANSWER, not a question: ticking it empties the list (UltiPro
                 // "Are you an Indigenous Person?", 2026-12-20).

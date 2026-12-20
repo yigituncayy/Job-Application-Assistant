@@ -356,7 +356,7 @@ class FieldAgentMixin(FormEngineConstants):
                 for _ in range(3):
                     if not options or len(options) >= 12:
                         break
-                    self.page.wait_for_timeout(200)
+                    self.page.wait_for_timeout(110)
                     again = read_rows()
                     if len(again) <= len(options):
                         break

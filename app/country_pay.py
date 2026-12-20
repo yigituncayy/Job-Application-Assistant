@@ -22,6 +22,7 @@ it pulls neither engine into the other.
 
 from __future__ import annotations
 
+import functools
 import re
 import unicodedata
 
@@ -226,6 +227,7 @@ COUNTRY_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 
+@functools.lru_cache(maxsize=16384)
 def _normalize(value: str) -> str:
     """Accent-folded, punctuation-free text - the form the aliases are in."""
     raw = unicodedata.normalize("NFKD", str(value or ""))
@@ -235,6 +237,7 @@ def _normalize(value: str) -> str:
     return re.sub(r"\s+", " ", raw).strip()
 
 
+@functools.lru_cache(maxsize=8192)
 def country_of(location: str) -> str:
     """The table key for a job location, or "" when it is not decidable.
 

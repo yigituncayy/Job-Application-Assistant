@@ -1343,6 +1343,20 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         print(f"      [CONDITION] {str(field.label or '')[:60]}: koşul sağlanmıyor, boş bırakıldı")
         return None
 
+    # "IF ANY APPLY, PLEASE EXPLAIN" FOLLOWS A LIST HE ANSWERED "NONE". Five
+    # models were asked for 65 s what applies, and the job was given up
+    # (TD SYNNEX, 2026-12-20).
+    if chosen is None and field.kind in {"text", "textarea"} and re.search(
+        r"(?i)^\W*if any\b.{0,40}\b(?:appl(?:y|ies)|are (?:selected|checked)|(?:is|are) true)\b", str(field.label or ""),
+    ):
+        if not field.required:
+            engine._mark_deliberate_blank(field)
+            _skip(ignored_optional, field, "hicbiri gecerli degil")
+            print(f"      [CONDITION] {str(field.label or '')[:60]}: hiçbiri geçerli değil, boş bırakıldı")
+            return None
+        chosen = (field, "Not applicable")
+        chosen_meta = {"source": "TRUTH_RECORD", "intent": "EXPLAIN_NONE"}
+
     # NOBODY REFERRED HIM, AND HE IS NOT AN INSIDER ASKING TO MOVE. NSPA: "If you
     # were referred by an NSPA staff member, please provide the full name of
     # the person that referred you" got his own name; "I am requesting a
