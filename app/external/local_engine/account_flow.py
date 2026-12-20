@@ -3468,7 +3468,8 @@ class AccountFlowManager:
               for (const el of document.querySelectorAll('[data-eaa-email-login]')) el.removeAttribute('data-eaa-email-login');
               const loginRx = /^(log ?in|sign ?in|login|anmelden|einloggen|se connecter|inloggen|accedi|iniciar sesi[oó]n)$/i;
               const buttons = [...document.querySelectorAll('button,input[type=submit],input[type=button],a[role=button],[role=button]')]
-                .filter(vis).filter(b => loginRx.test(String(b.innerText || b.value || '').trim()));
+                // Bilingual captions ("Login/Se connecter", Compugen) name one action.
+                .filter(vis).filter(b => String(b.innerText || b.value || '').trim().split(/\s*\/\s*/).some(part => loginRx.test(part)));
               for (const button of buttons) {
                 let box = button.parentElement;
                 for (let depth = 0; box && depth < 5; depth++, box = box.parentElement) {
