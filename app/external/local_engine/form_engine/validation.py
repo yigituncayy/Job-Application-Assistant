@@ -365,7 +365,7 @@ class ValidationMixin(FormEngineConstants):
                 return !owner || !!owner.closest?.('[data-eaa-application-root="1"]');
               };
               const req=/(missing entry for required field|this (?:info|field) is required|field is required|required field|please select|please choose|please enter|must be selected|must be accepted|cannot be blank|is mandatory|erforderlich|pflichtfeld|obligatoire|requerido|obbligatorio|verplicht|(?:pole|jest) wymagane|wymagane pole)/i;
-              const instruction=/^please enter (?:your )?(?:contact information|details about your (?:work|education)|work and education history)\b/i;
+              const instruction=/^please enter (?:your )?(?:contact information|details about your (?:work|education)|work and education history)\b|^please (?:enter|complete|provide|fill in) .{0,80}\b(?:fields?|section|boxes) below\b/i;
               const ownsRequiredControl=el=>{
                 const id=clean(el.id||'');
                 if(id){
@@ -669,7 +669,7 @@ class ValidationMixin(FormEngineConstants):
                       };
                       const placeholder=/^[-–—_: ]*(please )?(select|select one|choose one|choose|pick|enter manually|select an option|choose an option)[-–—_: ]*$/i;
                       const reqText=/(this field is required|longer than \d+ characters|too long|exceeds? (?:the )?maximum|fields? to fix|field is required|required field|missing entry for required field|please select|required selection|must be selected|must be accepted|please choose|please enter|cannot be blank|is mandatory|pflichtfeld|erforderlich|obligatoire|requerido|obligatorio|verplicht|(?:pole|jest) wymagane|wymagane pole|obligatorisk)/i;
-                      const instructionRx=/^please enter (?:your )?(?:contact information|details about your (?:work|education)|work and education history)\b/i;
+                      const instructionRx=/^please enter (?:your )?(?:contact information|details about your (?:work|education)|work and education history)\b|^please (?:enter|complete|provide|fill in) .{0,80}\b(?:fields?|section|boxes) below\b/i;
                       const strongLegalRx=/(i\s+(?:have\s+)?(?:read|understand|agree|accept|consent)|i\s+confirm|i\s+acknowledge|agree\s+to\s+(?:the\s+)?(?:privacy|terms)|accept\s+(?:the\s+)?(?:privacy|terms)|consent\s+to\s+(?:the\s+)?processing|process(?:ing)?\s+of\s+my\s+personal\s+data|privacy policy|terms and conditions|terms of use|candidate privacy|recruitment privacy|ik\s+ga\s+akkoord|ik\s+heb.*(?:gelezen|begrepen)|akkoord\s+met.*privacy|privacy\s*beleid|algemene\s+voorwaarden|toestemming.*persoonsgegevens|verwerking.*persoonsgegevens)/i;
                       const marketingRx=/(newsletter|marketing|promotional|advertis|offers|job alerts|job notifications|email updates|receive emails|send me emails|email me|sms updates|text messages)/i;
                       const futureRx=/(talent pool|talent community|future positions|future job opportunities|other suitable positions|future roles|retain my cv|retain my resume)/i;
@@ -1054,6 +1054,8 @@ class ValidationMixin(FormEngineConstants):
                         }
                         if(text && reqText.test(text)){
                           if(instructionRx.test(text)) continue;
+                          // SuccessFactors' note block (role=note) is guidance, never a fault (Novo Nordisk).
+                          if(el.closest?.('.instructionField,[role="note"]')) continue;
                           // An empty list's placeholder is not its error: Dilawri's optional Province
                           // (react-select, "Please select" tied by aria-describedby) blocked Submit.
                           if(el.closest?.('[class*="placeholder" i],[id$="-placeholder"]')) continue;
