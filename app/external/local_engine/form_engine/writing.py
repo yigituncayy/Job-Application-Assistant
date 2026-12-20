@@ -1190,7 +1190,10 @@ class FieldWriterMixin(FormEngineConstants):
         # Emptying the box resets its country to the default (US) and every
         # typed form became "+1 905301234566" (dLocal / nodi.global). Its own
         # <select> takes TR, the box then shows "+90", and the subscriber
-        # digits are appended after it (2026-11-17).
+        # digits are appended after it (2026-11-17). The older build (ADP)
+        # draws the country as react-responsive-ui's native overlay
+        # <select name="phoneCountry" class="rrui__select__native">; unseen,
+        # Home Phone kept Canada and "+1 530 123 4567" (2026-12-21).
         if field.kind in {"tel", "text"}:
             try:
                 rpni = bool(target.evaluate("n => n.classList.contains('PhoneInputInput')"))
@@ -1199,7 +1202,7 @@ class FieldWriterMixin(FormEngineConstants):
             if rpni:
                 digits = self._format_phone_for_widget(answer, split_prefix=True)
                 country = target.locator(
-                    "xpath=ancestor::*[contains(@class,'PhoneInput')][1]//select[contains(@class,'PhoneInputCountrySelect')]"
+                    "xpath=ancestor::*[contains(@class,'PhoneInput')][1]//select[contains(@class,'PhoneInputCountrySelect') or @name='phoneCountry' or contains(@class,'rrui__select__native')]"
                 ).first
                 if country.count():
                     country.select_option("TR", timeout=3_000)

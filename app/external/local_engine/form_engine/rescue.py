@@ -528,7 +528,7 @@ class FieldRescueMixin(FormEngineConstants):
                     # country to US ("+1 905..."); country first, digits after
                     # the "+90" it then shows (dLocal, 2026-11-17).
                     country = loc.locator(
-                        "xpath=ancestor::*[contains(@class,'PhoneInput')][1]//select[contains(@class,'PhoneInputCountrySelect')]"
+                        "xpath=ancestor::*[contains(@class,'PhoneInput')][1]//select[contains(@class,'PhoneInputCountrySelect') or @name='phoneCountry' or contains(@class,'rrui__select__native')]"
                     ).first
                     if country.count():
                         country.select_option("TR", timeout=3_000)
