@@ -515,6 +515,30 @@
                   if (node && node.contains(form) && !node.matches('body,html') && inSurface(node)) applicationRoot = node;
                 }
               }
+              // THE SUBMIT BUTTON'S BOX IS THE APPLICATION. Dayforce (Mark
+              // Anthony) draws contact info as a <form>; experience, education
+              // and the required Yes/No questions sit outside any form, above
+              // Submit. The contact form won and Submit was refused three
+              // times over questions never extracted (2026-12-21).
+              if (applicationRoot) {
+                const buttonText = node => plain(node.innerText || node.value || node.getAttribute('aria-label') || '');
+                // UKG/Dayforce draws Submit as <ukg-button data-tag-name="button">.
+                const submits = region => [...region.querySelectorAll('button,input[type="submit"],[role="button"],[data-tag-name="button"],[data-automation*="submit" i]')]
+                  .filter(node => rawVisible(node) && isSubmitText(buttonText(node)));
+                if (!submits(applicationRoot).length) {
+                  let node = applicationRoot.parentElement;
+                  for (let depth = 0; node && depth < 12; depth += 1, node = node.parentElement) {
+                    if (!inSurface(node) || node.matches?.('body,html')) break;
+                    if (node.querySelector?.('input[type="password"]') || signsIn(node)) break;
+                    if (!submits(node).length) continue;
+                    const extra = [...node.querySelectorAll(controlSelector)]
+                      .filter(c => !applicationRoot.contains(c) && (rawVisible(c) || c.matches('input[type="radio"],input[type="checkbox"]'))
+                        && (c.required || c.getAttribute('aria-required') === 'true'));
+                    if (extra.length && node.querySelectorAll(controlSelector).length <= 600) applicationRoot = node;
+                    break;
+                  }
+                }
+              }
               if (applicationRoot) applicationRoot.setAttribute('data-eaa-application-root', '1');
               // ASKED PER ELEMENT, ANSWERED PER REGION. These checks read innerText and
               // walk the buttons of an ANCESTOR; medmix (80 boxes, one <form>) read the
