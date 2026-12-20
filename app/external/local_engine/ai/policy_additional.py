@@ -150,6 +150,14 @@ def resolve(
 
     if intent == "NOTICE_PERIOD":
         days = _fact(facts, applicant, "notice_period_days")
+        # A TICK BOX TAKES NO DAYS. Jit Team's required "My notice period can
+        # be shortened" was given "0" until the job was dropped (2026-12-19).
+        if _norm_kind(kind) == "checkbox" and not options:
+            return {"status": "planned", "intent": intent, "action": "check",
+                    "value": "Yes", "confidence": 0.95,
+                    "grounding_keys": ["notice_period_days"],
+                    "short_reason": "available immediately"} if re.search(
+                        r"(?i)shorten|negotiab|flexib|immediate|skróc|verkürz", str(question or "")) else None
         # A TEXT box takes the words, a number box takes the number. Infoniqa's
         # "Cancelation Period" is a free-text input, where "0" says less to a
         # reader than the applicant's own "Immediately".

@@ -541,6 +541,22 @@ class FieldExtractionMixin(FormEngineConstants):
                     const type=String(el.getAttribute?.('type')||'').toLowerCase();
                     const role=String(el.getAttribute?.('role')||'').toLowerCase();
                     let value=clean(el.value||el.getAttribute?.('aria-valuetext')||el.getAttribute?.('data-value')||'');
+                    // A multiselect's answer is its chips, here too: this
+                    // refresh read the empty search box, every answered
+                    // question was "restored", and a rewrite added
+                    // "Accounting" (SmartRecruiters Kanz, 2026-12-20).
+                    for(let n=el,i=0;n&&i<6;i++){
+                      if(/^spl-multiselect/i.test(String(n.tagName||''))){
+                        const chips=[];
+                        const walk=(r,d)=>{ if(!r||d>6) return; for(const c of r.querySelectorAll('*')){
+                          if(/(^|[\s_-])(tag|chip|pill)-label\b/i.test(String(c.className||''))){const t=clean(c.textContent); if(t&&!chips.includes(t)) chips.push(t);}
+                          if(c.shadowRoot) walk(c.shadowRoot,d+1);} };
+                        walk(n.shadowRoot,0);
+                        if(chips.length) value=chips.join('||');
+                        break;
+                      }
+                      n=n.parentElement||(n.getRootNode&&n.getRootNode().host)||null;
+                    }
                     // A contenteditable has no .value (AFAS ProseMirror "Motivatie":
                     // the refreshed cache said '' over a written letter).
                     const editable=String(el.getAttribute?.('contenteditable')||'').toLowerCase();

@@ -78,6 +78,17 @@ def classify_intent(
             r"(?i)\bdate\b|\btype of business\b|\bindustry\b|^\W*(?:from|to|start|end)\b", str(label or "")) \
             and not re.search(r"(?i)\b(?:company|employer|job|title|position|role)\b", str(label or "")):
         return _classify_intent(label, "", kind=kind, options=options)
+    # "Your key skills" BESIDE "Place of residence (Country)" IS SKILLS. Jit
+    # Team's skill list was searched for the country and "Turkey" left the
+    # chip "R" (2026-12-19).
+    if intent in {"RESIDENCE_COUNTRY", "CITIZENSHIP_COUNTRY", "NATIONALITY", "CURRENT_LOCATION", "LOCATION_CITY"} \
+            and re.search(r"(?i)\b(?:skills?|specialit?[sz]ations?|technolog(?:y|ies)|tools|competenc\w+|umiejętności|kenntnisse)\b", str(label or "")) \
+            and not re.search(r"(?i)\b(?:country|nation\w*|citizen\w*|location|city|live|based|resid\w+)\b", str(label or "")):
+        return _classify_intent(label, "", kind=kind, options=options)
+    # A RATE'S TYPE IS ITS PERIOD. "Rate type (hourly / daily / monthly)" went
+    # to the model, which sent a monthly 16800 as "Daily" (Jit, 2026-12-19).
+    if intent == "UNKNOWN" and re.match(r"(?i)[\s*]*(?:rate|salary|pay|compensation|remuneration) (?:type|period|basis|frequency)\b", str(label or "")):
+        return "SALARY_FREQUENCY"
     # "I AGREE TO SHARE MY GENDER DATA" IS A CONSENT, NOT A GENDER. Ubisoft's
     # required tick box was given "Male" and the application stopped
     # (2026-12-12). The verb that opens the sentence decides, not its topic.

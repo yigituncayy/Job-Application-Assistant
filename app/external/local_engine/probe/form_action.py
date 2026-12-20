@@ -220,6 +220,18 @@ _LEGAL = re.compile(
 _BAD_HREF = re.compile(r"privacy|terms|legal|cookie|/logout|/signout|/sign-out|mailto:|tel:", re.I)
 
 
+_REGISTER_CAPTION = re.compile(
+    r"\s*(?:register|sign ?up|create (?:an |my )?account|registrieren|registreren|registre"
+    r"|enregistrer|s'inscrire|s’inscrire|registrarse)\s*", re.I)
+
+
+def _register_caption(label: str) -> bool:
+    """A pure register caption, also written twice for a bilingual site
+    (Compugen: "Register/Registre" was refused and the form never sent)."""
+    parts = [part for part in re.split(r"[/|]", label) if part.strip()]
+    return bool(parts) and all(_REGISTER_CAPTION.fullmatch(part) for part in parts)
+
+
 def refuse_reason(text: str, href: str = "", *, tag: str = "", role: str = "", security: bool = False,
                   typed_submit: bool = False) -> str:
     """Why this control is not a form's way forward, or ""."""
@@ -254,9 +266,7 @@ def refuse_reason(text: str, href: str = "", *, tag: str = "", role: str = "", s
     # "Register"; vetoed as a decoy, the filled form was never sent
     # (2026-11-10). A typed submit of a pure register caption stays.
     if aw.is_decoy(label) and not (
-        (typed_submit or tag == "input") and re.fullmatch(
-            r"\s*(?:register|sign ?up|create (?:an |my )?account|registrieren|registreren|s'inscrire|registrarse)\s*",
-            label, re.I)) and not (
+        (typed_submit or tag == "input") and _register_caption(label)) and not (
         # Creatio's CV form ends in <input type=submit value="Share">: a real
         # submit input of the filled form, not a social button (2026-12-12).
         typed_submit and tag == "input" and re.fullmatch(r"\s*share\s*", label, re.I)):
