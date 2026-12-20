@@ -445,6 +445,10 @@ def _classify_intent(
                 # "annual compensation expectation ... in the currency of the
                 # country you are applying to" is the pay question (TD SYNNEX,
                 # 2026-12-20: "Canada" went into a number box).
+                # "Are you legally authorized to work in the country you are
+                # applying to?" is about him, not a request to name a country.
+                and not re.search(r"\b(?:are|do|will|would|have|can|could) you\b.{0,120}\bcountry (?:you are|you re) applying\b"
+                                  r"|\b(?:authori[sz]\w*|permit|visa|sponsor\w*|eligib\w*|right to work|citizen\w*|notice|relocat\w*)\b", own)
                 and not re.search(r"\b(?:salar\w*|compensation|remuneration|pay|wage\w*|currency|rate)\b", own)) \
             or re.search(r"\bcountr(?:y|ies)\b.{0,30}\b(?:anticipate|expect|plan|intend)\w* (?:to )?(?:work\w*|be working)\b.{0,40}\b(?:role|position|job)\b", own):
         return "APPLYING_COUNTRY"
