@@ -27,7 +27,7 @@ from .cascade import DIFFICULT_ROLES, PROFESSIONAL_TEXT_CASCADE_ROLES
 from .executor import ActionExecutor, ExecutionRefused, ExecutorPolicy, parse_action
 from .observer import ObserverLimits, PageObserver, sanitize_known_facts
 from .provider import ProviderError
-from .session_health import rate_limited_for_run
+from .session_health import by_health, rate_limited_for_run
 
 PAGE_AGENT_SYSTEM_PROMPT = (
     "You operate a browser to finish a job application that the automated "
@@ -741,7 +741,7 @@ class PageAgentMixin:
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
         ]
         tried = 0
-        for role in PROFESSIONAL_TEXT_CASCADE_ROLES:
+        for role in by_health(PROFESSIONAL_TEXT_CASCADE_ROLES, self.config.model_for):
             model = self.config.model_for(role)
             if model is None:
                 continue

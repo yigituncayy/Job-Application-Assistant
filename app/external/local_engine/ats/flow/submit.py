@@ -243,6 +243,15 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         # A BOT CHECK HOLDS THE BUTTON, NOT A LOOP. Husky's Next stood still
         # three times behind Cloudflare Turnstile ("Turnstile widget not yet
         # rendered"); that is the person's step, like any CAPTCHA.
+        # ...unless the page itself says what is wrong ("Start date must be earlier
+        # than end date" under an invisible Turnstile, UltiPro 2026-12-20).
+        from .outcome import _complaint
+        said = _complaint(adapter.page)
+        if said and not re.search(r"(?i)captcha|robot|human|verif", said):
+            raise ManualCheckpoint(
+                f"Site '{run.action_label}' basışını reddediyor: {said[:200]}",
+                code="action_loop", recoverable=False,
+            )
         if _captcha_widget_on_page(adapter.page):
             raise ManualCheckpoint(
                 f"CAPTCHA/bot doğrulaması '{run.action_label}' düğmesini tutuyor; çözüp devam et.",

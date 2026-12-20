@@ -260,11 +260,48 @@ _RECENT_FAILURE_LIMIT = 4
 _recent: dict[str, list[bool]] = {}
 
 
-def note_route_outcome(model, *, ok: bool) -> None:
+#: How the route's last call went: 0 quick answer, 1 slow answer, 2 no answer.
+_last_rank: dict[str, int] = {}
+#: Slower than this is behind every quicker route for the next question.
+_SLOW_ANSWER_SECONDS = 9.0
+
+
+def by_health(roles, model_for) -> list:
+    """Same roles, the ones whose last call was slow or failed moved back.
+
+    The written order is for a healthy day. With Groq out of tokens every
+    question walked nvidia_b (16 s, no answer), zai (17-20 s) and openrouter
+    (25 s) in that order, each time, before Cohere (3 s): 71 s for one
+    "Willing to relocate" box (2026-12-20, MDA Space).
+    """
+    def rank(role) -> int:
+        try:
+            model = model_for(role)
+            return _last_rank.get(_key(model), 0) if model is not None else 0
+        except Exception:  # noqa: BLE001 - order is a preference, never a gate
+            return 0
+    return sorted(roles, key=rank)
+
+
+def pause_route(model, seconds: float, reason: str) -> None:
+    """The provider said this model cannot run now: out at once, for a while."""
     if model is None:
         return
     with _lock:
         key = _key(model)
+        already = _is_out(key)
+        _disabled.add(key)
+        _resets[key] = max(_resets.get(key, 0), time.time() + max(1.0, seconds))
+        if not already:
+            print(f"[AI-HEALTH] {getattr(model, 'name', key)} ({getattr(model, 'model', '')}) {reason}; {int(seconds // 60)} dk kapalı", flush=True)
+
+
+def note_route_outcome(model, *, ok: bool, seconds: float = 0.0) -> None:
+    if model is None:
+        return
+    with _lock:
+        key = _key(model)
+        _last_rank[key] = 2 if not ok else 1 if seconds > _SLOW_ANSWER_SECONDS else 0
         recent = _recent.setdefault(key, [])
         recent.append(ok)
         del recent[:-_RECENT_WINDOW]
@@ -275,6 +312,9 @@ def note_route_outcome(model, *, ok: bool) -> None:
         _invalid_streak[key] = _invalid_streak.get(key, 0) + 1
         served = _cooldowns_served.get(key, 0)
         limit = _INVALID_STREAK_LIMIT if served == 0 else 1
+        # A failure that took the whole wait costs more than a quick refusal.
+        if seconds >= 15.0:
+            limit = min(limit, 2)
         failing = recent.count(False) >= _RECENT_FAILURE_LIMIT
         if (_invalid_streak[key] >= limit or failing) and not _is_out(key):
             # Out for a while, not for the run: a slow hour at the provider

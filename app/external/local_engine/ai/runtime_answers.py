@@ -1,6 +1,6 @@
 """FieldAnswer responsibilities of RecoveryCoordinator."""
 from __future__ import annotations
-from .session_health import rate_limited_for_run
+from .session_health import by_health, rate_limited_for_run
 
 import json
 import hashlib
@@ -230,7 +230,7 @@ class FieldAnswerMixin:
             and str(payload["field_type"]) in {"text", "textarea", ""}
             and asks_for_detail(str(payload["question"] or ""))
         )
-        role_order = text_cascade(professional_free_text or explanation_box)
+        role_order = by_health(text_cascade(professional_free_text or explanation_box), self.config.model_for)
 
         # A PROSE BOX WANTS PROSE.
         #
@@ -271,6 +271,7 @@ class FieldAnswerMixin:
             remaining = cascade_deadline - time.monotonic()
             if remaining <= 0:
                 raise ProviderInvalidResponse("field answer deadline exhausted")
+            remaining = min(remaining, 25.0 if professional_free_text or explanation_box else 12.0)
             relaxed = relaxed or (
                 job_key, "answer", *provider_identity(model)
             ) in self._relaxed_field_routes
@@ -752,9 +753,7 @@ class FieldAnswerMixin:
 
         job_key = str(job_id or "__default_job__")
         factory = self._provider_factory()
-        for role in (
-            *TEXT_CASCADE_ROLES,
-        ):
+        for role in by_health(TEXT_CASCADE_ROLES, self.config.model_for):
             model = self.config.model_for(role)
             if self._transport is None and rate_limited_for_run(model):
                 continue

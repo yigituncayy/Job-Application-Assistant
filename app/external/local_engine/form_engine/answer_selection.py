@@ -990,6 +990,9 @@ def _skip(ignored_optional: set, field: DetectedField, reason: str) -> None:
 _SKIP_SAID: dict[str, set] = {}
 
 
+_DECLINE_BOX_RX = re.compile(
+    r"(?i)^(?:i (?:decline|prefer not|choose not|do not wish|don.t wish)|decline|prefer not)\b.{0,60}$"
+)
 _COUNTRY_FACT_INTENTS = {"RESIDENCE_COUNTRY", "NATIONALITY", "CITIZENSHIP_COUNTRY"}
 
 
@@ -1777,6 +1780,32 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         if password:
             print(f"      [PROFILE-FIRST] password: *** ({field.label[:60]})")
             return AnswerDecision(field, password, {"source": "PROFILE", "intent": "PROFILE_PASSWORD"}, False)
+
+    # A COUNTRY LIST WITHOUT HIS COUNTRY, AND NOT REQUIRED: blank is the true
+    # answer. Eleven AI routes were asked for 75 s to find Türkiye among
+    # UltiPro's 40 hiring countries (2026-12-20).
+    if (
+        field.kind == "select" and not field.required and not str(field.value or "").strip()
+        and len(list(field.options or [])) >= 10
+    ):
+        from ..country_names import is_turkiye_option
+        if classify_intent(field.label, field.context_text, kind=field.kind,
+                           options=list(field.options)) in _COUNTRY_FACT_INTENTS \
+                and not any(is_turkiye_option(str(o)) for o in field.options) \
+                and not_applicable_option(list(field.options)) is None:
+            _skip(ignored_optional, field, "ülke listesinde Türkiye yok (opsiyonel)")
+            engine._deferred_operations.add(engine._operation_key(field))
+            return None
+    # "I DECLINE TO SAY" BESIDE AN ANSWERED QUESTION IS ITS OTHER ANSWER. UltiPro
+    # hangs the box under "Are you an Indigenous Person?": ticking it cleared the
+    # recorded No, the No cleared the tick, and the job stopped (2026-12-20).
+    if field.kind == "checkbox" and _DECLINE_BOX_RX.match(str(field.label or "").strip()):
+        at = next((i for i, f in enumerate(fields) if f.key == field.key), 0)
+        owner = fields[at - 1] if at > 0 else None
+        if owner is not None and owner.kind in {"select", "radio", "combobox"} and str(owner.value or "").strip():
+            _skip(ignored_optional, field, f"üstündeki soru cevaplı: {str(owner.label or '')[:50]}")
+            engine._deferred_operations.add(engine._operation_key(field))
+            return None
 
     # V67 PROFILE-FIRST FIREWALL.  Authoritative identity/contact fields
     # are resolved from the local profile BEFORE any legal policy or LLM
