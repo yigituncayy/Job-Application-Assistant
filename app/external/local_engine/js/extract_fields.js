@@ -3575,6 +3575,14 @@
                   node.setAttribute('data-eaa-aux-display','media-player-control');
                   continue;
                 }
+                // A RICH-TEXT TOOLBAR IS NOT A QUESTION. Sapindex (Viterbit) puts
+                // a Quill editor under each question; its colour picker was read
+                // as a 0-option select carrying the question's label and the job
+                // stopped twice (2026-12-19). The editor (.ql-editor) is the field.
+                if (node.closest?.('.ql-toolbar,.tox-toolbar,.cke_top,.ProseMirror-menubar,[role="toolbar"]')) {
+                  node.setAttribute('data-eaa-aux-display','editor-toolbar');
+                  continue;
+                }
 
                 const container = fieldContainer(node);
                 // OTYS hides the <select> inside its own hidden .select_hider;
@@ -4132,6 +4140,8 @@
                   if (!value) value = committedChipsFor(node) || singleValueBeside(node);
                   // CKEditor keeps HTML in its textarea; the answer is the text.
                   const editor = node.tagName === 'TEXTAREA' && node.id && window.CKEDITOR?.instances?.[node.id];
+                  const quillBox = !editor && node.tagName === 'TEXTAREA' && node.parentElement?.querySelector?.('.ql-editor[contenteditable="true"]');
+                  if (quillBox) value = clean(quillBox.innerText || quillBox.textContent || '');
                   if (editor) {
                     const box = document.createElement('div');
                     box.innerHTML = String(editor.getData() || '');

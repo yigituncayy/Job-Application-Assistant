@@ -1102,6 +1102,19 @@ class FieldWriterMixin(FormEngineConstants):
                 written = target.evaluate(
                     """(node, text) => {
                       const ed = node.id && window.CKEDITOR && window.CKEDITOR.instances[node.id];
+                      // QUILL: the hidden textarea mirrors .ql-editor (Sapindex/Viterbit).
+                      const qlEditor = !ed && node.parentElement && node.parentElement.querySelector('.ql-editor[contenteditable="true"]');
+                      if (qlEditor) {
+                        const host = qlEditor.closest('.ql-container');
+                        const quill = host && (host.__quill || (window.Quill && window.Quill.find && window.Quill.find(host)));
+                        if (quill && quill.setText) { quill.setText(String(text)); }
+                        else { qlEditor.innerHTML = String(text).split(/\n{2,}/).map(p => '<p>' + p.replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</p>').join(''); }
+                        qlEditor.dispatchEvent(new InputEvent('input', {bubbles: true}));
+                        node.value = qlEditor.innerHTML;
+                        node.dispatchEvent(new Event('input', {bubbles: true}));
+                        node.dispatchEvent(new Event('change', {bubbles: true}));
+                        return true;
+                      }
                       if (!ed) return false;
                       const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
                       ed.setData(String(text).split(/\\n{2,}/).map(p => '<p>' + esc(p).replace(/\\n/g,'<br>') + '</p>').join(''));

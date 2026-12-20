@@ -378,6 +378,7 @@ class FieldStateMixin(FormEngineConstants):
                   }else{
                     // A CKEditor textarea is hidden; the editor holds the text.
                     const cke = tag==='textarea' && node.id && window.CKEDITOR?.instances?.[node.id];
+                    const qlEd = tag==='textarea' && node.parentElement?.querySelector?.('.ql-editor[contenteditable="true"]');
                     // A CHECKBOX GROUP KEYED ON ITS FIELDSET (Teamtailor: a
                     // menu of menuitemcheckbox rows over hidden checkboxes)
                     // answers with its ticked rows; read as '' every write
@@ -404,6 +405,7 @@ class FieldStateMixin(FormEngineConstants):
                       const box=document.createElement('div'); box.innerHTML=String(cke.getData()||'');
                       ckeText=clean(box.textContent||'');
                     }
+                    if(!cke && qlEd) ckeText=clean(qlEd.innerText||qlEd.textContent||'');
                     // A div[role=button][aria-haspopup] select (Hibob) shows its
                     // choice as its own text, exactly like a <button>.
                     const buttonLike = tag==='button'
