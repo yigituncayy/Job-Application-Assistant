@@ -49,15 +49,34 @@
                   radio.setAttribute('name', native.name);
                   nameBy(radio, cell);
                 }
-                const shared = new Map();
-                for (const box of document.querySelectorAll('input.sapMInputBaseInner[aria-labelledby]')) {
-                  const id = box.getAttribute('aria-labelledby');
-                  shared.set(id, [...(shared.get(id) || []), box]);
-                }
-                for (const [id, boxes] of shared) {
-                  const parts = clean(document.getElementById(id)?.innerText || '').split(/\s*\/\s*/).filter(Boolean);
-                  if (boxes.length < 2 || parts.length !== boxes.length) continue;
-                  boxes.forEach((box, i) => { box.removeAttribute('aria-labelledby'); box.setAttribute('aria-label', parts[i].replace(/[:*\s]+$/, '')); });
+                // ONE "A / B" LABEL OVER A ROW OF BOXES ("Zip code / City"): each
+                // box is named by its part through a hidden span. The site's own
+                // aria-labelledby is replaced, never removed, so a UI5 re-render
+                // that restores one box cannot leave the city box holding the
+                // whole label (34000 went into City, Schwarz 2026-12-21).
+                const partSpan = (labelId, i, text) => {
+                  const sid = `eaa-part-${labelId}-${i}`;
+                  let span = document.getElementById(sid);
+                  if (!span) { span = document.createElement('span'); span.id = sid; span.hidden = true; document.body.appendChild(span); }
+                  span.textContent = text.replace(/[:*\s]+$/, '');
+                  return sid;
+                };
+                const cellOf = box => box.closest('[id*="Grid-wrapperfor-"]');
+                for (const label of document.querySelectorAll('label[id], .sapMLabel[id]')) {
+                  const parts = clean(label.innerText || '').split(/\s*\/\s*/).filter(Boolean);
+                  if (parts.length !== 2) continue;
+                  const named = [...document.querySelectorAll('input.sapMInputBaseInner')].filter(b =>
+                    String(b.getAttribute('aria-labelledby') || '').split(/\s+/).includes(label.id)
+                    || (label.getAttribute('for') && b.id === label.getAttribute('for')));
+                  if (!named.length) continue;
+                  const first = named.find(b => { const c = cellOf(b); const prev = c && c.previousElementSibling; return !(prev && named.some(o => prev.contains(o))); }) || named[0];
+                  const cell = cellOf(first);
+                  const next = cell && cell.nextElementSibling;
+                  const second = next && !next.querySelector('label') ? next.querySelector('input.sapMInputBaseInner') : null;
+                  if (!second || second === first) continue;
+                  first.setAttribute('aria-labelledby', partSpan(label.id, 0, parts[0]));
+                  second.setAttribute('aria-labelledby', partSpan(label.id, 1, parts[1]));
+                  if (label.querySelector('.sapMLabelRequired') || label.matches('.sapMLabelRequired') || first.getAttribute('aria-required') === 'true') second.setAttribute('aria-required', 'true');
                 }
               }
               const ui5Select = node => {
