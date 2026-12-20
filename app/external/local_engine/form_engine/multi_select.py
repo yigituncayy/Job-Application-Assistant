@@ -76,6 +76,20 @@ node => {
   if (node.tagName === 'SELECT') {
     return [...(node.selectedOptions || [])].map(o => clean(o.text)).filter(Boolean);
   }
+  // SmartRecruiters <spl-multiselect-autocomplete>: chips are spl-tag >
+  // .c-spl-tag-label in shadow roots, seven hosts above the search box. Unread,
+  // every committed row was reported "eklenemedi" (Kanz, 2026-12-21).
+  for (let n = node, i = 0; n && i < 12; i++) {
+    if (/^spl-multiselect/i.test(String(n.tagName || ''))) {
+      const chips = [];
+      const walk = (r, d) => { if (!r || d > 6) return; for (const c of r.querySelectorAll('*')) {
+        if (/(^|[\s_-])(tag|chip|pill)-label\b/i.test(String(c.className || ''))) { const t = clean(c.textContent); if (t && !chips.includes(t)) chips.push(t); }
+        if (c.shadowRoot) walk(c.shadowRoot, d + 1); } };
+      walk(n.shadowRoot, 0);
+      return chips;
+    }
+    n = n.parentElement || (n.getRootNode && n.getRootNode().host) || null;
+  }
   // A BUTTON-INPUT THAT WRITES ITS CHOICES AS TEXT. Revolut's locations
   // picker shows "Lisbon, Madrid, ..." (or "Consider me for all available
   // locations") as its value and draws no chips; unread, every ticked row was
@@ -563,6 +577,52 @@ class MultiSelectMixin(FormEngineConstants):
         said "Maximum 3". Tally pills have no x -- the open list un-ticks a
         row clicked a second time.
         """
+        # SmartRecruiters <spl-multiselect-autocomplete>: the chip is an
+        # spl-tag in shadow roots with its own .c-spl-tag-delete. The generic
+        # walk below climbed out to the shared form and deleted ANOTHER list's
+        # chip (Kanz: removing "Spanish" from Languages took "Engineering" off
+        # Job functions).
+        try:
+            spl = str(target.evaluate(
+                r"""(node, text) => {
+                  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+                  let host = null;
+                  for (let n = node, i = 0; n && i < 12; i++) {
+                    if (/^spl-multiselect/i.test(String(n.tagName || ''))) { host = n; break; }
+                    n = n.parentElement || (n.getRootNode && n.getRootNode().host) || null;
+                  }
+                  if (!host) return 'no-host';
+                  let hit = null;
+                  const walk = (r, d) => { if (!r || d > 6 || hit) return; for (const c of r.querySelectorAll('*')) {
+                    c.removeAttribute && c.removeAttribute('data-eaa-chip-remove');
+                    if (!hit && c.tagName === 'SPL-TAG') {
+                      const label = clean(c.getAttribute('label') || c.shadowRoot?.querySelector('.c-spl-tag-label')?.textContent);
+                      if (label === clean(text)) hit = c.shadowRoot?.querySelector('.c-spl-tag-delete,button');
+                    }
+                    if (c.shadowRoot) walk(c.shadowRoot, d + 1); } };
+                  walk(host.shadowRoot, 0);
+                  if (!hit) return 'none';
+                  hit.setAttribute('data-eaa-chip-remove', '1');
+                  return 'marked';
+                }""",
+                chip,
+            ) or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_remove_multi_chip.spl")
+            spl = "no-host"
+        if spl != "no-host":
+            if spl != "marked":
+                return False
+            try:
+                self._scope.locator('[data-eaa-chip-remove="1"]').first.click(timeout=1200)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_remove_multi_chip.spl_click")
+            deadline = time.monotonic() + 1.5
+            while time.monotonic() < deadline:
+                self.page.wait_for_timeout(150)
+                if not self._chip_holds(self._multi_select_chips(target), chip):
+                    return True
+            return False
         try:
             marked = bool(target.evaluate(
                 r"""(node, text) => {
