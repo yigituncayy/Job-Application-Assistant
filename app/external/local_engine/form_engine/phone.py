@@ -476,6 +476,35 @@ class PhoneNumberMixin(FormEngineConstants):
         select/button/combobox/data attributes around the phone control and
         requires Turkey/Türkiye/TR/+90 evidence on the selected country widget.
         """
+        # A LIST NAMED AS THE PHONE'S COUNTRY CODE IS ITS DIAL, WHEREVER IT
+        # SITS. Schwarz (SAP UI5) asks "Country / Country code" two rows below
+        # "Telephone number without 0/+"; the bare 5301234566 was correct and
+        # failed verification because no dial sat beside the box (2026-12-21).
+        try:
+            if target.evaluate("node => {" + turkiye_js() + r"""
+                  const named=el=>{
+                    const by=String(el.getAttribute('aria-labelledby')||'').split(/\s+/).filter(Boolean)
+                      .map(i=>(document.getElementById(i)||{}).innerText||'').join(' ');
+                    return [el.getAttribute('aria-label'),by,...[...(el.labels||[])].map(l=>l.innerText)].join(' ');
+                  };
+                  const rx=/country\s*(?:\/\s*)?(?:dial(?:ing)?\s*)?code|l[äa]ndervorwahl|landesvorwahl|indicatif (?:pays|t[ée]l)|c[óo]digo de pa[ií]s|prefisso internazionale/i;
+                  for(const host of document.querySelectorAll('.sapMSlt')){
+                    if(!rx.test(named(host))) continue;
+                    try{
+                      const it=window.sap.ui.getCore().byId(host.id).getSelectedItem();
+                      if(it && isTurkiye(it.getText(), String(it.getKey?.()||''))) return true;
+                    }catch(_){}
+                  }
+                  for(const sel of document.querySelectorAll('select')){
+                    if(!rx.test(named(sel))) continue;
+                    const o=sel.options[sel.selectedIndex];
+                    if(o && isTurkiye(o.text, o.value)) return true;
+                  }
+                  return false;
+                }"""):
+                return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_phone_country_verified_near_target.named_code")
         try:
             return bool(target.evaluate(deep_script(
                 "node => {" + turkiye_js() + r"""
