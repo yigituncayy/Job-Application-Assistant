@@ -134,13 +134,21 @@ class WorkdayAdapter(GenericAdapter):
         # neither, handed My Information to the shared pass -- which opened the
         # real 120-country listbox, could not place "Türkiye" in it, and spent
         # every provider on a field this module answers in one gesture.
+        # The other steps (questions, disclosures, account page, review) sat
+        # out the whole 4 s every time they were read, three times a job: a
+        # page whose own controls are drawn and carry neither step's ids is
+        # one of them, and says so twice in a row.
         deadline = 4_000
+        other = 0
         while deadline > 0:
             if workday_my_experience is not None and self.page.locator(
                 workday_my_experience.SIGNATURE
             ).first.count():
                 break
             if self.page.locator(workday_my_info.SIGNATURE).first.count():
+                break
+            other = other + 1 if self._another_step_is_drawn() else 0
+            if other >= 3:
                 break
             self.page.wait_for_timeout(250)
             deadline -= 250
@@ -187,6 +195,28 @@ class WorkdayAdapter(GenericAdapter):
                     self._answer_workday_widgets(depth=depth + 1)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_answer_workday_widgets.next")
+
+    def _another_step_is_drawn(self) -> bool:
+        """Controls of a step that is neither My Information nor My Experience."""
+        try:
+            return bool(self.page.evaluate(
+                """() => {
+                  const mine = '[id^="source--"],[id^="country--"],[id^="name--"],[id^="address--"],[id^="phoneNumber--"],'
+                    + '[id^="previousWorker"],[id^="workExperience"],[id^="education"],[id^="language"],[id^="resumeAttachments"],'
+                    + '[data-automation-id="file-upload-input-ref"]';
+                  if (document.querySelector(mine)) return false;
+                  if (document.querySelector('[data-automation-id="pageFooterSubmitButton"],[data-automation-id="createAccountSubmitButton"],'
+                    + '[data-automation-id="signInSubmitButton"]')) return true;
+                  return [...document.querySelectorAll('input:not([type=hidden]),textarea,button[aria-haspopup="listbox"]')].some(el => {
+                    if (el.closest('header,nav,footer') || el.name === 'website') return false;
+                    const r = el.getBoundingClientRect();
+                    return r.width > 2 && r.height > 2;
+                  });
+                }"""
+            ))
+        except Exception as _obs_exc:  # noqa: BLE001 - mid-navigation
+            obs.swallowed(_obs_exc, "workday.another_step")
+            return False
 
     def _answer_my_experience(self, module) -> None:
         """Fill My Experience from the applicant's record, then advance."""

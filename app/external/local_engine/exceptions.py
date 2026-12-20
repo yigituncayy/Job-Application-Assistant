@@ -22,6 +22,13 @@ class HotSkip(BaseException):
     """
 
 
+class RegistrationPassRequested(HotSkip):
+    """R was pressed while a job was being filled: the ticked CAPTCHAs expire
+    in two minutes, so this job steps aside and is run again after the pass."""
+
+    kind = "registration_pass"
+
+
 class ManualResumeRestart(BaseException):
     """The operator resumed a manual pause: drop this adapter run, read anew.
 

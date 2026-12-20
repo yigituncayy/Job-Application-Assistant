@@ -538,11 +538,26 @@ class ExternalLinkedInScanner:
             print("3. External ilanları görebilmek için Easy Apply filtresi KAPALI olmalı.")
             print("4. /jobs/search/ sekmesini açık bırak.")
             self._setup_urls = self._search_tab_urls()
-            input("Hazır olduğunda ENTER'a bas: ")
+            menu_input = getattr(self, "menu_input", None) or input
+            menu_input("Hazır olduğunda ENTER'a bas: ")
 
         page = self._find_search_page()
         if page is None:
-            raise RuntimeError("Açık LinkedIn /jobs/search/ sekmesi bulunamadı")
+            # No search tab is open (the operator closed it, or only its
+            # "jobs" front page is there): opened here. It ended the program
+            # (2026-12-13, 2026-12-20).
+            page = next((p for p in self.context.pages if not p.is_closed() and "linkedin.com" in str(p.url or "").casefold()), None)
+            if page is None:
+                from app.browser import background_page
+                page = background_page(self.context)
+            start_url = str(self.config.get("linkedin", {}).get("start_url") or "https://www.linkedin.com/jobs/search/")
+            if not self.is_search_url(start_url):
+                start_url = "https://www.linkedin.com/jobs/search/"
+            print(f"[LINKEDIN] açık arama sekmesi yok; açılıyor: {start_url}")
+            page.goto(start_url, wait_until="domcontentloaded", timeout=60_000)
+            page.wait_for_timeout(3_000)
+            if not self.is_search_url(page.url):
+                raise RuntimeError(f"LinkedIn arama sayfası açılamadı (oturum?): {page.url[:120]}")
         self.search_page = page
         self.page = page
         self.page.set_default_timeout(10_000)

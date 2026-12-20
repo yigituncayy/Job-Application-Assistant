@@ -1197,6 +1197,7 @@ def fill_skills(page: Page, skills: list[str]) -> int:
             continue
         before = len(chips())
         ok = False
+        last, same = None, 0
         for _ in range(14):
             page.wait_for_timeout(200)
             if len(chips()) > before:
@@ -1209,6 +1210,12 @@ def fill_skills(page: Page, skills: list[str]) -> int:
             if pick and widgets._click_row(page, pick):
                 page.wait_for_timeout(400)
                 ok = len(chips()) > before
+                break
+            # The list has answered and does not hold the word: four equal
+            # looks are its answer, the other two seconds told nothing more.
+            same = same + 1 if rows and rows == last else 0
+            last = rows
+            if same >= 3 and not pick:
                 break
         if ok:
             added += 1

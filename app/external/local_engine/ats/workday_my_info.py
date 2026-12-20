@@ -336,6 +336,11 @@ def fill_my_information(page: Page, personal: dict) -> tuple[dict[str, str], lis
                 # pass ticked "previously worked for us" Yes (2026-11-01).
                 ok = widgets.select_listbox_button(page, f"#{dom_id}", (SOURCE_PATH[-1], "LinkedIn Job Board", "Linkedin"))
                 value = (widgets.listbox_text(page, f"#{dom_id}") or SOURCE_PATH[-1]) if ok else SOURCE_PATH[-1]
+            elif spec == "source" and not widgets._await_control(page, f"#{dom_id}", what="source", timeout_ms=1_500):
+                # The tenant does not ask it. Each of the three ways below
+                # waited its own 4 s for the missing box.
+                print(f"      [WORKDAY] {question}: bu sitede sorulmuyor")
+                continue
             elif spec == "source":
                 # Search first -- "LinkedIn" + Enter is the path every tenant
                 # takes; the category walk stays as the fallback.

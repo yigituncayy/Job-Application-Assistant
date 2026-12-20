@@ -247,7 +247,11 @@ class ManualPauseController:
         if self._register_request.is_set():
             return
         self._register_request.set()
-        print(f"\n[R] kayıt sekmeleri kontrolü istendi ({source}); sıradaki ilandan önce yapılacak.")
+        print(f"\n[R] kayıt sekmeleri kontrolü istendi ({source}); çalışan ilan bırakılıp hemen yapılacak, ilan sonra baştan denenir.")
+
+    @property
+    def registration_requested(self) -> bool:
+        return self._register_request.is_set()
 
     def consume_registration_check(self) -> bool:
         """True once per R press, for the main thread."""

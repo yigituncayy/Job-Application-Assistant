@@ -27,6 +27,7 @@ from typing import Any
 
 from ..... import obs
 from ...exceptions import ManualCheckpoint
+from ...probe.deep_dom import deep_script
 from .outcome import PhaseResult, carry_on, repeated_click, restart
 
 NAME = "entry"
@@ -278,11 +279,31 @@ def resolve_choice_dialog(run: Any) -> PhaseResult:
     choice = adapter._dialog_application_choice()
     if choice is None:
         return carry_on()
+    # THE ROW IS A LINK WITH THE FORM'S OWN ADDRESS. On Workday this click sat
+    # 6 s for a row still animating in, failed, and the run then pressed the
+    # vanished button for 25 s more -- on nearly every Workday job
+    # (2026-12-20). A click that does not land is followed by its href.
+    before, target = str(adapter.page.url or ""), _apply_href(choice)
+    tabs = len(adapter.page.context.pages)
     try:
-        choice.click(timeout=6000)
+        choice.click(timeout=2_500 if target else 6_000, no_wait_after=True)
     except Exception as exc:  # noqa: BLE001 - the normal finders get a turn
-        obs.swallowed(exc, "entry.resolve_choice_dialog")
-        return carry_on()
+        if "click action done" not in str(exc):
+            obs.event("entry.choice_click_missed", level="WARNING", tail=str(exc)[-500:], href=target[:200])
+            if not target:
+                obs.swallowed(exc, "entry.resolve_choice_dialog")
+                return carry_on()
+    if target:
+        deadline = time.monotonic() + 2.5
+        while time.monotonic() < deadline and str(adapter.page.url or "") == before \
+                and len(adapter.page.context.pages) == tabs:
+            adapter.page.wait_for_timeout(100)
+        if str(adapter.page.url or "") == before and len(adapter.page.context.pages) == tabs:
+            print(f"      [DIALOG] tık sayfayı açmadı; satırın adresine gidiliyor: {target[:90]}")
+            try:
+                adapter.page.goto(target, wait_until="domcontentloaded", timeout=20_000)
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "entry.choice_href")
     adapter.page.wait_for_timeout(700)
     adapter.mark_progress()
     return restart("başvuru rota seçimi yapıldı")
@@ -483,13 +504,18 @@ def require_entry(run: Any) -> PhaseResult:
         print(f"      [ENTRY] başvuru formuna geçiliyor: {label}")
         # A notice layer over the posting swallows the click (eightfold's
         # privacy backdrop): clear it first, once per page.
-        try:
-            from .action import _close_notice_modal
-            _close_notice_modal(adapter)
-        except Exception as exc:  # noqa: BLE001
-            obs.swallowed(exc, "entry.close_notice_before_starter")
         before, target = str(adapter.page.url or ""), _apply_href(starter)
         tabs = len(adapter.page.context.pages)
+        try:
+            from .action import _close_notice_modal
+            # Not the dialog the starter itself stands in ("Start Your
+            # Application": closing it removed the button about to be pressed).
+            if not starter.evaluate_all(deep_script(
+                "els => { const s = window.__EAA.surface(); return !!(s && els[0] && s.contains(els[0])); }"
+            )):
+                _close_notice_modal(adapter)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "entry.close_notice_before_starter")
         adapter.click_application_starter_fast(
             starter, f"{adapter.name} entry {run.step}"
         )
