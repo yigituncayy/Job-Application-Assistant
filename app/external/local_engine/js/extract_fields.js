@@ -27,7 +27,20 @@
                   sw.setAttribute('role', 'checkbox');
                   nameBy(sw, said);
                   // The star is drawn by a class on the label, not written in it.
-                  if (said.querySelector('.sapMLabelRequired') || said.matches('.sapMLabelRequired')) sw.setAttribute('aria-required', 'true');
+                  if (said.querySelector('.sapMLabelRequired,.requiredFormattedText') || said.matches('.sapMLabelRequired')) sw.setAttribute('aria-required', 'true');
+                }
+                // A single-choice table is one question, named by the label block before it.
+                for (const table of document.querySelectorAll('.sapMListTbl')) {
+                  if (!table.querySelector('tr [role="radio"].sapMRb')) continue;
+                  let said = null;
+                  for (let up = table, d = 0; up && d < 5 && !said; d += 1, up = up.parentElement) {
+                    const before = up.previousElementSibling;
+                    if (before && clean(before.innerText) && clean(before.innerText).length < 300) said = before;
+                  }
+                  if (!said) continue;
+                  const body = table.querySelector('tbody') || table;
+                  body.setAttribute('role', 'radiogroup');
+                  nameBy(body, said);
                 }
                 for (const radio of document.querySelectorAll('tr [role="radio"].sapMRb')) {
                   const native = radio.querySelector('input[type="radio"]');
@@ -2339,7 +2352,9 @@
               };
 
               const requiredFor = (node, label, container, errorText='') => {
-                const explicitLabelRequired = /\*/.test(label);
+                // "* Prerequisite: ..." is a FOOTNOTE, not the required mark
+                // (Schwarz talent-pool opt-in, 2026-12-20).
+                const explicitLabelRequired = /\*/.test(String(label || '').replace(/\*+\s*(?:prerequisite|note|hinweis|voraussetzung|footnote)\b.*$/i, ''));
                 const editor = collectionEditorFor(node, label, container);
                 if (editor && !explicitLabelRequired && !clean(errorText)) {
                   return false;

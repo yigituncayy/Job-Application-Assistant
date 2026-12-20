@@ -2245,7 +2245,9 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             if named:
                 print(f"      [LABEL-SAYS] {field.label[:50]}: etiket '{named}' istiyor")
                 chosen = (field, named)
-    if chosen is None:
+    # A TICK BOX IS NEVER A HISTORY ROW: Schwarz's talent-pool switch ("be kept
+    # up to date") was given "May 2026" as a row date (2026-12-20).
+    if chosen is None and field.kind not in {"checkbox", "checkbox_group", "radio", "file"}:
         row_answer = engine._repeat_row_answer(field)
         if row_answer is not None:
             verdict, row_value = row_answer
