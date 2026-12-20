@@ -1181,7 +1181,42 @@ class FileUploadMixin(FormEngineConstants):
         uploaded += self._letter_through_category_input(self.extract_fields())
         if uploaded:
             self._await_resume_parse_settle()
+            self._close_parse_notice()
         return uploaded
+
+    def _close_parse_notice(self) -> None:
+        """Close the text-only dialog a CV parse opens over the form.
+
+        Schwarz (SAP UI5) answers the CV upload with "Please also fill in the
+        fields First name and ..." and a lone Close button; the open dialog
+        made the whole form inert and the ordered pass filled nothing (LOOP x2,
+        2026-12-21).
+        """
+        try:
+            closed = self.page.evaluate(r"""() => {
+              const NS = window.__EAA;
+              const box = NS && NS.surface ? NS.surface() : null;
+              if (!box) return '';
+              if (box.querySelector('input:not([type=hidden]),select,textarea,[contenteditable=true]')) return '';
+              const said = el => String(el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+              const buttons = [...box.querySelectorAll('button,[role=button],input[type=button]')]
+                .filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+              // Icon-only buttons (UI5's header "?") do not count as choices.
+              const worded = buttons.filter(el => String(el.innerText || el.value || '').trim());
+              if (worded.length !== 1 || !/^(close|ok|okay|schlie(ß|ss)en|fermer|cerrar|chiudi|sluiten|kapat|tamam)$/i.test(said(worded[0]))) return '';
+              worded[0].setAttribute('data-eaa-parse-close', '1');
+              return said(box).slice(0, 80);
+            }""")
+            if closed:
+                # A real pointer click: UI5 buttons answer "tap", not el.click().
+                self.page.locator('[data-eaa-parse-close="1"]').first.click(timeout=3_000)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_close_parse_notice")
+            return
+        if closed:
+            print(f"      [DOCUMENTS-FIRST] ayrıştırma bildirimi kapatıldı: {closed[:70]}")
+            self.page.wait_for_timeout(500)
+            self._invalidate_dom_generation("parse notice closed")
 
     def _await_resume_parse_settle(self, budget_s: float = 12.0) -> None:
         """Let a CV parser finish writing the form before the engine does.

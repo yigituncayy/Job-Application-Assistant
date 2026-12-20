@@ -76,6 +76,10 @@ def prepare_fill_pass(
         filled += documents
         # The CV may have prefilled half the page; read it again.
         initial_fields = None
+        try:
+            engine._close_parse_notice()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "fill_visible_form.parse_notice")
 
     # Bulk AI answers are intentionally disabled in strict sequential mode.
     # The model used opaque ids and could cross-wire a salary into a honeypot

@@ -244,6 +244,13 @@ class FieldRescueMixin(FormEngineConstants):
                       const sharing=[...document.querySelectorAll('input,textarea')]
                         .filter(n=>n.getAttribute('aria-labelledby')===el.getAttribute('aria-labelledby'));
                       if(parts.length>1 && sharing.length===parts.length) return parts[sharing.indexOf(el)];
+                      // UI5 re-render left only the SECOND box holding the label:
+                      // its grid cell follows the first box's cell.
+                      if(parts.length===2){
+                        const cell=el.closest?.('[id*="Grid-wrapperfor-"]');
+                        const prev=cell&&cell.previousElementSibling;
+                        if(prev && !prev.querySelector('label') && prev.querySelector('input.sapMInputBaseInner')) return parts[1];
+                      }
                       if(text) return text;
                     }
                     const owner=el.closest?.('label');
@@ -704,6 +711,13 @@ class FieldRescueMixin(FormEngineConstants):
                       const sharing=[...document.querySelectorAll('input,textarea')]
                         .filter(n=>n.getAttribute('aria-labelledby')===el.getAttribute('aria-labelledby'));
                       if(parts.length>1 && sharing.length===parts.length) return parts[sharing.indexOf(el)];
+                      // UI5 re-render left only the SECOND box holding the label:
+                      // its grid cell follows the first box's cell.
+                      if(parts.length===2){
+                        const cell=el.closest?.('[id*="Grid-wrapperfor-"]');
+                        const prev=cell&&cell.previousElementSibling;
+                        if(prev && !prev.querySelector('label') && prev.querySelector('input.sapMInputBaseInner')) return parts[1];
+                      }
                       if(text) return text;
                     }
                     const owner=el.closest?.('label');
