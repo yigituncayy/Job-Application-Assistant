@@ -441,7 +441,11 @@ def _classify_intent(
     # country only when the role is the subject.
     if re.search(r"\b(?:which|what) country (?:are you|do you)\b.{0,20}\b(?:apply|applying)\b", own) \
             or re.search(r"\b(?:which|what) country is the (?:role|position|job)\b.{0,20}\b(?:apply|applying|located|based)\b", own) \
-            or re.search(r"\bcountry (?:you are|you re) applying (?:to|for|in)\b", own) \
+            or (re.search(r"\bcountry (?:you are|you re) applying (?:to|for|in)\b", own)
+                # "annual compensation expectation ... in the currency of the
+                # country you are applying to" is the pay question (TD SYNNEX,
+                # 2026-12-20: "Canada" went into a number box).
+                and not re.search(r"\b(?:salar\w*|compensation|remuneration|pay|wage\w*|currency|rate)\b", own)) \
             or re.search(r"\bcountr(?:y|ies)\b.{0,30}\b(?:anticipate|expect|plan|intend)\w* (?:to )?(?:work\w*|be working)\b.{0,40}\b(?:role|position|job)\b", own):
         return "APPLYING_COUNTRY"
     # A TIME-ZONE QUESTION IS ARITHMETIC, not residence (YGO, 2026-11-12).

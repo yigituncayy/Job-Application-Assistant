@@ -327,7 +327,11 @@ def resolve(
         if not matched and re.search(
             r"\b(?:aerospace|aviation|aircraft|defen[cs]e|space|pharma\w*|biotech\w*|life sciences?|medical devices?|healthcare|banking|"
             r"financial services|insurance|automotive|rail(?:way)?|maritime|shipping|oil (?:and|&) gas|mining|energy|utilities|"
-            r"construction|real estate|legal|public sector|government|nuclear|telecom\w*)\s+(?:industry|sector|field|domain|environment)\b", q):
+            r"construction|real estate|legal|public sector|government|nuclear|telecom\w*)\s+(?:industry|sector|field|domain|environment)\b"
+            # ...and so is plant automation: "3" years of Rockwell/Siemens
+            # PLC/HMI/SCADA programming went to JHFOSTER (2026-12-20).
+            r"|\b(?:plc|plcs|scada|hmi|ladder logic|industrial control\w*|industrial automation|control panels?|electrical (?:design|engineering|installation)|"
+            r"mechanical engineering|embedded (?:c|software|systems|firmware)|fpga|verilog|vhdl)\b", q):
             years, grounding = 0.0, ["work_experience"]
         # A RANGE LIST ("Weniger als 1 Jahr / 1-2 Jahre / 2-5 Jahre", "1-3
         # years / 3-5 years") is answered with the band holding the figure.

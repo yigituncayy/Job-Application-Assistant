@@ -18,6 +18,7 @@ from ..models import JobContext
 from ..probe import deep_script, eval_deep, live_scopes
 from ..utils import normalize_text
 from ..utils import stable_hash
+import time
 from pathlib import Path
 from playwright.sync_api import Page
 from typing import Any
@@ -672,6 +673,18 @@ class FormEngineCore(FormEngineConstants):
         # One language written into a language list matches its own receipt.
         if self._multi_select_short_of_record(field):
             return False
+        # THE READING JUST TAKEN ALREADY SHOWS THE ANSWER. Every answered field
+        # was read live again after every single answer (124 reads for 20
+        # questions, 2026-12-20); the page is asked only when the fresh
+        # extraction disagrees with the receipt.
+        if (
+            expected is None
+            and normalize_text(expected_answer)
+            and normalize_text(str(field.value or "")) == normalize_text(expected_answer)
+            and field.valid
+            and not str(field.error or "").strip()
+        ):
+            return True
         # Freshly tagged live DOM is the strongest source after rerender. This
         # prevents an already-selected Workday/React combobox from re-entering
         # the operation loop merely because the extractor wrapper is stale.
@@ -743,6 +756,16 @@ class FormEngineCore(FormEngineConstants):
         if not frames:
             self._scope_choice = None
             return self.page
+        # Asked twice within half a second, the page has not changed frames:
+        # four round trips per frame were spent before every single read.
+        recent = getattr(self, "_scope_recent", None)
+        if recent and recent[0] > time.monotonic() - 0.5 and recent[1] == (self.page.url, len(frames)) \
+                and getattr(self, "_scope_choice", None) and self._scope_choice[1] is recent[2]:
+            try:
+                if recent[2] is self.page or not recent[2].is_detached():
+                    return recent[2]
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_select_scope.recent")
         try:
             surface = bool(eval_deep(self.page, "() => Boolean(window.__EAA.surface())", default=False))
             # A FRAME THAT TURNS VISIBLE IS A NEW CANDIDATE. Deel's form is an
@@ -765,6 +788,7 @@ class FormEngineCore(FormEngineConstants):
             except Exception:  # noqa: BLE001
                 detached = True
             if not detached:
+                self._scope_recent = (time.monotonic(), (self.page.url, len(frames)), chosen)
                 return chosen
         # A frame behind an open modal cannot be the form this step fills,
         # and neither can the controls behind it in the top document.

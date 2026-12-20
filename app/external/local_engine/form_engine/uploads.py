@@ -929,11 +929,26 @@ class FileUploadMixin(FormEngineConstants):
                 with self.page.expect_file_chooser(timeout=5_000) as chooser:
                     trigger.click(timeout=3_000)
                 chooser.value.set_files(str(path))
-                self.page.wait_for_timeout(2_500)
+                self._await_named_file(path)
                 return
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_set_files_through_trigger")
         target.set_input_files(str(path), timeout=2200)
+
+    def _await_named_file(self, path, budget_s: float = 2.5) -> None:
+        """Until the page names the file it was handed (a flat 2.5 s before)."""
+        name = normalize_text(Path(str(path)).stem)
+        deadline = time.monotonic() + budget_s
+        while time.monotonic() < deadline:
+            self.page.wait_for_timeout(150)
+            try:
+                text = str(eval_deep(self.page, "() => window.__EAA.deepText ? window.__EAA.deepText(60000)"
+                                     " : (document.body.innerText || '')", default="") or "")
+            except Exception:  # noqa: BLE001
+                text = ""
+            if name and name in normalize_text(text):
+                self.page.wait_for_timeout(250)
+                return
 
     def _upload_taleo_cws_resume(self) -> int:
         """Taleo CWS v2: "Add Resume" opens an editor; the file goes in, Save commits.
@@ -2633,7 +2648,7 @@ class FileUploadMixin(FormEngineConstants):
         try:
             return str(target.evaluate(
                 "el => el.getAttribute('name') || el.id || ''", timeout=800
-            ) or "")
+            ) or "") if target.count() else ""
         except Exception:  # noqa: BLE001 - a vanished control has no identity
             return ""
 
@@ -2647,6 +2662,8 @@ class FileUploadMixin(FormEngineConstants):
         # counts as answered once the file is on the page.
         try:
             self.page.wait_for_timeout(150)
+            if not target.count():
+                return  # the widget replaced its input (Greenhouse); 3 timeouts were spent on it
             kept = int(target.evaluate("el => (el.files || []).length", timeout=800) or 0)
         except Exception:  # noqa: BLE001
             return

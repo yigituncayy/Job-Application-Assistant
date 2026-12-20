@@ -299,6 +299,12 @@ class ExternalLinkedInScanner:
             return False
         job_id = queued[0]
         row = self.db.get_job(job_id)
+        # A title refused since the link was queued is not applied to.
+        refused = blocked_title_word(str(row["title"] or ""), self.config)
+        if refused:
+            print(f"[KUYRUK] elendi ({refused}) — {row['title']}")
+            self.db.set_status(job_id, "TITLE_SKIPPED", f"Skipped title word: {refused}")
+            return True
         print("\n" + "#" * 72)
         print(f"[KUYRUK] {row['title']} — {row['company']} ({len(queued)} bağlantı kuyrukta)")
         self.db.set_status(job_id, "LOCAL_PENDING", "applier took the queued link")

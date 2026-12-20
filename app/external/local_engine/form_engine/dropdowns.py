@@ -403,8 +403,10 @@ class DropdownMixin(FormEngineConstants):
         import time as _time
 
         deadline = _time.monotonic() + max(0.1, budget_ms / 1000.0)
+        pause = 30
         while True:
-            self.page.wait_for_timeout(120)
+            self.page.wait_for_timeout(pause)
+            pause = 120
             self._scope.evaluate("() => new Promise(r=>{requestAnimationFrame(r);setTimeout(r,100)})")
             if self._dropdown_choice_committed(target, expected):
                 return True
@@ -1263,7 +1265,8 @@ class DropdownMixin(FormEngineConstants):
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_click_marked_option_row.point")
         if clicked:
-            self.page.wait_for_timeout(120)
+            # The caller polls for the widget's own answer.
+            self.page.wait_for_timeout(40)
             return True
         try:
             # A row with no box of its own (SmartRecruiters' spl-select-option

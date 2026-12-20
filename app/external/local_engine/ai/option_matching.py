@@ -231,6 +231,15 @@ _RUNG_WORDS: frozenset[str] = frozenset(
 )
 
 
+# One pattern, not one per word and row: this ran 325,000 searches on a single
+# Greenhouse form and pushed every other regex out of Python's cache.
+_RUNG_RX = re.compile(
+    r"\b[abc][12]\b|(?<![a-z])(?:"
+    + "|".join(re.escape(word) for word in sorted(_RUNG_WORDS, key=len, reverse=True) if len(word) >= 4)
+    + r")(?![a-z])"
+)
+
+
 def options_form_level_scale(options) -> bool:
     """Are these rows a proficiency scale (CEFR grades / level words)?
 
@@ -242,12 +251,7 @@ def options_form_level_scale(options) -> bool:
     if len(rows) < 2:
         return False
     def rung(row: str) -> bool:
-        if re.search(r"\b[abc][12]\b", row):
-            return True
-        return row in _RUNG_WORDS or any(
-            re.search(rf"(?<![a-z]){re.escape(word)}(?![a-z])", row)
-            for word in _RUNG_WORDS if len(word) >= 4
-        )
+        return row in _RUNG_WORDS or bool(_RUNG_RX.search(row))
     return sum(1 for row in rows if rung(row)) >= max(2, int(len(rows) * 0.6 + 0.999))
 
 
@@ -1171,7 +1175,9 @@ def _option_degree_level(option: str) -> int | None:
         if level is None:
             # Ignore pure qualifiers that decorate a real token: "(FH)",
             # "(TU)", "hons". Anything else makes the option unreadable.
-            if token in {"fh", "tu", "hons", "honours", "univ", "at", "de", "degree", "s", "ex", "eg", "or", "and", "e", "g"}:
+            if token in {"fh", "tu", "hons", "honours", "univ", "at", "de", "degree", "s", "ex", "eg", "or", "and", "e", "g",
+                         # "Bachelor's Degree or Equivalent Education"
+                         "equivalent", "education", "level", "4", "year", "completed", "obtained"}:
                 continue
             # "Bachelor of Science": the field decorates the level. Unread,
             # Google's whole list was unreadable but "Associate Degree", and
@@ -1268,6 +1274,9 @@ def degree_option(
 
     def fit(value: str) -> int:
         words = set(re.findall(r"[a-z]+", normalize_text(value))) & _DEGREE_SUBJECT_WORDS
+        # A bare "B.S." names science as surely as "Bachelor of Science" does.
+        words |= {"bs": {"science"}, "bsc": {"science"}, "basc": {"science"}, "beng": {"engineering"},
+                  }.get("".join(_degree_tokens(value)), set())
         return len((words - {"of", "in", "and"}) & blob)
 
     best, best_level, best_fit = "", 0, -1

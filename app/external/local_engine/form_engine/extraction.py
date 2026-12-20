@@ -774,16 +774,21 @@ class FieldExtractionMixin(FormEngineConstants):
                   const lists=root.querySelectorAll('[role="listbox"]');
                   if(lists.length!==1 || !lists[0].querySelector('[role="option"]')) continue;
                   if(root.querySelectorAll('[role="button"][aria-expanded],button[aria-expanded]').length!==1) continue;
-                  if(root.querySelector('select,textarea,input:not([type=hidden])')) continue;
+                  // Its own filter box (filterable="true": JHFOSTER's "Where did
+                  // you hear about this opening?") belongs to the list.
+                  const foreign=[...root.querySelectorAll('select,textarea,input:not([type=hidden])')]
+                    .filter(i=>!(i.getAttribute('role')==='combobox' && lists[0].id && i.getAttribute('aria-controls')===lists[0].id));
+                  if(foreign.length) continue;
                   const outer=host.getRootNode();
                   const by=host.id && outer.querySelector ? outer.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(host.id)}"]`) : null;
                   const name=clean(host.getAttribute('label') || (typeof host.label==='string' ? host.label : '')
                     || (by && by.textContent) || host.getAttribute('aria-label'));
                   if(!name) continue;
+                  for(const i of root.querySelectorAll('input:not([type=hidden])')) i.setAttribute('data-eaa-shadow-filter','1');
                   btn.setAttribute('role','combobox');
                   btn.setAttribute('aria-haspopup','listbox');
                   btn.setAttribute('data-eaa-shadow-select', name);
-                  if(host.required===true || /^(|true|required)$/.test(host.getAttribute('required') ?? 'no')) btn.setAttribute('aria-required','true');
+                  if((by && /\*\s*$/.test(clean(by.textContent))) || host.required===true || /^(|true|required)$/.test(host.getAttribute('required') ?? 'no')) btn.setAttribute('aria-required','true');
                 }
               }
             """, default=None)
@@ -875,6 +880,7 @@ class FieldExtractionMixin(FormEngineConstants):
                   return els.slice(0, 350).map(el => {
                     const root = el.getRootNode?.();
                     if (!(root && root.nodeType === 11 && root.host)) return null;
+                    if (el.hasAttribute('data-eaa-shadow-filter')) return null;
                     const rect = el.getBoundingClientRect();
                     // A HIDDEN FILE INPUT IN A FORM IS THE UPLOADER'S SHELL.
                     // Manatal draws "Resume *" as a readonly "Select the

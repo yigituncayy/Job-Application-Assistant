@@ -90,6 +90,26 @@ _SCIENCE_BACHELOR = (
     "BSc", "B.Sc.", "BEng", "BS",
 )
 
+#: A row that is a science/engineering (or plain) bachelor in the tenant's own
+#: shorthand. "B.S." (Best Buy, TELUS) and "Bachelors (ex. Bachelors of Arts or
+#: Science)" (McKesson) matched nothing: Degree stayed empty and three
+#: applications were given up on My Experience (2026-12-20).
+_SCIENCE_ROW_RX = re.compile(r"^\s*b\.?\s?(?:sc?|eng|a\.?\s?sc)\.?(?:\s*(?:\(|-|/|,|in\b).*)?$", re.I)
+
+
+def _science_bachelor_row(rows) -> str:
+    """The bachelor row a science graduate holds; never an arts-only one."""
+    rows = [str(r) for r in rows]
+    short = next((r for r in rows if _SCIENCE_ROW_RX.match(r)), "")
+    if short:
+        return short
+    for r in rows:
+        if "bachelor" in r.casefold() or "baccalaur" in r.casefold():
+            if not re.search(r"\barts?\b|\(ba\)|\bfine\b", r, re.I) or re.search(r"science|engineer", r, re.I):
+                return r
+    return next((r for r in rows if re.match(r"\s*undergraduate (?:degree|diploma)\b(?!.*\bsome\b)", r, re.I)), "")
+
+
 #: WHEN THE LIST NAMES NO "BACHELORS" AT ALL. A live tenant's Degree list is
 #: 225 rows of abbreviations -- BSc, BEng, MSc, LLM, "Advanced Diploma /
 #: Associate Degree" -- and the record's word for the applicant's diploma is
@@ -165,7 +185,7 @@ _SCALE_LEVELS = {
     "expert": 5,
     "advanced": 4, "proficient": 4, "professional": 4, "professional working": 4,
     "fortgeschritten": 4, "c1": 4,
-    "intermediate": 3, "conversational": 3, "working": 3, "mittelstufe": 3,
+    "intermediate": 3, "conversational": 3, "conversant": 3, "working": 3, "mittelstufe": 3,
     "b1": 3, "b2": 3,
     "classroom study": 2, "classroom": 2, "limited working": 2, "limited": 2,
     "elementary": 2, "grundkenntnisse": 2, "a2": 2,
@@ -909,13 +929,12 @@ def fill_education(page: Page, education: list[dict]) -> int:
             chosen = widgets.select_listbox_button(
                 page, f"#{row}--degree", _SCIENCE_BACHELOR,
                 containing=("bachelor of science", "bachelor of engineering", "bsc", "beng"),
+                choose=_science_bachelor_row,
             ) or widgets.select_listbox_button(
                 page, f"#{row}--degree", ("Bachelors", "Bachelor", "Bachelor's Degree"),
                 # Deutsche Bank: "Undergraduate degree obtained" (beside "Some
                 # Undergraduate study") is the bachelor row.
-                choose=lambda rows: next(
-                    (r for r in rows if "bachelor" in r and not re.search(r"\barts?\b|\(ba\)|\bfine\b", r)), ""
-                ) or next((r for r in rows if re.match(r"\s*undergraduate (?:degree|diploma)\b(?!.*\bsome\b)", r)), ""),
+                choose=_science_bachelor_row,
             )
             if not chosen:
                 print("      ! [WORKDAY] Degree: lisans (bilim/mühendislik) listede bulunamadı")
@@ -1049,6 +1068,14 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
         placed: list[str] = []
         missed: list[str] = []
         missed_ids: list[str] = []
+        no_fit: set[str] = set()
+
+        def scale_row(shown, level=wanted_level, dom=""):
+            pick = _scale_choice(shown, level)
+            if not pick and sum(1 for item in shown if _scale_level(item)) >= 2:
+                no_fit.add(dom)
+            return pick
+
         # A scale whose click did not commit gets ONE more pass after the
         # others (Manhattan: one of five per language stayed "Select One"
         # and the step was blocked until the job budget ran out).
@@ -1063,7 +1090,7 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
                 # matched before the position rule ever ran.
                 ok = widgets.select_listbox_button(
                     page, f"#{dom_id}", ["Native", "Fluent", rung] if fluent else rung,
-                    choose=lambda shown, level=wanted_level: _scale_choice(shown, level),
+                    choose=lambda shown, dom=dom_id: scale_row(shown, dom=dom),
                 )
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "workday_my_experience.proficiency")
@@ -1077,9 +1104,23 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
             elif not attempt:
                 missed.append(name_of)
                 missed_ids.append(dom_id)
-          if not missed_ids:
+          if not missed_ids or set(missed_ids) <= no_fit:
               break
           page.wait_for_timeout(600)
+        if missed_ids and set(missed_ids) <= no_fit and not placed:
+            # EVERY RUNG OF THIS SCALE CLAIMS MORE THAN IS HELD. Parsons draws
+            # Conversant / Fluent: German A2 is neither, the required scale
+            # stayed empty and the step could not be left. The row goes.
+            print(f"      ! [WORKDAY] Language: {name} — ölçekte karşılığı yok; satır siliniyor")
+            obs.event("workday.language_below_scale", language=str(name)[:30])
+            _NOT_OFFERED.setdefault(tenant, set()).add(_norm(name))
+            try:
+                if page.evaluate(_DELETE_ROW_JS, row):
+                    page.locator('[data-eaa-delete-row="1"]').first.click(timeout=5_000)
+                    page.wait_for_timeout(900)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "workday_my_experience.drop_below_scale")
+            continue
         done += 1
         print(
             f"      [WORKDAY] Language {done}: {name} — {rung}"

@@ -288,6 +288,7 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), c
     row = ""
     deadline = _POPUP_TIMEOUT_MS
     scrolls = 0
+    steady, last_rows = 0, []
     words = [_norm(word) for word in _choices(containing)]
     while deadline > 0 and not row:
         shown_rows = [_tail(item) for item in _rows(page, scope)]
@@ -312,6 +313,12 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), c
             if row:
                 targets.add(row)
                 break
+        # The same full list three reads in a row has answered: the row is not
+        # on it, and the rest of the 2.5 s only delays the next question.
+        steady = steady + 1 if len(shown_rows) >= 2 and shown_rows == last_rows else 0
+        last_rows = shown_rows
+        if steady >= 3:
+            break
         page.wait_for_timeout(150)
         deadline -= 150
     if not row:

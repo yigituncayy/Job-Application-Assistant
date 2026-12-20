@@ -70,6 +70,10 @@ _WORKDAY_SEARCHES = ("it support", "system administrator", "network engineer")
 _WORKDAY_PAUSE = 1.5
 
 
+#: Where a 429 ended the slice; the next hour starts there, not 35 sites on.
+_STOPPED_AT: list[tuple[str, str]] = []
+
+
 class TooFast(Exception):
     """The site answered 429: stop asking for now."""
 
@@ -138,6 +142,7 @@ def _read(boards: list[tuple[str, str]]) -> Iterator[tuple[tuple[str, str], list
         except TooFast:
             print("[ŞİRKET-SAYFALARI] Workday yavaşlamamızı istedi; bu saatlik bırakıldı.")
             obs.event("board_source.workday_429", site=board[1])
+            _STOPPED_AT.append(board)
             return
 
 
@@ -214,6 +219,8 @@ class BoardFeed:
         sites = sorted(b for b in boards if b[0] == "workday")
         start = int(self.state.get("next") or 0) % max(1, len(sites))
         self.state["workday"] = time.time()
+        self._sites = sites
+        _STOPPED_AT.clear()
         self.state["next"] = start + self.slice if start + self.slice < len(sites) else 0
         return sites[start:start + self.slice]
 
@@ -251,7 +258,12 @@ class BoardFeed:
 
     def collect(self, db: Any, router: Any) -> int | None:
         """Queue what the background read found; None while it is still reading."""
-        if self._thread is None or self._thread.is_alive():
+        if self._thread is None:
+            # Nothing was started: not "still reading". Read as that, the feed
+            # ran once per session and the waits stood empty all night
+            # (2026-12-20: 2.1 h idle, queue 0-1).
+            return 0
+        if self._thread.is_alive():
             return None
         self._thread = None
         return self._store(db, router, self._found or [])
@@ -265,6 +277,9 @@ class BoardFeed:
     def _store(self, db: Any, router: Any, jobs: list[dict[str, str]]) -> int:
         from .models import ExternalJob
 
+        sites = getattr(self, "_sites", [])
+        if _STOPPED_AT and _STOPPED_AT[-1] in sites:
+            self.state["next"] = sites.index(_STOPPED_AT.pop())
         for item in jobs:
             decision = router.route(item["url"])
             job = ExternalJob(item["job_id"], item["url"], item["title"], item["company"], item["location"])

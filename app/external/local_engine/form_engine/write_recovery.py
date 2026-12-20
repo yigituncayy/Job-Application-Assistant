@@ -555,7 +555,8 @@ class WriteRecoveryMixin(FormEngineConstants):
                 elif target_field.kind == "file":
                     settle_ms = 180
                 else:
-                    settle_ms = 120
+                    # The choice writers return on the widget's own commit.
+                    settle_ms = 40
                 if settle_ms:
                     self.page.wait_for_timeout(settle_ms)
 
