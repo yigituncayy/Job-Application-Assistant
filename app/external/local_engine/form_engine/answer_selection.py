@@ -24,6 +24,7 @@ from ..ai.intent_classification import _is_read_acknowledgement
 from ..exceptions import LocationBlocked, ManualCheckpoint
 from ..manual_security import is_one_time_code_field
 from ..models import DetectedField
+from ..ai.option_matching import looks_like_salutation_options as _salutation_rows
 from ..utils import bool_value, canonical_gender, checkbox_intent, find_option, normalize_text, stable_hash
 from .constants import FormEngineConstants
 
@@ -1796,6 +1797,23 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             _skip(ignored_optional, field, "ülke listesinde Türkiye yok (opsiyonel)")
             engine._deferred_operations.add(engine._operation_key(field))
             return None
+    # A NOTE NOBODY ASKED FOR STAYS EMPTY. "P.S. optional" got "Turkey" on three
+    # forms, "Comments about the file" an invented reference letter (Cognizant).
+    if not field.required and field.kind in {"text", "textarea"} and re.match(
+        r"(?i)^\W*(?:p\.?\s?s\.?(?:\s*\(?optional\)?)?\W*$|(?:comments?|notes?|description) (?:about|on|for|of) (?:the|this|your) (?:file|document|attachment|upload))",
+        str(field.label or "").strip(),
+    ):
+        _skip(ignored_optional, field, "opsiyonel not kutusu")
+        engine._deferred_operations.add(engine._operation_key(field))
+        return None
+    # A SALUTATION LIST WITHOUT FORMS OF ADDRESS was misread (EY's showed 96
+    # foreign rows); a model chose the row "a". Optional: left empty.
+    if not field.required and field.options and len(field.options) > 15 \
+            and re.match(r"(?i)^\W*(?:salutation|anrede|honorific|civilit)", str(field.label or "")) \
+            and not _salutation_rows(list(field.options)):
+        _skip(ignored_optional, field, "hitap listesi okunamadı (opsiyonel)")
+        engine._deferred_operations.add(engine._operation_key(field))
+        return None
     # "I DECLINE TO SAY" BESIDE AN ANSWERED QUESTION IS ITS OTHER ANSWER. UltiPro
     # hangs the box under "Are you an Indigenous Person?": ticking it cleared the
     # recorded No, the No cleared the tick, and the job stopped (2026-12-20).

@@ -85,6 +85,8 @@ def classify_intent(
             and re.match(r"(?i)[\s*]*(?:yes,?\s+)?i (?:hereby )?(?:agree|consent|accept|authori[sz]e|allow|give (?:my )?consent)\b.{0,160}\b(?:data|information|responses|answers)\b",
                          str(label or "")):
         return "APPLICATION_PRIVACY_CONSENT"
+    if intent == "UNKNOWN" and re.search(r"(?i)\bhow many hours (?:a|per|each) week\b|\bhours (?:a|per) week (?:can|are|would|could) you\b", str(label or "")):
+        return "WEEKLY_AVAILABILITY_HOURS"
     # A PARSED SKILL ROW'S "TYPE" (Cornerstone: "Skill - Advanced /
     # Intermediate / Beginner / Certification / License"). medmix parsed the
     # CV into 130 rows; one model call each would never finish (2026-11-22).
