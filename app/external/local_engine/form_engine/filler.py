@@ -506,6 +506,9 @@ class FormFillMixin(FormEngineConstants):
                     except Exception as _obs_exc:  # noqa: BLE001
                         obs.swallowed(_obs_exc, "filler.clear_middle_name")
                     continue
+                # A decision, not a give-up: the coverage gate must not raise it
+                # again (BFL UltiPro "Suffix" select blocked Next twice, 2026-12-21).
+                self._mark_deliberate_blank(field)
                 print(f"      [ORDERED] optional identity left blank: {field.label}")
                 continue
             # The second and third address lines hold no profile fact: Oracle's
