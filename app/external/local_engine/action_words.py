@@ -731,6 +731,12 @@ def is_decoy(label: str) -> bool:
         return True
     if is_third_party_apply(probe):
         return True
+    # THE PORTAL'S OWN NAVIGATION, as a whole label: Compugen's (Salesforce
+    # fRecruit) side menu "My Application" was pressed as the advert's Apply
+    # and the run looped on the applicant dashboard (2026-12-21).
+    if re.fullmatch(r"(?:my|mein[e]?|mes|mis|mijn)\s+(?:applications?|details|history|profile|account|dashboard|"
+                    r"bewerbung(?:en)?|profil|candidatures?|solicitudes|sollicitaties)", probe):
+        return True
     if sends_application(probe):
         return False
     # "Apply now via Sign Up" (Glanbia) is the way in through the portal's
