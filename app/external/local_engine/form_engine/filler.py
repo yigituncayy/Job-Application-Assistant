@@ -767,7 +767,10 @@ class FormFillMixin(FormEngineConstants):
             if field.kind in {"text", "textarea"} and classify_intent(
                 field.label, field.context_text,
                 kind=field.kind, options=list(field.options or []),
-            ) == "EXPERIENCE_YEARS":
+            ) == "EXPERIENCE_YEARS" and not re.fullmatch(r"\s*0(?:[.,]0)?\s*(?:years?)?\s*", str(answer), re.I):
+                # A BARE 0 IS THE RECORD SAYING "NONE OF THIS TRADE": JHFOSTER's
+                # "years programming Rockwell/Siemens PLC/HMI/SCADA" went out as
+                # 3 after the policy answered 0 (2026-12-21).
                 from ..ai.option_matching import floor_reported_years
                 answer = floor_reported_years(str(answer))
 
