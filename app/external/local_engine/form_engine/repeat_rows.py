@@ -431,6 +431,10 @@ class RepeatRowsMixin(FormEngineConstants):
         # date and got "April 2025" (2026-11-11).
         if re.search(r"\b(?:first|last|given|family|middle|preferred|legal|full|sur)\s*name\b|\bpronoun|\be ?mail\b|\bphone\b|\bmobile\b", label):
             return ""
+        # A MINOR IS A RECORD, and there is none: the model "aligned" Computer
+        # Science with the major (MDA Space, 2026-12-20).
+        if kind == "education" and re.search(r"\b(?:minors?|second major|nebenfach|yan dal|cift anadal)\b", label):
+            return "unrecorded"
         specific = _ROLE_WORDS.get(kind, {})
         # A BARE "Name" IN AN EDUCATION ROW NAMES THE PROGRAMME. Bizneo's
         # Training row ("Name", "Center") got the applicant's full name.

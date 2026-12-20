@@ -849,7 +849,7 @@ class OpenAICompatibleProvider:
                 cancel_event=cancel_event, temperature=temperature,
             )
             from .session_health import note_route_outcome
-            note_route_outcome(self.config, ok=True)
+            note_route_outcome(self.config, ok=True, seconds=time.monotonic() - began)
             return result
         except BaseException as exc:
             outcome = type(exc).__name__
@@ -858,7 +858,7 @@ class OpenAICompatibleProvider:
             # again at the next one.
             if isinstance(exc, (ProviderInvalidResponse, ProviderTimeout, ProviderBadRequest)):
                 from .session_health import note_route_outcome
-                note_route_outcome(self.config, ok=False)
+                note_route_outcome(self.config, ok=False, seconds=time.monotonic() - began)
             raise
         finally:
             elapsed = time.monotonic() - began
@@ -1149,6 +1149,14 @@ class OpenAICompatibleProvider:
                 f"model {self.config.model!r} is unavailable "
                 f"(HTTP {status}) {detail}".strip()
             )
+        # THE MODEL IS DOWN, THE REQUEST IS FINE. NVIDIA answers 400 "DEGRADED
+        # function cannot be invoked" for a model it has switched off (nemotron-3
+        # -ultra, 2026-12-20, also behind Kilo's "Provider returned error"); read
+        # as a bad request it was asked first at every question all day.
+        if status == 400 and re.search(r"DEGRADED function|cannot be invoked|provider returned error", text or "", re.I):
+            from .session_health import pause_route
+            pause_route(self.config, 3600.0, "sağlayıcıda kapalı (DEGRADED)")
+            raise ProviderUnavailable(f"model {self.config.model!r} is degraded at the provider (HTTP 400)")
         if 400 <= status < 500:
             raise ProviderBadRequest(
                 f"request rejected (HTTP {status}) {detail}".strip()

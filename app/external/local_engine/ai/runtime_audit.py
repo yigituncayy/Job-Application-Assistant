@@ -1,9 +1,10 @@
 """FormAudit responsibilities of RecoveryCoordinator."""
 from __future__ import annotations
-from .session_health import rate_limited_for_run
+from .session_health import by_health, rate_limited_for_run
 
 import json
 import re
+import time
 from dataclasses import field
 from typing import Any
 from .cascade import DIFFICULT_ROLES, TEXT_CASCADE_ROLES
@@ -13,6 +14,7 @@ from .observer import ObserverLimits, PageObserver, sanitize_known_facts
 from .provider import ProviderError
 from .prompts import coerce_confidence
 from .types import ActionType, AIAction
+from .runtime_payload import completion_budget
 from .form_context import compact_applicant_context, compact_job_context
 from .... import obs
 
@@ -183,9 +185,7 @@ class FormAuditMixin:
         self.log(
             f"[AI-AUDIT-CONTEXT] fields={len(packed)} chars={len(audit_payload_json)}"
         )
-        role_order = (
-            *TEXT_CASCADE_ROLES,
-        )
+        role_order = by_health(TEXT_CASCADE_ROLES, self.config.model_for)
         for role in role_order:
             if (
                 limit > 0
@@ -437,9 +437,7 @@ class FormAuditMixin:
         min_conf = float(getattr(autopilot, "min_click_confidence", 0.78) or 0.78)
         decision: dict[str, Any] = {}
         click_budget = CallBudget()
-        for role in (
-            *TEXT_CASCADE_ROLES,
-        ):
+        for role in by_health(TEXT_CASCADE_ROLES, self.config.model_for):
             if (
                 limit > 0
                 and int(self._autopilot_click_calls_by_job.get(job_key, 0)) >= limit
@@ -684,14 +682,20 @@ class FormAuditMixin:
         # budget bounds ANSWERS consulted, not attempts, so a rate-limited
         # provider still lets the next one be tried.
         budget = CallBudget()
-        for role in (
-            *TEXT_CASCADE_ROLES,
-        ):
+        # ADVICE HAS A PRICE LIMIT. With Groq out of tokens this walked eleven
+        # routes, 100 s, on BMW's sign-in page -- after the first route had
+        # already said "account_login, 0.90" (2026-12-20).
+        started = time.monotonic()
+        for role in by_health(TEXT_CASCADE_ROLES, self.config.model_for):
             model = self.config.model_for(role)
             if self._transport is None and rate_limited_for_run(model):
                 continue
             if model is None:
                 continue
+            left = (6.0 if decision else 20.0) - (time.monotonic() - started)
+            if left < 2.0:
+                self.log("[AI-SUPERVISOR] time budget spent; using best answer so far")
+                break
             try:
                 provider = factory(self.config.routing.get(role, role), model)
                 response = provider.complete(
@@ -701,7 +705,8 @@ class FormAuditMixin:
                     ],
                     difficult=(role in DIFFICULT_ROLES),
                     json_schema=schema if model.response_mode == "strict_json_schema" else None,
-                    max_tokens=260,
+                    max_tokens=completion_budget(model, 260),
+                    time_budget_seconds=min(left, 10.0),
                 )
                 self._supervisor_calls_by_job[job_key] = int(self._supervisor_calls_by_job.get(job_key, 0)) + 1
                 data = response.json()
@@ -711,6 +716,9 @@ class FormAuditMixin:
                 page_type = str(data.get("page_type") or "unknown")
                 stated = read_confidence(data)
                 next_action = str(data.get("next_action") or "recover")
+                # "recover" on a sign-in page names no action; the page does.
+                if page_type in {"account_login", "google_oauth"} and next_action == "recover":
+                    next_action = "handle_account"
                 decision = {
                     "page_type": page_type,
                     "next_action": next_action,

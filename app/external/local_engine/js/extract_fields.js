@@ -27,7 +27,20 @@
                 // is for robots only. (An aria-hidden wrapper is not enough: a
                 // consent dialog marks the whole app root aria-hidden.)
                 const own = node.getBoundingClientRect();
-                if (own.right + window.scrollX <= 0 || own.bottom + window.scrollY <= 0) return true;
+                // The page may scroll INSIDE a box, even one in a shadow root
+                // around the slotted form (UltiPro): window.scrollY stays
+                // 0 and every box scrolled above the view read as "off the page".
+                // Rows vanished as they were filled, row 2 became row 1 and took
+                // its receipt, answers were written twice (2026-12-20).
+                let sx = window.scrollX, sy = window.scrollY;
+                if (own.right + sx <= 0 || own.bottom + sy <= 0) {
+                  const above = n => n.assignedSlot || n.parentElement || (n.getRootNode && n.getRootNode().host) || null;
+                  for (let up = above(node); up; up = above(up)) {
+                    if (up === document.scrollingElement) continue;
+                    sx += up.scrollLeft || 0; sy += up.scrollTop || 0;
+                  }
+                }
+                if (own.right + sx <= 0 || own.bottom + sy <= 0) return true;
                 // A readonly box a few pixels wide is an autofill decoy
                 // (ApplyToEducation: <input id="username" class="dummy"
                 // readonly>, CSS width 1px): it held the "Create an account"
@@ -1038,6 +1051,15 @@
               };
               const popupSelectLabel = new Map();
               const labelFor = (node, container) => {
+                // HALF A DATE IS NAMED BY ITS OWN aria-label. UltiPro draws
+                // "Year (YYYY)" over a box whose aria-label is "From year": as a
+                // bare "Year" no row rule knew it, the model wrote the END year
+                // into the start, and the site refused every MDA Space form
+                // ("Start date must be earlier than end date", 2026-12-20).
+                if (/^(INPUT|SELECT)$/.test(node.tagName)) {
+                  const half = clean(node.getAttribute('aria-label') || '');
+                  if (/^(from|to|start|end|begin|completion|graduation)\b.{0,20}\b(year|month|day)$/i.test(half)) return half;
+                }
                 // A UI5 FILE UPLOADER'S INPUT LIVES IN ITS OWN SHADOW ROOT.
                 // Nothing there names it; the name is the block around the
                 // <ui5-file-uploader> host. SuccessFactors' new apply page
@@ -3284,6 +3306,35 @@
                 // question that could never be typed into (Neko Health).
                 if (node.getAttribute?.('role') === 'textbox' && !/^(INPUT|TEXTAREA)$/.test(node.tagName)
                     && norm(node.getAttribute('contenteditable')) === 'false') continue;
+                // "I DECLINE TO SAY" UNDER AN ANSWERED LIST IS THAT LIST'S OTHER
+                // ANSWER, not a question: ticking it empties the list (UltiPro
+                // "Are you an Indigenous Person?", 2026-12-20).
+                if (node.tagName === 'INPUT' && node.type === 'checkbox') {
+                  node.removeAttribute('data-eaa-aux-display');
+                  const own = clean(node.closest('label')?.innerText || '');
+                  if (!node.checked && own.length < 80 && /^(i (decline|prefer not|choose not|do not wish|don.t wish)|decline to|prefer not)\b/i.test(own)) {
+                    for (let up = node.parentElement, d = 0; up && d < 5; up = up.parentElement, d += 1) {
+                      const lists = [...up.querySelectorAll('select')].filter(visible);
+                      if (!lists.length) continue;
+                      if (lists.length === 1 && lists[0].value && up.querySelectorAll('input[type="checkbox"]').length === 1)
+                        node.setAttribute('data-eaa-aux-display', 'declined-alternative');
+                      break;
+                    }
+                    if (node.hasAttribute('data-eaa-aux-display')) continue;
+                  }
+                }
+                // THE SEARCH BOX OF A LIST THAT ALREADY HOLDS ITS CHIPS. UltiPro's
+                // required "Skills" typeahead is empty by nature; the CV filled
+                // 25 skills below it, a comma list was typed into the box, failed
+                // twice and cost 25 s (2026-12-20).
+                if (node.tagName === 'INPUT' && /(^|\s)(tt-input|typeahead-control)(\s|$)/.test(String(node.className || '')) && !node.value) {
+                  let held = false;
+                  for (let up = node.parentElement, d = 0; up && d < 8 && !held; up = up.parentElement, d += 1) {
+                    if ([...up.querySelectorAll('input:not([type="hidden"]),textarea')].filter(x => x !== node && visible(x)).length) break;
+                    held = [...up.querySelectorAll('button[aria-label]')].some(b => /^(remove|delete|entfernen|supprimer)\b/i.test(b.getAttribute('aria-label') || '') && visible(b));
+                  }
+                  if (held) { node.setAttribute('data-eaa-aux-display', 'typeahead-with-chips'); continue; }
+                }
                 // A disabled dependent control is not an unanswered question.
                 // It may become active after its parent is selected; the strict
                 // re-observation loop will then discover it in the right order.

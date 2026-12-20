@@ -1,6 +1,6 @@
 """FieldAction responsibilities of RecoveryCoordinator."""
 from __future__ import annotations
-from .session_health import rate_limited_for_run
+from .session_health import by_health, rate_limited_for_run
 
 import json
 import re
@@ -300,6 +300,8 @@ class FieldActionMixin:
             remaining = cascade_deadline - time.monotonic()
             if remaining <= 0:
                 raise ProviderInvalidResponse("form field deadline exhausted")
+            # A choice or a short value is answered in 2-5 s or not at all.
+            remaining = min(remaining, 25.0 if prose_brief else 12.0)
             relaxed_json = relaxed_json or (
                 job_key, "action", *provider_identity(model)
             ) in self._relaxed_field_routes
@@ -398,6 +400,8 @@ class FieldActionMixin:
             )
 
         cascade_budget = self._cascade_budget_seconds()
+        if not prose_brief:
+            cascade_budget = min(cascade_budget, 40.0)
         cascade_deadline = time.monotonic() + cascade_budget
         # A plan that passed every firewall but not its route's confidence gate
         # is still a validated plan. Keeping the best one costs nothing and is
@@ -409,7 +413,9 @@ class FieldActionMixin:
         # answered every free-text box in one plain sentence.
         from .cascade import PROFESSIONAL_TEXT_CASCADE_ROLES
 
-        cascade_roles = list(PROFESSIONAL_TEXT_CASCADE_ROLES if prose_brief else TEXT_CASCADE_ROLES)
+        cascade_roles = by_health(
+            PROFESSIONAL_TEXT_CASCADE_ROLES if prose_brief else TEXT_CASCADE_ROLES, self.config.model_for)
+        unseen_rows = 0
         # A PER-MINUTE LIMIT IS A PAUSE, NOT AN OUTAGE. Groq's free tier is
         # 8000 tokens a minute and a field packet is ~5000: the second field
         # in a minute got "retry_after=16s" and the cascade walked to NVIDIA
@@ -734,6 +740,12 @@ class FieldActionMixin:
                         self.log(f"[FORM-AGENT] {role} select action has no observed options; escalating")
                         continue
                     if options and matched is None:
+                        unseen_rows += 1
+                        # Two routes naming a row the list does not show is the
+                        # list's fault, not theirs: a third cannot see it either.
+                        if unseen_rows >= 2:
+                            self.log(f"[FORM-AGENT] {role} {value!r} de listede yok; liste eksik, başka rota sorulmuyor")
+                            break
                         self.log(f"[FORM-AGENT] {role} invented/non-visible option {value!r}; escalating")
                         continue
                     if matched:

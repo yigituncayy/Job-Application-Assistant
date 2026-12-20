@@ -718,6 +718,9 @@ class ValidationMixin(FormEngineConstants):
                         // Save/Continue. This prevents Workday "Type to Add Skills"
                         // from deadlocking an otherwise optional Experience page.
                         if(isCollectionEditor(el) && !/\*/.test(localLabel)) return false;
+                        // extract_fields: the typeahead of a list that holds its
+                        // chips, the "decline" box of an answered list.
+                        if(/^(typeahead-with-chips|declined-alternative)$/.test(el.getAttribute?.('data-eaa-aux-display')||'')) return false;
                         if(el.required) return true;
                         if(el.getAttribute?.('aria-required')==='true') return true;
                         // THE CONTROL SAID NO. Thales' "I consent to receive
@@ -832,7 +835,10 @@ class ValidationMixin(FormEngineConstants):
                         if(trapRx.test(said)) return true;
                         if(el.closest?.('[aria-hidden="true"]')) return true;
                         const r=el.getBoundingClientRect();
-                        return r.right<=-100 || r.bottom+window.scrollY<=-100
+                        let sy=window.scrollY;  // an inner scroller keeps window at 0 (UltiPro)
+                        const above=n=>n.assignedSlot||n.parentElement||(n.getRootNode&&n.getRootNode().host)||null;
+                        if(r.bottom+sy<=-100) for(let up=above(el); up; up=above(up)) if(up!==document.scrollingElement) sy+=up.scrollTop||0;
+                        return r.right<=-100 || r.bottom+sy<=-100
                           || r.left>=document.documentElement.scrollWidth+100;
                       };
                       const problems=[];

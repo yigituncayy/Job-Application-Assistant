@@ -60,12 +60,24 @@ def execute(run: Any) -> PhaseResult:
     # after-fill pass below forgot Education on Revolut and on most sites the
     # rows were never opened: a section with an Add and profile records is
     # opened row by row before the rest of the form, then the form is read.
-    if (
+    rows_wanted = (
         not getattr(adapter, "history_written_by_the_site", False)
         and not _history_editor_waiting(adapter.form)
         and _history_may_advance(adapter)
-        and adapter.form.handle_structured_history()
-    ):
+    )
+    if rows_wanted:
+        # ...BUT AFTER THE CV. UltiPro rebuilds the form from the CV: the
+        # Education editor opened before it was orphaned, its overlay stayed
+        # over the new form's "Save and continue" and every MDA Space / Mark
+        # Anthony job ended as LOOP (2026-12-20). Once per page.
+        try:
+            if adapter.form.documents_first_pass(run.fields_before):
+                run.fields_before = None
+                adapter.mark_progress()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "fill.documents_before_history")
+        rows_wanted = not _history_editor_waiting(adapter.form)
+    if rows_wanted and adapter.form.handle_structured_history():
         print("      -> structured work/education history advanced (before fill)")
         adapter.mark_progress()
         return restart("iş/eğitim geçmişi satırı eklendi; form yeniden okunacak")
