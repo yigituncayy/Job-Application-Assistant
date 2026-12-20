@@ -2167,7 +2167,7 @@
                 // SmartRecruiters' <spl-multiselect-autocomplete>: the input
                 // lives in its shadow root; read as a single select, every
                 // re-click toggled the chosen row off (Bosch, 2026-11-10).
-                for (let n = node, i = 0; n && i < 6; i++) {
+                for (let n = node, i = 0; n && i < 12; i++) {
                   if (/^spl-multiselect/i.test(String(n.tagName || ''))) return true;
                   n = n.parentElement || (n.getRootNode && n.getRootNode().host) || null;
                 }

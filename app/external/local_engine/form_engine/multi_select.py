@@ -51,7 +51,7 @@ node => {
   const owned = clean(`${node.getAttribute('aria-controls') || ''} ${node.getAttribute('aria-owns') || ''}`)
     .split(' ').filter(Boolean).map(id => document.getElementById(id)).filter(Boolean);
   if (owned.some(el => el.getAttribute('aria-multiselectable') === 'true')) return true;
-  for (let n = node, i = 0; n && i < 6; i++) {
+  for (let n = node, i = 0; n && i < 12; i++) {
     if (/^spl-multiselect/i.test(String(n.tagName || ''))) return true;
     n = n.parentElement || (n.getRootNode && n.getRootNode().host) || null;
   }
