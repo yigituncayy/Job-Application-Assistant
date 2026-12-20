@@ -3249,6 +3249,12 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                                    str(answer), dict(getattr(engine, "profile_data", {}) or {})) or ""
             if record_fix:
                 print(f"      [TRUTH-RECORD] {str(selected_field.label or '')[:60]}: {answer} yıl kayıttan fazla; -> {record_fix}")
+            else:
+                from ..ai.answer_truth import skill_rung
+                record_fix = skill_rung(str(selected_field.label or ""), [str(o) for o in (selected_field.options or [])],
+                                        str(answer), dict(getattr(engine, "profile_data", {}) or {})) or ""
+                if record_fix:
+                    print(f"      [TRUTH-RECORD] {str(selected_field.label or '')[:60]}: {answer} -> {record_fix}")
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "years_cap")
     if record_fix:
