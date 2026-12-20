@@ -442,6 +442,9 @@ class ValidationMixin(FormEngineConstants):
                 const text=clean(el.innerText||el.textContent||'');
                 if(!text || !req.test(text)) continue;
                 if(instruction.test(text)) continue;
+                // An empty list's placeholder is not its error: Dilawri's optional Province
+                // (react-select, "Please select" tied by aria-describedby) blocked Submit.
+                if(el.closest?.('[class*="placeholder" i],[id$="-placeholder"]')) continue;
                 // A question's description is not its error (Zscaler/Greenhouse:
                 // "Please enter your full address including ... postal/pin code"
                 // under Home Address held a finished form).
@@ -1051,6 +1054,9 @@ class ValidationMixin(FormEngineConstants):
                         }
                         if(text && reqText.test(text)){
                           if(instructionRx.test(text)) continue;
+                          // An empty list's placeholder is not its error: Dilawri's optional Province
+                          // (react-select, "Please select" tied by aria-describedby) blocked Submit.
+                          if(el.closest?.('[class*="placeholder" i],[id$="-placeholder"]')) continue;
                           // A CONDITIONAL INSTRUCTION IS NOT A FAULT. Taleo's
                           // "If you are currently employed with this employer,
                           // please enter the text ..." held a finished Work
