@@ -3288,6 +3288,22 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         chosen_meta = dict(chosen_meta)
         chosen_meta["source"] = "RECORD_TRUTH"
         chosen_from_ai = False
+    try:
+        from ..ai.answer_truth import fabricated_trade_claims, honest_trade_answer
+        made_up = fabricated_trade_claims(str(answer), dict(getattr(engine, "profile_data", {}) or {})) \
+            if selected_field.kind in {"text", "textarea"} else []
+        if made_up:
+            honest = honest_trade_answer(made_up, dict(getattr(engine, "profile_data", {}) or {}))
+            obs.event("answer.fabricated_trade_claim", level="WARNING", label=str(selected_field.label or "")[:160],
+                      terms=made_up[:8], value=str(answer)[:300])
+            print(f"      [TRUTH-RECORD] {str(selected_field.label or '')[:60]}: kayıtta olmayan iş iddiası "
+                  f"({', '.join(made_up[:4])}); gerçek deneyimle değiştirildi")
+            answer = honest[: selected_field.max_chars] if selected_field.max_chars else honest
+            chosen_meta = dict(chosen_meta)
+            chosen_meta["source"] = "RECORD_TRUTH"
+            chosen_from_ai = False
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "fabricated_trade_claims")
     wanted_language = _wrong_language_prose(selected_field, str(answer))
     if wanted_language:
         obs.event("answer.wrong_language", level="WARNING", label=str(selected_field.label or "")[:160],

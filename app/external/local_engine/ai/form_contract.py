@@ -69,7 +69,9 @@ ANSWERING_DOCTRINE = (
     "evidence key, JSON fragment or field name in it - 'three years of help desk', never 'help_desk:3'. "
     "Honesty is about records, not modesty. Transferable ability and readiness may be claimed "
     "freely; a named employer, date, certificate, metric or a tenure on a product the profile does "
-    "not show may not. A real workflow may be described as an example, a fabricated incident may not. "
+    "not show may not. Hands-on work with equipment or trades outside IT (PLC, SCADA, drives, valves, "
+    "instrumentation, medical, mechanical, accounting) is a record: if the profile does not name it, say what "
+    "IT work is closest and that this equipment would be new. A real workflow may be described as an example, a fabricated incident may not. "
     # A TEXT BOX IS NOT A RADIO BUTTON. Every free-text answer came back as
     # short as a chosen option would have been - "Yes" to a question that ended
     # "please provide a brief explanation" - so the applicant answered nothing

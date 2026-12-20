@@ -699,6 +699,58 @@ def contradiction(label: str, options: list[str], answer: str, profile_data: Any
     return verdict
 
 
+#: Trades outside IT. Claiming hands-on work with any of these is a fabricated
+#: record unless the profile itself names it.
+_TRADE_TERMS = re.compile(
+    r"\b(?:plcs?|scada|hmis?|dcs|vfds?|variable frequency drives?|motor (?:starters?|controls?)|flow ?meters?|"
+    r"(?:automatic|control|solenoid) valves?|(?:analytical|pressure|level|temperature) transmitters?|instrumentation|"
+    r"allen[- ]bradley|rockwell|siemens (?:s7|tia)|tia portal|ladder logic|hydraulics?|pneumatics?|hvac|welding|soldering|"
+    r"cnc|autocad|solidworks|revit|fpga|pcb|oscilloscopes?|switchgear|high voltage|building automation|"
+    r"phlebotomy|gmp|haccp|bookkeeping|payroll processing|tax returns?|"
+    r"forklifts?|crane|drill(?:ing)? rigs?|railway signal\w*)\b", re.I)
+_CLAIM_VERB = re.compile(
+    r"\b(?:i have|i've|i am experienced|my (?:work|experience|background|role|industrial)|i (?:configured|integrated|maintained|"
+    r"installed|programmed|operated|worked|managed|used|performed|troubleshot|calibrated|commissioned|handled|regularly|also))\b", re.I)
+_NOT_A_CLAIM = re.compile(
+    r"\b(?:not|never|haven't|hasn't|don't|rather than|instead of|new to me|would|will|eager|learn|transfer\w*|similar to|"
+    r"closest|comparable|although|while|outside)\b", re.I)
+
+
+def fabricated_trade_claims(answer: str, profile_data: Any) -> list[str]:
+    """Equipment/trades a written answer claims and the record does not hold.
+
+    JHFOSTER (2026-12-20): "Describe your experience with ... variable frequency
+    drives, motor starters ..." was answered "I have hands-on experience
+    configuring variable frequency drives" for an IT administrator.
+    """
+    text = str(answer or "")
+    if len(text) < 40:
+        return []
+    record = normalize_text(str(_profile(profile_data)))
+    found: list[str] = []
+    claimed = False
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        if _NOT_A_CLAIM.search(sentence):
+            continue
+        claimed = bool(_CLAIM_VERB.search(sentence))
+        if claimed:
+            found += [m.group(0) for m in _TRADE_TERMS.finditer(sentence)
+                      if normalize_text(m.group(0)) not in record]
+    return list(dict.fromkeys(found))
+
+
+def honest_trade_answer(terms: list[str], profile_data: Any) -> str:
+    """What is true instead, from the record."""
+    years = int(dict(_profile(profile_data).get("preferences") or {}).get("total_years_experience") or 0)
+    worked = f"{years} years of" if years else "my"
+    return (
+        f"My background is in IT systems and network administration rather than {', '.join(terms[:3])}. "
+        f"I bring {worked} hands-on work with Windows Server, Linux, networking, monitoring and structured troubleshooting, "
+        "and I would learn this equipment quickly on the same methodical basis: reading the documentation, "
+        "isolating the fault and verifying the fix."
+    )
+
+
 _ZERO_RUNG = re.compile(r"^(?:no (?:experience|knowledge|skills?|proficiency)|none|not familiar|never(?: used)?|n/?a|not applicable)\b")
 _MIDDLE_RUNG = re.compile(r"^(?:intermediate|working|moderate|good|competent|average|medium)\b")
 
