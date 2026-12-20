@@ -211,7 +211,9 @@ class FieldExtractionMixin(FormEngineConstants):
                     el.getAttribute('aria-label'),el.getAttribute('title'),
                     el.getAttribute('data-testid'),el.getAttribute('data-qa')];
                   const labels=[];
-                  if(el.id && root.querySelector){
+                  const drawn=clean(el.getAttribute('data-eaa-shadow-select')||'');
+                  if(drawn) labels.push(drawn);
+                  if(!drawn && el.id && root.querySelector){
                     try{
                       const lab=root.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`);
                       if(lab && clean(lab.innerText||lab.textContent||'')) labels.push(lab.innerText||lab.textContent||'');
@@ -753,6 +755,41 @@ class FieldExtractionMixin(FormEngineConstants):
             print(f"      [SHADOW-OBSERVE] choice questions={len(fields)}")
         return fields
 
+    def _adopt_shadow_pickers(self) -> None:
+        """Give a web component's drawn select the combobox role it lacks.
+
+        ADP's <sdf-select-simple aria-label="Select your currency type"> is
+        div[role=button][aria-expanded] beside one closed role=listbox in the
+        same shadow root. Nothing read it as a control: the salary went out
+        without its currency, Next refused it and every ADP job of 2026-12-20
+        ended as LOOP. One button, one list, one host that names them.
+        """
+        try:
+            eval_deep(self._scope, r"""
+              () => {
+                const NS=window.__EAA, clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                for(const btn of NS.deepQueryAll('[role="button"][aria-expanded]:not([aria-haspopup]),button[aria-expanded]:not([aria-haspopup]):not([role])')){
+                  const root=btn.getRootNode(), host=root.host;
+                  if(!host) continue;
+                  const lists=root.querySelectorAll('[role="listbox"]');
+                  if(lists.length!==1 || !lists[0].querySelector('[role="option"]')) continue;
+                  if(root.querySelectorAll('[role="button"][aria-expanded],button[aria-expanded]').length!==1) continue;
+                  if(root.querySelector('select,textarea,input:not([type=hidden])')) continue;
+                  const outer=host.getRootNode();
+                  const by=host.id && outer.querySelector ? outer.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(host.id)}"]`) : null;
+                  const name=clean(host.getAttribute('label') || (typeof host.label==='string' ? host.label : '')
+                    || (by && by.textContent) || host.getAttribute('aria-label'));
+                  if(!name) continue;
+                  btn.setAttribute('role','combobox');
+                  btn.setAttribute('aria-haspopup','listbox');
+                  btn.setAttribute('data-eaa-shadow-select', name);
+                  if(host.required===true || /^(|true|required)$/.test(host.getAttribute('required') ?? 'no')) btn.setAttribute('aria-required','true');
+                }
+              }
+            """, default=None)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_adopt_shadow_pickers")
+
     def _extract_shadow_fields(self) -> list[DetectedField]:
         """Expose open-ShadowRoot controls to the normal ordered field queue.
 
@@ -776,6 +813,7 @@ class FieldExtractionMixin(FormEngineConstants):
             has_shadow = True
         if not has_shadow:
             return []
+        self._adopt_shadow_pickers()
         # A RICH-TEXT BOX IS A CONTROL EVERYWHERE ELSE. The light extractor
         # has read `[contenteditable="true"], [role="textbox"]` for a long
         # time; this list did not, so AFAS InSite's only real question --
@@ -985,8 +1023,12 @@ class FieldExtractionMixin(FormEngineConstants):
                       else if(type==='phone'||el.getAttribute?.('autocomplete')==='tel') kind='tel';
                       const options=tag==='select'
                         ? [...el.options].map(o=>clean(o.text||o.label||o.value)).filter(Boolean)
-                        : [];
+                        : el.hasAttribute('data-eaa-shadow-select')
+                          ? [...el.getRootNode().querySelectorAll('[role="option"]')].map(o=>clean(o.textContent||o.getAttribute('aria-label'))).filter(Boolean)
+                          : [];
                       let value=clean(el.value||el.getAttribute?.('aria-valuetext')||el.getAttribute?.('data-value')||'');
+                      if(!value && el.hasAttribute('data-eaa-shadow-select'))
+                        value=clean(el.getRootNode().querySelector('[role="option"][aria-selected="true"]')?.textContent||'');
                       // A contenteditable has no .value; what it holds is its text.
                       if(!value && (editable==='true'||role==='textbox')) value=clean(el.innerText||el.textContent||'');
                       if(kind==='checkbox') value=(el.checked||el.getAttribute?.('aria-checked')==='true')?'Yes':'No';
