@@ -588,6 +588,14 @@ class FieldStateMixin(FormEngineConstants):
                   const selectedValues=[];
                   const push=v=>{v=clean(v);if(v&&!selectedValues.includes(v))selectedValues.push(v);};
                   if(groupText) groupText.split('||').forEach(push);
+                  // SAP UI5 sap.m.Select: the selection lives in the control
+                  // (Schwarz third-State "Yes" written, read back selected=[]).
+                  try{
+                    const host=node.closest?.('.sapMSlt');
+                    const ctl=host && window.sap?.ui?.getCore?.()?.byId?.(host.id);
+                    const it=ctl && ctl.getSelectedItem && ctl.getSelectedItem();
+                    if(it && String(it.getText()||'').trim()) push(it.getText());
+                  }catch(_){}
                   // multiselect-react-dropdown: its chips ARE the selection.
                   {
                     const rm=node.closest?.('.multiSelectContainer,.multiselect-container');
