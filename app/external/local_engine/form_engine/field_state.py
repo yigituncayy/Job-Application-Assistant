@@ -298,7 +298,7 @@ class FieldStateMixin(FormEngineConstants):
                     // and its chips (spl-tag .c-spl-tag-label) sit in shadow
                     // roots; read as empty, Bosch's answered question was
                     // "restored" until the job stopped (2026-11-10).
-                    for(let n=el,i=0;n&&i<6;i++){
+                    for(let n=el,i=0;n&&i<12;i++){
                       if(/^spl-multiselect/i.test(String(n.tagName||''))){
                         const chips=[];
                         const walk=(r,d)=>{ if(!r||d>6) return; for(const c of r.querySelectorAll('*')){

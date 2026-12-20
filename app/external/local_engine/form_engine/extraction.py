@@ -74,7 +74,7 @@ def _shadow_multi(loc: Locator) -> bool:
     """A shadow control whose host is a multi-select web component."""
     try:
         return bool(loc.evaluate(
-            "el => { for (let n = el, i = 0; n && i < 6; i++) {"
+            "el => { for (let n = el, i = 0; n && i < 12; i++) {"
             " if (/^spl-multiselect/i.test(String(n.tagName || ''))) return true;"
             " n = n.parentElement || (n.getRootNode && n.getRootNode().host) || null; }"
             " return false; }"
@@ -470,7 +470,7 @@ class FieldExtractionMixin(FormEngineConstants):
                     // chips (Bosch: every chosen row read back as "").
                     value:(()=>{
                       let host=null;
-                      for(let n=el,i=0;n&&i<6;i++){
+                      for(let n=el,i=0;n&&i<12;i++){
                         if(/^spl-multiselect/i.test(String(n.tagName||''))){host=n;break;}
                         n=n.parentElement||(n.getRootNode&&n.getRootNode().host)||null;
                       }
@@ -545,7 +545,7 @@ class FieldExtractionMixin(FormEngineConstants):
                     // refresh read the empty search box, every answered
                     // question was "restored", and a rewrite added
                     // "Accounting" (SmartRecruiters Kanz, 2026-12-20).
-                    for(let n=el,i=0;n&&i<6;i++){
+                    for(let n=el,i=0;n&&i<12;i++){
                       if(/^spl-multiselect/i.test(String(n.tagName||''))){
                         const chips=[];
                         const walk=(r,d)=>{ if(!r||d>6) return; for(const c of r.querySelectorAll('*')){
@@ -1051,6 +1051,21 @@ class FieldExtractionMixin(FormEngineConstants):
                       let value=clean(el.value||el.getAttribute?.('aria-valuetext')||el.getAttribute?.('data-value')||'');
                       if(!value && el.hasAttribute('data-eaa-shadow-select'))
                         value=clean(el.getRootNode().querySelector('[role="option"][aria-selected="true"]')?.textContent||'');
+                      // A multiselect's search box is empty; its answer is its
+                      // chips, seven hosts up (Kanz: every chosen row read "",
+                      // was "restored", and the rewrite toggled it off).
+                      for(let n=el,i=0;!value&&n&&i<12;i++){
+                        if(/^spl-multiselect/i.test(String(n.tagName||''))){
+                          const chips=[];
+                          const walk=(r,d)=>{ if(!r||d>6) return; for(const c of r.querySelectorAll('*')){
+                            if(/(^|[\s_-])(tag|chip|pill)-label\b/i.test(String(c.className||''))){const t=clean(c.textContent); if(t&&!chips.includes(t)) chips.push(t);}
+                            if(c.shadowRoot) walk(c.shadowRoot,d+1);} };
+                          walk(n.shadowRoot,0);
+                          if(chips.length) value=chips.join('||');
+                          break;
+                        }
+                        n=n.parentElement||(n.getRootNode&&n.getRootNode().host)||null;
+                      }
                       // A contenteditable has no .value; what it holds is its text.
                       if(!value && (editable==='true'||role==='textbox')) value=clean(el.innerText||el.textContent||'');
                       if(kind==='checkbox') value=(el.checked||el.getAttribute?.('aria-checked')==='true')?'Yes':'No';
