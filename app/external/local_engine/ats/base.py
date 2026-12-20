@@ -326,6 +326,15 @@ class ATSAdapter(ABC):
 
     def click_application_starter_fast(self, locator, stage: str) -> None:
         """Click a verified starter using the normal navigation/popup guard."""
+        # Gone from the page (a dialog closed, a re-render): every step below
+        # would wait its own timeout for it, 25 s in all. The caller's own
+        # follow-up (the link's address, a fresh look) goes on at once.
+        try:
+            if locator.count() == 0:
+                obs.event("action.starter_gone", level="WARNING", stage=str(stage)[:80])
+                return
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "click_application_starter_fast.count")
         try:
             locator.evaluate(
                 "el => el.setAttribute('data-eaa-application-starter-clicked','1')"

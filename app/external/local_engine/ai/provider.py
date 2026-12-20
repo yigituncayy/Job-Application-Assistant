@@ -853,7 +853,10 @@ class OpenAICompatibleProvider:
             return result
         except BaseException as exc:
             outcome = type(exc).__name__
-            if isinstance(exc, (ProviderInvalidResponse, ProviderTimeout)):
+            # A refused request too: three routes answered HTTP 400 to every
+            # question all day (234 calls, 2026-12-20) and were asked first
+            # again at the next one.
+            if isinstance(exc, (ProviderInvalidResponse, ProviderTimeout, ProviderBadRequest)):
                 from .session_health import note_route_outcome
                 note_route_outcome(self.config, ok=False)
             raise
@@ -1165,6 +1168,7 @@ class OpenAICompatibleProvider:
             or "does not exist" in lowered
             or "model not found" in lowered
             or "decommissioned" in lowered
+            or "has no provider supported" in lowered  # ModelScope
         )
 
     @staticmethod

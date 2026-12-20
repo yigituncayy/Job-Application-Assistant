@@ -186,7 +186,7 @@ def _click_row(page: Page, wanted: str, scope: str = "") -> bool:
     return False
 
 
-def _await_control(page: Page, selector: str, *, what: str) -> bool:
+def _await_control(page: Page, selector: str, *, what: str, timeout_ms: int = _CONTROL_TIMEOUT_MS) -> bool:
     """Wait for a control Workday has not painted yet.
 
     A run answered the source prompt and the dial code and left Phone Device
@@ -198,7 +198,7 @@ def _await_control(page: Page, selector: str, *, what: str) -> bool:
     """
     try:
         page.locator(selector).first.wait_for(
-            state="attached", timeout=_CONTROL_TIMEOUT_MS
+            state="attached", timeout=timeout_ms
         )
         return True
     except Exception:

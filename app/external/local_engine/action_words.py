@@ -451,6 +451,9 @@ NON_APPLICATION_WORDS: tuple[str, ...] = (
 #: Dutch button "Sollicitatie verzenden" from the state "Sollicitatie
 #: verzonden", or "invia" from "inviata".
 COMPLETED_STATE_WORDS: tuple[str, ...] = (
+    # Workday (Airbus, 2026-12-20): the posting already applied to.
+    "view application", "view my application", "view your application",
+    "view submitted application",
     # English
     "submitted", "sent", "applied", "already applied",
     "application sent", "application submitted", "successfully submitted",

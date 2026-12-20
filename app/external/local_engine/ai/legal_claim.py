@@ -307,6 +307,12 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     # Dutch HSM age threshold); the gate refused the true "Under 30" (2026-11-28).
     if asks_age_bracket(question):
         return None
+    # A CONDITIONAL UNDERTAKING CLAIMS NOTHING. Ontario Public Service: "If I've
+    # worked in the Ontario Public Service before, I must include that
+    # information in my cover letter or resume. ..." closed the job as a
+    # right-to-work statement he cannot tick (2026-12-20).
+    if re.match(r"\s*if i(?:['\u2019]ve| have)\b.{0,120}?,\s*i (?:must|will|shall|need to|agree to)\b", question, re.I):
+        return None
     # A BRACKETED NOTE IS NOT THE QUESTION. LSEG: "Are you legally authorized
     # ... in the country for which you are applying? (Please note: ... you may
     # be required to present validation of this right to work ...)?" -- the

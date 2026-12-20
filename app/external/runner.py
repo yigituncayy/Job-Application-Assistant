@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import socket
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -46,7 +47,8 @@ class ExternalRunner:
                 ).strip().casefold()
                 if source_mode not in {"linkedin_scan", "open_tabs", "ask"}:
                     source_mode = "linkedin_scan"
-                source_mode = self._cli_mode() or self._ask_source_mode()
+                self._menu_ask = lambda prompt: self._menu_input(prompt, processor, session)
+                source_mode = self._cli_mode() or self._ask_source_mode(self._menu_ask)
                 # The tab is chosen AFTER the menu: the operator closes the
                 # blank tabs while it waits, and the one picked at launch was
                 # often among them (TargetClosedError on the first goto).
@@ -88,6 +90,7 @@ class ExternalRunner:
                         processor.process_job if processor is not None else None
                     ),
                 )
+                scanner.menu_input = self._menu_ask
                 scanner.open_start_page(); scanner.wait_for_user_setup(self._cli_search_url())
                 if processor is not None:
                     # The search's own location prices a job whose card
@@ -200,6 +203,7 @@ class ExternalRunner:
         from . import unattended
 
         scanner = ExternalLinkedInScanner(page, db, bridge, self.config, self.project_root)
+        scanner.menu_input = getattr(self, "_menu_ask", None)
         scanner.open_start_page(); scanner.wait_for_user_setup(self._cli_search_url())
         run_dir = unattended.new_run_dir(self.project_root)
         guard_state = {
@@ -658,8 +662,59 @@ class ExternalRunner:
         """``--search-url`` opens that LinkedIn search and needs no ENTER."""
         return str(dict(self.config.get("_cli") or {}).get("search_url") or "").strip()
 
+    def _menu_input(self, prompt: str, processor, session) -> str:
+        """A start-up prompt that also answers R, with or without ENTER.
+
+        R at this menu used to print "before the next job" and "Geçersiz
+        seçim": there was no next job, the CAPTCHA tabs were never touched
+        (2026-12-13, 2026-12-20).
+        """
+        if processor is None or not sys.stdin.isatty():
+            return input(prompt)
+        from .local_engine.utils import timed_console_input
+
+        pause = processor._manual_pause
+
+        class _R(Exception):
+            pass
+
+        def pressed() -> None:
+            if pause.registration_requested:
+                raise _R()
+
+        while True:
+            try:
+                answer = str(timed_console_input(prompt, 10 ** 8, pressed) or "").strip()
+                if answer.casefold() != "r":
+                    return answer
+            except _R:
+                print("R")
+            pause.consume_registration_check()
+            self._menu_registration_pass(processor, session)
+            pause.consume_registration_check()
+            pause._drain_console()
+
+    def _menu_registration_pass(self, processor, session) -> None:
+        """The R pass before any run has started, with a guard of its own."""
+        from . import unattended
+
+        guard = unattended.Guard(self.config, unattended.new_run_dir(self.project_root, "r"),
+                                 cdp_endpoint=session.endpoint)
+        guard.s.update(hang_exit_seconds=0, consecutive_failure_limit=0, ats_cooldown_failures=0)
+        unattended.install(guard)
+        processor.unattended = guard
+        guard.start(cancel_event=processor._hot_skip_event)
+        try:
+            processor._registration_pass()
+        except unattended.UnattendedStop as exc:
+            print(f"[R] durdu: {exc}")
+        finally:
+            guard.stop()
+            processor.unattended = None
+            unattended.install(None)
+
     @staticmethod
-    def _ask_source_mode() -> str:
+    def _ask_source_mode(ask=input) -> str:
         """Her çalıştırmada kullanıcıya sor."""
         print("\n" + "=" * 64)
         print(" EXTERNAL APPLY — KAYNAK SEÇ")
@@ -674,9 +729,10 @@ class ExternalRunner:
         print("[4] Gözetimsiz mod, ön planda")
         print("    Mod 3 ile aynı, ama tarayıcı arka plana atılmaz: sekmeler önde açılır,")
         print("    çalışılan sekme öne gelir, PC uyumaz. Uzun çalışmada donmaya karşı.")
+        print("[R] CAPTCHA sekmelerini şimdi sırayla bitir, sonra bu menüye dön.")
         while True:
             try:
-                choice = input("\nSeçim [1/2/3/4]: ").strip()
+                choice = str(ask("\nSeçim [1/2/3/4/R]: ")).strip()
             except EOFError:
                 return "linkedin_scan"
             if choice in {"", "1"}:

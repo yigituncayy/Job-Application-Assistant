@@ -41,6 +41,7 @@ from .local_engine.dom_utils import capture_png, has_security_challenge
 from .local_engine.exceptions import (
     ApplicationTimeout,
     HotSkip,
+    RegistrationPassRequested,
     LocationBlocked,
     ManualCheckpoint,
     ManualResumeRestart,
@@ -627,6 +628,13 @@ class LocalFallbackProcessor:
             guard.check(paused=guard.paused, breakable=self._adapter_running and not self._in_pause_boundary)
         if self._hot_skip_event.is_set():
             raise HotSkip()
+        # R IS NOW, NOT AFTER THIS JOB. The person ticked the CAPTCHAs and then
+        # pressed R; a tick lives two minutes and a job up to six, so waiting
+        # for the job meant every tick had expired ("R is not working", user,
+        # 2026-12-20). A job whose Submit was pressed is finished first.
+        if (guard is not None and guard.job is not None and self._manual_pause.registration_requested
+                and not getattr(self, "_registration_pass_running", False) and not guard.job.submit_attempted):
+            raise RegistrationPassRequested()
         # ONE JOB, ONE TIME BUDGET. Volkswagen's SuccessFactors account form
         # kept the run busy -- country typed but not chosen, Terms dialog open,
         # a 90 s mailbox wait -- for many minutes while every log line looked
@@ -2058,6 +2066,21 @@ class LocalFallbackProcessor:
         return self._process_job_core(linkedin_job_id)
 
     def _process_job_unattended(self, job_id: str) -> bool:
+        """One job, and the R pass the person asked for while it ran."""
+        done = self._process_job_guarded(job_id)
+        if getattr(self, "_registration_pass_running", False):
+            return done
+        interrupted = self.__dict__.pop("_r_interrupted", "")
+        if self._manual_pause.consume_registration_check() or interrupted:
+            self._registration_pass()
+            if interrupted:
+                print(f"[R] bırakılan ilan yeniden dolduruluyor: {interrupted}")
+                self.unattended.attempted.discard(interrupted)
+                self.tracking_db.set_status(interrupted, "LOCAL_PENDING", "")
+                done = self._process_job_unattended(interrupted)
+        return done
+
+    def _process_job_guarded(self, job_id: str) -> bool:
         """One job under the unattended guard: one budget, one recorded outcome."""
         from .unattended import UnattendedStop, ats_key_of
 
@@ -2109,7 +2132,9 @@ class LocalFallbackProcessor:
             self.tracking_db.rest_for(job_id, hours=72)
             return False
         self._resume_account_captchas()
-        if self._nobody_watching():
+        # R closes no tab of the person's (a pass from the menu meets tabs
+        # they opened themselves).
+        if self._nobody_watching() and not getattr(self, "_registration_pass_running", False):
             self._unattended_tab_hygiene()
         guard.job_started(job_id, row)
         self._last_capture_path = ""
@@ -2518,6 +2543,15 @@ class LocalFallbackProcessor:
             self._adopt_account_captcha_tabs()
             self._adopt_waiting_captcha_tabs()
             tabs = [t for t in guard.captcha_tabs if t.get("open")]
+
+            def _not_ticked(tab: dict[str, Any]) -> bool:
+                try:
+                    return not _captcha_solution_present(tab["page"])
+                except Exception:  # noqa: BLE001 - a closed tab goes last
+                    return True
+
+            # A tick lives two minutes: the ticked tabs go first.
+            tabs.sort(key=_not_ticked)
             print(f"\n[R] {len(tabs)} CAPTCHA sekmesi sırayla işleniyor.")
             obs.event("unattended.registration_pass", tabs=len(tabs))
             done = 0
@@ -2576,6 +2610,13 @@ class LocalFallbackProcessor:
                 try:
                     self._rerun_opened_account(job_id, operator=True)
                     done += 1
+                    # Still behind its CAPTCHA: the next R takes it again.
+                    after = self.tracking_db.get_job(job_id)
+                    if (run_here is not None and not run_here.is_closed()
+                            and str(after["status"] or "") in {"LOCAL_FAILED", "LOCAL_SKIPPED", "LOCAL_MANUAL_REQUIRED"}
+                            and has_security_challenge(run_here) and not _captcha_solution_present(run_here)):
+                        self.tracking_db.set_status(job_id, "CAPTCHA_PENDING", "CAPTCHA yeniden bekliyor; sekme açık")
+                        tab["open"] = True
                 except Exception as exc:  # noqa: BLE001 - one tab never ends the pass
                     if type(exc).__name__ in {"UnattendedStop", "KeyboardInterrupt"}:
                         raise
@@ -2584,6 +2625,32 @@ class LocalFallbackProcessor:
             print(f"[R] bitti: {done} başvuru sürdürüldü, {left} sekme hâlâ bekliyor. Normal akışa dönülüyor.\n")
         finally:
             self._registration_pass_running = False
+
+    @classmethod
+    def _shows_posting(cls, current: str, known: list[str]) -> bool:
+        """Is this tab on the posting one of ``known`` addresses leads to?
+
+        The page a form was left on changes under the person's hand: the bot
+        check lets them through to Apply.aspx?JobID=..., a tick adds a query,
+        the step moves on. Same site + the posting's own number is the job.
+        """
+        from urllib.parse import urlsplit as _split
+
+        here = _split(str(current or ""))
+        if not here.hostname:
+            return False
+        numbers = set(re.findall(r"(?<![0-9])[0-9]{5,}(?![0-9])", f"{here.path}?{here.query}"))
+        for url in known:
+            if not url:
+                continue
+            if (current == url) if "?" in url else (cls._url_key(current) == cls._url_key(url)):
+                return True
+            there = _split(str(url))
+            if (there.hostname or "").casefold() != here.hostname.casefold():
+                continue
+            if numbers & set(re.findall(r"(?<![0-9])[0-9]{5,}(?![0-9])", f"{there.path}?{there.query}")):
+                return True
+        return False
 
     def _open_tab_on(self, url: str, job_id: str):
         """An open tab showing the page a CAPTCHA job was left on, if any."""
@@ -2629,22 +2696,25 @@ class LocalFallbackProcessor:
             store = Path(__file__).resolve().parents[2] / "data" / "captcha_tabs.json"
             left_on = dict(_json.loads(store.read_text(encoding="utf-8"))) if store.exists() else {}
             rows = self.tracking_db.conn.execute(
-                "select linkedin_job_id, last_error from external_jobs where status='CAPTCHA_PENDING'"
-                " and updated_at >= datetime('now','-14 day')").fetchall()
+                "select linkedin_job_id, last_error, final_url, external_url from external_jobs where status='CAPTCHA_PENDING'"
+                " and updated_at >= datetime('now','-14 day') order by updated_at desc").fetchall()
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "adopt_waiting_captcha_tabs")
             return
         known = {str(t.get("job_id")) for t in guard.captcha_tabs if t.get("open")}
         pages = [p for p in list(self.context.pages) if not p.is_closed()]
-        for job_id, note in rows:
+        taken = {id(t.get("page")) for t in guard.captcha_tabs if t.get("open")}
+        for job_id, note, final_url, external_url in rows:
             job_id = str(job_id)
-            url = str(left_on.get(job_id) or "")
-            if not url or job_id in known:
+            url = str(left_on.get(job_id) or final_url or external_url or "")
+            if not url or job_id in known or not self._owns_job(job_id):
                 continue
             for candidate in pages:
                 try:
-                    current = str(candidate.url or "")
-                    if (current == url) if "?" in url else (self._url_key(current) == self._url_key(url)):
+                    if id(candidate) in taken:
+                        continue
+                    if self._shows_posting(str(candidate.url or ""), [url, str(final_url or ""), str(external_url or "")]):
+                        taken.add(id(candidate))
                         guard.captcha_tabs.append({"job_id": job_id, "url": url, "page": candidate, "open": True,
                                                    "account": ACCOUNT_CAPTCHA_NOTE in str(note or "")})
                         known.add(job_id)
@@ -2928,6 +2998,11 @@ class LocalFallbackProcessor:
 
             if isinstance(exc, UnattendedStop):
                 raise
+            if isinstance(exc, RegistrationPassRequested):
+                self._r_interrupted = str(linkedin_job_id)
+                self.tracking_db.set_status(str(linkedin_job_id), "LOCAL_SKIPPED", "R basıldı; CAPTCHA turundan sonra yeniden")
+                print("\n[R] ilan bırakıldı; CAPTCHA sekmeleri işleniyor, sonra bu ilana dönülecek.")
+                return False
             reason = str(exc) if getattr(exc, "kind", "") else "user hot-skip (Ctrl+C)"
             self.tracking_db.set_status(str(linkedin_job_id), "LOCAL_SKIPPED", reason)
             print(f"\n[HOT-SKIP] {reason} — mevcut ilan atlandı, sıradaki ilana geçiliyor.")
@@ -4379,7 +4454,7 @@ class LocalFallbackProcessor:
                               const said = e => String(e.innerText || e.value || '').replace(/[\s✓✔]+/g, ' ').trim();
                               const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
                               const els = [...document.querySelectorAll('button,a,[role=button],span,div,input[type=button],input[type=submit]')].filter(shown);
-                              const done = els.some(e => /^(applied|already applied|application submitted|you(?:'ve| have) applied)$/i.test(said(e)) && e.children.length <= 2);
+                              const done = els.some(e => /^(applied|already applied|application submitted|view (?:my |your |submitted )?application|you(?:'ve| have) applied)$/i.test(said(e)) && e.children.length <= 2);
                               const apply = els.some(e => (e.matches('button,a,[role=button],input') && /^(apply|apply now|apply for this job)$/i.test(said(e))));
                               // THE SITE SAYS SO IN A SENTENCE. Workday: "You applied for this
                               // job on October 16, 2026." -- LinkedIn lists one requisition under
@@ -5329,7 +5404,10 @@ class LocalFallbackProcessor:
         except (HotSkip, KeyboardInterrupt) as exc:
             self._hot_skip_event.set()
             skip_reason = "user hot-skip (Ctrl+C)"
-            if getattr(exc, "kind", ""):
+            if isinstance(exc, RegistrationPassRequested):
+                self._r_interrupted = job_id
+                skip_reason = "R basıldı; CAPTCHA turundan sonra yeniden doldurulacak"
+            elif getattr(exc, "kind", ""):
                 # An unattended verdict (LOOP/TIMEOUT/HUNG): keep the evidence.
                 skip_reason = str(exc)
                 try:
@@ -5363,7 +5441,9 @@ class LocalFallbackProcessor:
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "_run_one")
             self.tracking_db.set_status(job_id, skip_status, str(exc))
-            self._abort_external_page(page)
+            # The person's own tab (R pass, mode 2) is never closed under them.
+            if not supplied_page:
+                self._abort_external_page(page)
             print(f"\n[HOT-SKIP] {exc} — external sekme kapatıldı, LinkedIn'e dönüldü; sıradaki ilana geçiliyor.")
             return False
         except Exception as exc:  # noqa: BLE001
