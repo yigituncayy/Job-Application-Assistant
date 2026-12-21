@@ -784,7 +784,7 @@ class RepeatableSectionMixin(FormEngineConstants):
     #: editor's own section (a heading level stops the climb).
     _SAVED_CARDS_JS = r"""
     (el) => {
-      const actRx = /^(edit|delete|remove|bearbeiten|l[oö]schen|entfernen|modifier|supprimer|editar|eliminar|bewerken|verwijderen|×|x)$/i;
+      const actRx = /^(edit|delete|remove|bearbeiten|l[oö]schen|entfernen|modifier|supprimer|editar|eliminar|bewerken|verwijderen|×|x|menu|more|more options|options|actions|⋮|…)$/i;  // HiBob: a card's only control is aria-label "Menu" (2026-12-21: Turkish x3, English x3)
       const said = b => String(b.getAttribute('aria-label') || b.innerText || '').trim();
       let node = el.parentElement;
       for (let d = 0; node && d < 14 && node !== document.body; d++, node = node.parentElement) {
@@ -792,8 +792,11 @@ class RepeatableSectionMixin(FormEngineConstants):
         for (const btn of node.querySelectorAll('button,[role="button"]')) {
           if (!actRx.test(said(btn))) continue;
           let card = btn.parentElement;
-          for (let k = 0; card && k < 4; k++, card = card.parentElement) {
+          // HiBob nests its kebab five wrappers below the card text: climb
+          // further, but never past a box holding another card's control.
+          for (let k = 0; card && k < 8; k++, card = card.parentElement) {
             if (card.contains(el) || card.querySelector('input,select,textarea')) { card = null; break; }
+            if ([...card.querySelectorAll('button,[role="button"]')].filter(b => actRx.test(said(b))).length > 2) { card = null; break; }
             const text = String(card.innerText || '').replace(/\b(edit|delete|remove)\b/gi, '').trim();
             if (text.length > 1) { cards.push(text); break; }
           }
