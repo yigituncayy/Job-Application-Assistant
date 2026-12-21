@@ -2507,6 +2507,37 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 code="record_missing", recoverable=True,
             )
 
+    # AN ADDRESS FINDER WITH A MANUAL WAY IS NOT THE ADDRESS. Maandag's
+    # "Address finder / Start typing your address" searches Swedish/Dutch
+    # streets; it was skipped, Next refused the step and the application was
+    # restarted in a loop (2026-12-21). Its own "Enter address manually"
+    # opens the plain boxes the profile answers.
+    if chosen is None and re.search(
+        r"(?i)\b(?:address|adres\w*|adresse)\s*(?:finder|lookup|look-up|search|zoeken|suche)\b"
+        r"|\b(?:find|search for|look up)\s+(?:your\s+)?address\b|\bstart typing your address\b",
+        f"{field.label} {getattr(field, 'placeholder', '') or ''}",
+    ):
+        try:
+            from ..dom_utils import find_clickable as _find_clickable
+            manual = _find_clickable(engine.page, (
+                r"enter (?:the |your )?address manually", r"enter manually", r"add address manually",
+                r"type (?:the |your )?address manually", r"(?:i )?can'?t find (?:my|your) address",
+                r"adres handmatig invoeren", r"handmatig invoeren", r"adresse manuell eingeben",
+                r"manuell eingeben", r"ange adress manuellt", r"manuellt",
+            ))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "choose_answer.address_manual")
+            manual = None
+        if manual is not None:
+            try:
+                manual.click(timeout=3_000)
+                engine.page.wait_for_timeout(600)
+                print(f"      [ADDRESS] {str(field.label or '')[:50]}: adres elle girilecek (manuel düğmesi açıldı)")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "choose_answer.address_manual_click")
+            engine._mark_deliberate_blank(field)
+            return None
+
     # WHEN A LANGUAGE WAS "EVALUATED" IS A RECORD, AND THERE IS NONE. Oracle's
     # optional date boxes got an invented 1 July 2025 (Grant Thornton).
     if chosen is None and not field.required and re.match(

@@ -1593,7 +1593,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         if re.search(r"(^|\b)(title|honorific|salutation)(\b|$)", label):
             return "honorific"
         # UltiPro captions the box "Middle" alone.
-        if re.search(r"(^|\b)(middle name|middle initial|tussenvoegsel|voorvoegsel|name prefix)(\b|$)", label) or re.fullmatch(r"middle\s*\*?", label):
+        if re.search(r"(^|\b)(middle name|middle initial|tussenvoegsel|voorvoegsel|name prefix|infix|name infix|surname prefix)(\b|$)", label) or re.fullmatch(r"middle\s*\*?", label):
             return "middle_name"
         # A NAME'S PREFIX IS NOT A DIAL PREFIX. Oracle's "Prefix" and "Preferred
         # Prefix (If different from legal name)" got "+90" (DLL, 2026-12-12).
