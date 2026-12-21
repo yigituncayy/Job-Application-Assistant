@@ -47,6 +47,18 @@ def _stated_answer_plan(intent, question, facts, applicant, options, *, reason):
             choice = _polar_sentence_option(options, wanted=wanted)
     if not choice:
         choice = ethnic_origin_option(stated, options)
+    # A MEMBERSHIP QUESTION ANSWERED WITH ORIENTATION ROWS. BNP Canada asks
+    # "Do you identify as a member of the LGBTQ2SIA+ community?" and lists
+    # Not Specified / Straight / Heterosexual / Gay or Lesbian / ...; no Yes/No
+    # row exists, and the job stopped as "sensitive" (2026-12-21). The
+    # recorded orientation is the truthful row; only when he is not a member.
+    if key == "lgbtq" and not (choice and re.match(r"(?i)\s*(?:yes|no)\b", str(choice))) \
+            and _stated_polarity(stated) is False:
+        orientation = str(_fact(facts, applicant, "sexual_orientation") or "")
+        row = _match_any(options, _stated_spellings(orientation)) if orientation else None
+        if row:
+            choice = row
+            key = "sexual_orientation"
     if not choice:
         return None
     # A YES/NO TOPIC TAKES A YES/NO ROW. BCI's 2SLGBTQIA+ question read the
@@ -59,7 +71,7 @@ def _stated_answer_plan(intent, question, facts, applicant, options, *, reason):
     # A DENIAL NEVER LANDS ON THE THING DENIED. "Not Hispanic or Latino" was
     # placed on "07 - Latin American / Hispanic" (BCI, 2026-11-20).
     said, row = normalize_text(stated), normalize_text(choice)
-    if re.match(r"(?:not|no|non|none|i am not|i do not)\b", said) and not re.search(
+    if key != "sexual_orientation" and re.match(r"(?:not|no|non|none|i am not|i do not)\b", said) and not re.search(
             r"\b(?:not|no|non|none|never|decline|prefer|do not|don t)\b", row):
         return None
     return {
