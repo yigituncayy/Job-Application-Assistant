@@ -373,6 +373,16 @@ class PageAgentMixin:
                                 "result": "refused: submitting is done by the engine; answer done"})
                 previous = None
                 continue
+            # A DECOY LEAVES THE APPLICATION. RFA (Greenhouse): the agent pressed
+            # "Autofill my application" to fill one address box and the job
+            # ended on a MyGreenhouse sign-in (2026-12-21).
+            if name == "click" and target:
+                from ..action_words import is_decoy as _is_decoy
+                if _is_decoy(target.split(" (in:")[0]):
+                    history.append({"step": str(step), "did": f"click {target}"[:160],
+                                    "result": "refused: this control leaves the application form; fill the field instead"})
+                    previous = None
+                    continue
             if name == "click" and _UPLOAD_RX.search(target):
                 history.append({"step": str(step), "did": f"click {target}"[:160],
                                 "result": "refused: uploads are done by the engine, not by clicks"})
