@@ -5004,7 +5004,16 @@ class LocalFallbackProcessor:
                             except Exception as _obs_exc:  # noqa: BLE001
                                 obs.swallowed(_obs_exc, "captcha_leave_open.account_page")
                         if account_page:
-                            note = f"{ACCOUNT_CAPTCHA_NOTE}; CAPTCHA'yı çöz + hesabı aç, başvuruyu program doldurur"
+                            # The note key stays (R finds these jobs by it); the
+                            # instruction says what the page wants: a sign-in
+                            # whose e-mail+password are typed is not "open the account".
+                            try:
+                                signing_in = not adapter.account_flow._registration_form_visible()
+                            except Exception:  # noqa: BLE001
+                                signing_in = False
+                            note = (f"{ACCOUNT_CAPTCHA_NOTE}; giriş formu dolu: CAPTCHA'yı tikle + Sign In, başvuruyu program doldurur"
+                                    if signing_in else
+                                    f"{ACCOUNT_CAPTCHA_NOTE}; CAPTCHA'yı çöz + hesabı aç, başvuruyu program doldurur")
                             try:
                                 flow = adapter.account_flow
                                 # A sign-in left for the tick keeps what the
