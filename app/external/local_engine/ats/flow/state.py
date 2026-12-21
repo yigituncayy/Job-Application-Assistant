@@ -34,7 +34,7 @@ from ...probe import (
 #: merely links to one. Kept to path segments: a job URL with "login" inside a
 #: query string is still a job URL.
 _AUTH_URL_RX = re.compile(
-    r"/(?:auth|authentication|login|log-in|signin|sign-in|signup|sign-up|"
+    r"/(?:auth|authentication|authenticate|login|log-in|signin|sign-in|signup|sign-up|"
     r"register|registration|account/(?:login|signin|register)|sso|oauth|"
     r"anmelden|registrieren|connexion|inloggen)(?:[/?#]|$)",
     re.I,
@@ -44,7 +44,8 @@ _AUTH_URL_RX = re.compile(
 #: A HOST that is the sign-in service itself (passport.amazon.jobs,
 #: login.<x>, auth.<x>): its e-mail step has its own "Continue".
 _AUTH_HOST_RX = re.compile(
-    r"^(?:https?://)?(?:passport|login|signin|auth|sso|identity|account|accounts)\.", re.I,
+    # "atoz-login.amazon.work" (Amazon's applicant sign-in, 2026-12-20).
+    r"^(?:https?://)?(?:[a-z0-9]+-)?(?:passport|login|signin|auth|sso|identity|account|accounts)\.", re.I,
 )
 
 
