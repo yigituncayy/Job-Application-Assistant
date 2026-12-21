@@ -1521,17 +1521,11 @@ class FieldExtractionMixin(FormEngineConstants):
             # Global Talent Community ... Yes/No*" was sieved out, and Save
             # and Continue was pressed three times into it).
             and (field.required or not self._JOB_PAGE_WIDGET_RX.search(str(field.label or "")))
-            # A JOB-ALERT CARD BESIDE THE APPLICATION. Ben Machine (PrevueAPS):
-            # Refer.io's "Sign Up For Job Alerts!" name/email/postcode/terms
-            # were filled while the application's own email step stayed empty
-            # (2026-12-20).
-            and (field.required or not re.search(
-                r"(?i)\b(?:sign up for|subscribe to|get|receive) (?:our |new )?job alerts?\b|\bsend me jobs\b",
-                str(getattr(field, "context_text", "") or "")[:400]))
             # Avature's hidden template row ("42346-7-sample"): Siemens'
             # "Is current study?" blocked Next in three jobs (2026-10-31).
             and not re.search(r"[-_]sample$", str(field.dom_id or ""))
         ]
+        result = self._drop_job_alert_card(result)
         result.sort(key=lambda field: float(field.top or 0.0))
         with obs.timed("dom.extract_fields.repair", warn_ms=250):
             result = self._repair_name_pair_semantics(result)
@@ -1546,6 +1540,47 @@ class FieldExtractionMixin(FormEngineConstants):
             # compared against.
             self._extract_cache = (self._dom_signature(), final)
         return [self._copy_field(item) for item in final]
+
+    def _drop_job_alert_card(self, fields: list[DetectedField]) -> list[DetectedField]:
+        """A job-alert card beside the application is not the application.
+
+        Ben Machine (PrevueAPS): Refer.io's "Sign Up For Job Alerts!" card
+        (name / email / postcode / terms + "Send Me Jobs") was filled while the
+        application's own email step stayed empty, and Continue was pressed
+        on nothing (2026-12-21). The card's title is a plain div, so the
+        field's context never carried it: the card is read from the page.
+        """
+        optional = [f.key for f in fields if not f.required and f.key]
+        if not optional:
+            return fields
+        try:
+            alert_keys = set(self._scope.evaluate(
+                r"""
+                keys => {
+                  const rx=/\b(?:sign up for|subscribe to|get|receive|create) (?:our |new |a )?job alerts?\b|\bsend me (?:jobs|similar jobs|job alerts)\b/i;
+                  if(!rx.test(document.body.innerText||'')) return [];
+                  const out=[];
+                  for(const key of keys){
+                    const el=document.querySelector(`[data-eaa-field="${CSS.escape(key)}"]`);
+                    if(!el) continue;
+                    for(let n=el.parentElement,d=0;n&&d<8;n=n.parentElement,d++){
+                      const ctl=n.querySelectorAll('input:not([type=hidden]),select,textarea').length;
+                      if(ctl>8 || n.querySelector('input[type=file]')) break;
+                      if([...n.querySelectorAll('button,input[type=submit],[role=button]')].some(b=>/^\s*(?:continue|next|apply|submit|weiter|bewerben)\b/i.test(b.innerText||b.value||''))) break;
+                      if(rx.test((n.innerText||'').slice(0,600))){ out.push(key); break; }
+                    }
+                  }
+                  return out;
+                }
+                """,
+                optional,
+            ) or [])
+        except Exception:  # noqa: BLE001 - cannot tell means keep
+            return fields
+        if not alert_keys:
+            return fields
+        print(f"      [JOB-ALERT] iş alarmı kartı alanları atlandı: {len(alert_keys)}")
+        return [f for f in fields if f.key not in alert_keys]
 
     @staticmethod
     def _repair_name_pair_semantics(
