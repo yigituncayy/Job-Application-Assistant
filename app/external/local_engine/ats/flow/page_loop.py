@@ -83,6 +83,21 @@ def page_state(adapter: Any) -> str:
     if not isinstance(seen, dict):
         return ""
     raw = f"{url}\n{seen.get('n')}\n{seen.get('values')}\n{seen.get('errors')}\n{seen.get('dialog')}"
+    # A WIZARD INSIDE A FRAME CHANGES ONLY THE FRAME. University of Calgary
+    # (Talemetry iframe): step 4 -> 5 left the top page identical, the job
+    # was ended as "same page state 4 times" while the application moved on
+    # (2026-12-20).
+    try:
+        from ...probe.vendor_frames import app_frames
+
+        for frame in app_frames(page):
+            if frame is page.main_frame:
+                continue
+            inner = eval_deep(frame, _STATE_JS, default=None)
+            if isinstance(inner, dict) and inner.get("n"):
+                raw += f"\n{frame.url}|{inner.get('n')}|{inner.get('values')}|{inner.get('errors')}"
+    except Exception as _obs_exc:  # noqa: BLE001 - the top page still speaks
+        obs.swallowed(_obs_exc, "page_loop.frames")
     return hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()[:16]
 
 
