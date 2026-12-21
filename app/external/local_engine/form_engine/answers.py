@@ -1379,6 +1379,13 @@ class AnswerSelectionMixin(FormEngineConstants):
             field.kind == "tel" and re.search(r"countryphonecode|phonecode|dialcode|country_code|countrycode", own_id)
         ):
             return ""
+        # A FREE-TEXT "AREA CODE" IS THE NUMBER'S FIRST DIGITS. SF Alberta
+        # "* Area Code (Eg. XXX):" beside the phone box went to the model and
+        # got the postal code 34000 (2026-12-21). A list is the dial code.
+        if field.kind in {"text", "tel", "number"} and not (field.options or []) and re.search(
+            r"(^|\b)(area code|alan kodu)(\b|$)", label
+        ):
+            return "phone_area_code"
         if field.kind == "tel" or re.search(
             r"(^|\b)(phone|phone number|telephone|mobile|gsm"
             r"|telefon\w*|cep telefonu|cep no|cep numarasi)(\b|$)", label
@@ -1718,6 +1725,8 @@ class AnswerSelectionMixin(FormEngineConstants):
             "full_name": full,
             "email": str(personal.get("email") or "").strip(),
             "phone": phone,
+            "phone_area_code": (lambda d: (d[2:] if d.startswith("90") and len(d) == 12 else d.lstrip("0"))[:3])(
+                re.sub(r"\D", "", phone)) if phone else "",
             "date_of_birth": birth,
             "linkedin_url": str(personal.get("linkedin_url") or "").strip(),
             # A WEB PRESENCE HE DOES HAVE. The profile carries no personal
