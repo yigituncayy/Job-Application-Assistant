@@ -678,6 +678,9 @@ class ATSAdapter(ABC):
             # OneTrust's preference centre, once open, covers the page with
             # its own dark filter; its Reject All closes it.
             '#onetrust-pc-sdk .ot-pc-refuse-all-handler',
+            # Oracle Guided Learning's welcome tip on Oracle Recruiting (Trillium):
+            # its modal mask swallowed every click on APPLY NOW (2026-12-20).
+            '.ogl-rw-tip button[id^="tooltipClose_"]',
         )
         accept_selectors = (
             '#onetrust-accept-btn-handler',
