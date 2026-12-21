@@ -23,6 +23,7 @@ it pulls neither engine into the other.
 from __future__ import annotations
 
 import functools
+import math
 import re
 import unicodedata
 
@@ -765,7 +766,7 @@ def monthly_from_annual(annual: int, currency: str) -> int:
         step = 100
     else:
         step = 50
-    return max(step, int(round((annual / 12) / step) * step))
+    return max(step, int(math.ceil((annual / 12) / step) * step))
 
 
 #: Hours in a full-time working year, 40 x 52. The US/Canada convention, and
@@ -783,7 +784,7 @@ def hourly_from_annual(annual: int, currency: str) -> int:
     for a number the policy already fixes.
     """
     step = 5 if currency in _COARSE_MONTHLY else 1
-    return max(step, int(round((annual / FULL_TIME_HOURS_PER_YEAR) / step) * step))
+    return max(step, int(math.ceil((annual / FULL_TIME_HOURS_PER_YEAR) / step) * step))
 
 
 # ---------------------------------------------------------------------------
@@ -1046,4 +1047,6 @@ def round_for_period(amount: int, currency: str, period: str) -> int:
         step = 50_000 if currency in _COARSE_MONTHLY else (
             1_000 if currency in _MEDIUM_MONTHLY else 500
         )
-    return max(step, int(round(amount / step) * step))
+    # UP, never down: the figure is a permit minimum. NewCold (NL) was told
+    # 4,400/month when 53,000/12 is 4,417 (2026-12-21).
+    return max(step, int(math.ceil(amount / step) * step))
