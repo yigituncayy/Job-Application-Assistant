@@ -294,6 +294,11 @@ class ExternalLinkedInScanner:
 
     def _apply_one_queued(self) -> bool:
         """The applier: one queued job, on the employer's site (no LinkedIn)."""
+        # No applier yet (the first LinkedIn wait comes before the handler is
+        # attached): taking the link would strand it as LOCAL_PENDING until the
+        # next program start (3 requeued jobs, 2026-12-21).
+        if self.local_handler is None:
+            return False
         queued = self._queued_links()
         if not queued:
             return False
