@@ -236,6 +236,9 @@ class ExternalLinkedInScanner:
         from .unattended import beat
 
         print(f"\n[LİSTE] sayfa okundu, hiçbir ilan açılmadı: {stats.processed} elendi, {len(cards)} uygun aday.")
+        # Consecutive pages with nothing new: the search is spent (see
+        # _go_to_next_results_page).
+        self._dry_pages = 0 if cards else int(getattr(self, "_dry_pages", 0)) + 1
         if not cards:
             return []
         earlier: dict[str, list[str]] = {}
@@ -1279,6 +1282,15 @@ class ExternalLinkedInScanner:
         current_page=current_start//max(1,self.results_page_size)+1
         next_page=current_page+1
         if next_page>self.max_result_pages:
+            return False
+        # A SPENT SEARCH IS LEFT, NOT PAGED TO ITS END. Pages 8-26 of "systems
+        # engineer / Europe" held only jobs already handled: 30 minutes of
+        # 45-90 s LinkedIn waits for zero applications (2026-12-21). After
+        # `dry_pages_before_rotate` such pages in a row the rotation moves on.
+        dry_limit=int(self.external_cfg.get("dry_pages_before_rotate", 5) or 0)
+        if dry_limit and int(getattr(self,"_dry_pages",0))>=dry_limit:
+            print(f"[ARAMA] art arda {self._dry_pages} sayfada yeni ilan yok; arama tükendi sayılıyor, sıradaki rol/bölgeye geçiliyor.")
+            self._dry_pages=0
             return False
         base.append(("start",str(current_start+max(1,self.results_page_size))))
         next_url=urlunsplit((parts.scheme,parts.netloc,parts.path,urlencode(base,doseq=True),parts.fragment))
