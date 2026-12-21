@@ -516,6 +516,10 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         # A licence of a named country is not his Turkish one.
         if re.search(r"\b(?:canadian|american|us|u s|uk|british|eu|european|german|dutch|french|swiss|irish|australian|ontario|quebec|state)\b[^?]{0,25}\bdriv", q):
             return "no", "the licence on record is Turkish"
+        # A provincial class is a licence of that province: Alberta/BC "Class
+        # 5", Ontario "G/G2", "AZ/DZ" (Calgary job answered Yes, 2026-12-21).
+        if re.search(r"\bclass [1-7]\b|\b(?:g|g1|g2|az|dz)\b(?: class)? (?:driv\w*(?: s)? )?licen[cs]e", q):
+            return "no", "the licence on record is Turkish (A2, B), not a provincial class"
         if prefs.get("driving_license") is True and not re.search(r"\b(?:c|ce|d|cdl|commercial|truck|forklift)\b", q):
             return "yes", "driving licence " + str(prefs.get("driving_license_classes") or "")
     # "Is there anything that may affect your ability to obtain these checks?"
