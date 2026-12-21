@@ -1554,7 +1554,11 @@ class AnswerSelectionMixin(FormEngineConstants):
         # "Email address" must not be treated as street address.
         if label == "address" or re.search(
             r"(^|\b)(street address|address line 1|street and number|"
-            r"indirizzo di domicilio|indirizzo di residenza|indirizzo completo)(\b|$)",
+            r"indirizzo di domicilio|indirizzo di residenza|indirizzo completo"
+            # RFA (Greenhouse): "Please insert your current personal address
+            # as shown in the description." went to the models (2026-12-21).
+            r"|(?:your|current|personal|home|residential|postal|mailing)\s+(?:current\s+|personal\s+|home\s+)*address"
+            r"|(?:wohnadresse|wohnanschrift|anschrift|adresse))(\b|$)",
             label,
         ):
             return "street_address"
