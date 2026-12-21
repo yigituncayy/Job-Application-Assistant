@@ -839,7 +839,9 @@ class FormEngineCore(FormEngineConstants):
                           // out is a subscribe button and it takes no password,
                           // no file and no free text.
                           const label=el=>String(el.innerText||el.value||el.getAttribute('aria-label')||'').trim().toLowerCase();
-                          const subscribe=/^(?:sign ?up|subscribe|join(?: our)? (?:newsletter|mailing list)|abonn\\w*|tilmeld\\w*|inscri\\w*|abonnieren|registrer dig)\\b/;
+                          // Ben Machine (Refer.io): "Send Me Jobs" job-alert box was filled
+                          // with name/email/terms instead of the PrevueAPS email step.
+                          const subscribe=/^(?:sign ?up|subscribe|join(?: our)? (?:newsletter|mailing list)|send me (?:jobs|job alerts|alerts|similar jobs)|(?:get|create|set up) (?:a )?(?:job )?alerts?|notify me|email me (?:similar )?jobs|abonn\\w*|tilmeld\\w*|inscri\\w*|abonnieren|registrer dig)\\b/;
                           const kinds=new Set(controls.map(el=>(el.type||'').toLowerCase()));
                           if (buttons.length && buttons.every(el=>subscribe.test(label(el)))
                               && !kinds.has('password') && !kinds.has('file')
