@@ -2546,6 +2546,12 @@ class FileUploadMixin(FormEngineConstants):
         # BOTH WORDS: THE SLOT'S NAME COMES FIRST. SuccessFactors (Hiab):
         # "Cover Letter -- Complement your resume with a cover letter ..." took
         # the CV because "resume" was checked first (2026-11-17).
+        # ONE SLOT FOR BOTH ("Upload a cover letter and resume/CV", UCalgary
+        # Talemetry) takes the CV: it is the document the slot cannot lack;
+        # the letter went in alone (2026-12-21).
+        if re.search(r"(cover(?:ing)? letter|motivation letter|anschreiben)\s*(?:and|&|/|\+|und|ve)\s*(?:your\s+)?(resume|cv|curriculum vitae|lebenslauf)"
+                     r"|(resume|cv|curriculum vitae|lebenslauf)\s*(?:and|&|/|\+|und|ve)\s*(?:your\s+|a\s+)?(cover(?:ing)? letter|motivation letter|anschreiben)", label):
+            return "resume"
         if contains(label, resume_tokens) and contains(label, cover_tokens):
             def first(tokens: tuple[str, ...]) -> int:
                 spots = [m.start() for t in tokens for m in re.finditer(
