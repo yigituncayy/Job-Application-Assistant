@@ -1621,7 +1621,10 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         r"\b(certifications?|certificates?|licen[cs]es?|professional qualifications?|"
         r"zertifikate?|qualifications? professionnelles?|certificaci[oó]n(?:es)?|sertifika)\b",
         label_text, re.I,
-    ) and not re.search(r"driv|f[uü]hrerschein|ehliyet|permis de conduire", label_text, re.I) and not re.match(
+    ) and not re.search(r"driv|f[uü]hrerschein|ehliyet|permis de conduire", label_text, re.I) and not re.search(
+        # "Certificate / Degree" (BNP Paribas) is answered by the degree on record.
+        r"\b(?:degree|diploma|dipl[oô]me|abschluss|education)\b", label_text, re.I,
+    ) and not re.match(
         # "13) Could any restrictions from a former employer ... requiring a
         # certification ...?" (Leidos, 4 jobs) is a question, not a cert list.
         r"\s*(?:\d+\s*[).:-]\s*)?(?:do|does|are|is|have|has|did|will|can|could|would|may|should)\b", label_text, re.I,
@@ -1642,6 +1645,10 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 str(o), re.I)), None)
             if none_row:
                 return AnswerDecision(field, none_row, {"source": "PROFILE_RECORD", "intent": "CERTIFICATION"}, False)
+            # A required BOX naming one is answered truthfully: he holds none
+            # (Citco Oracle "License or Certificate" stopped the job).
+            if field.kind == "text":
+                return AnswerDecision(field, "None", {"source": "PROFILE_RECORD", "intent": "CERTIFICATION"}, False)
             raise ManualCheckpoint(
                 f"Sertifika kaydı yok, zorunlu alan: {label_text}", code="record_missing", recoverable=True,
             )
