@@ -1023,6 +1023,15 @@ class AnswerSelectionMixin(FormEngineConstants):
 
         if self._should_correct_prefilled(field):
             return True
+        # AN UNTICKED TERMS AGREEMENT IS NOT AN ANSWERED "NO". Raise: the
+        # optional-looking "I agree to the Terms of Service & Privacy Policy"
+        # read as answered while unchecked, and Apply stayed disabled
+        # (2026-12-21). Marketing/SMS/newsletter boxes are not agreements.
+        if field.kind == "checkbox" and str(field.value or "").strip().casefold() in {"", "no", "false"}:
+            said = normalize_text(str(field.label or ""))
+            if re.search(r"\bi (?:agree|accept|consent|have read)\b.{0,40}\b(?:terms|privacy|conditions|data protection)\b", said) \
+                    and not re.search(r"\b(?:sms|marketing|newsletter|promotion|offers|updates|text messages|automated voice)\b", said):
+                return True
         return not answered
 
     @staticmethod
