@@ -1645,9 +1645,19 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 str(o), re.I)), None)
             if none_row:
                 return AnswerDecision(field, none_row, {"source": "PROFILE_RECORD", "intent": "CERTIFICATION"}, False)
-            # A required BOX naming one is answered truthfully: he holds none
-            # (Citco Oracle "License or Certificate" stopped the job).
-            if field.kind == "text":
+            # AN OPEN "ADD CERTIFICATE" EDITOR IS CANCELLED, not filled: Citco's
+            # Oracle "Licenses and Certificates -- OPTIONAL" editor stood open
+            # with its required "License or Certificate" box (2026-12-21);
+            # "None" there would be saved as a certificate named None.
+            try:
+                if engine._drop_surplus_history_row(field):
+                    print(f"      [CERT] {label_text[:60]}: sertifika kaydı yok; açık editör kapatıldı")
+                    return None
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "certification.cancel_editor")
+            # A plain required BOX naming one is answered truthfully: he holds none.
+            if field.kind == "text" and not re.search(
+                    r"(?i)\boptional\b|add (?:a |another )?(?:licen|certif)", str(getattr(field, "context_text", "") or "")):
                 return AnswerDecision(field, "None", {"source": "PROFILE_RECORD", "intent": "CERTIFICATION"}, False)
             raise ManualCheckpoint(
                 f"Sertifika kaydı yok, zorunlu alan: {label_text}", code="record_missing", recoverable=True,
