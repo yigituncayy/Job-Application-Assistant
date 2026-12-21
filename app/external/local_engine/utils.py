@@ -606,9 +606,61 @@ _CURRENCY_NAMES: dict[str, tuple[str, ...]] = {
 }
 
 
+def _numeric_bucket(value: float, options: list[str]) -> str | None:
+    """The row whose range holds a bare number: 40 -> "35–48 hours".
+
+    ResolveOps' "How many hours a week can you work?" offered Under 20 /
+    20–34 / 35–48 / 49 or more; the policy's 40 matched none and the job
+    looped (2026-12-21). Only lists where two or more rows are ranges count.
+    """
+    num = r"(\d+(?:[.,]\d+)?)"
+    hits: list[str] = []
+    parsed = 0
+    for option in options:
+        text = str(option or "").replace(",", "").casefold()
+        m = re.search(num + r"\s*\+?\s*(?:[-–—]|to|bis|ile)\s*" + num, text)
+        if m:
+            parsed += 1
+            lo, hi = float(m.group(1)), float(m.group(2))
+            if lo <= value <= hi:
+                hits.append(option)
+            continue
+        m = re.search(r"(?:under|less than|below|fewer than|<)\s*" + num, text)
+        if m:
+            parsed += 1
+            if value < float(m.group(1)):
+                hits.append(option)
+            continue
+        m = re.search(r"(?:up to|max(?:imum)?|at most|<=)\s*" + num, text)
+        if m:
+            parsed += 1
+            if value <= float(m.group(1)):
+                hits.append(option)
+            continue
+        m = re.search(num + r"\s*(?:[a-z]+\s+)?(?:\+|or more|or above|and (?:above|over|more)|plus)", text) or re.search(
+            r"(?:at least|min(?:imum)?|>=)\s*" + num, text)
+        if m:
+            parsed += 1
+            if value >= float(m.group(1)):
+                hits.append(option)
+            continue
+        m = re.search(r"(?:more than|over|above|greater than|>)\s*" + num, text)
+        if m:
+            parsed += 1
+            if value > float(m.group(1)):
+                hits.append(option)
+    return hits[0] if parsed >= 2 and len(hits) == 1 else None
+
+
 def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> str | None:
     if not options:
         return answer
+    _bare = str(answer or "").strip()
+    if re.fullmatch(r"\d{1,4}(?:[.,]\d+)?", _bare) and not looks_like_dial_option_list(options) and not any(
+            str(o or "").strip() == _bare for o in options):
+        bucket = _numeric_bucket(float(_bare.replace(",", ".")), list(options))
+        if bucket:
+            return bucket
 
     # V100 DIAL-CODE PICKERS.
     #
