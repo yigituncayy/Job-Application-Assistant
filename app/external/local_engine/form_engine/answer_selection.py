@@ -1652,6 +1652,12 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             try:
                 if engine._drop_surplus_history_row(field):
                     print(f"      [CERT] {label_text[:60]}: sertifika kaydı yok; açık editör kapatıldı")
+                    # Handled: no later path may fill it ("None" was saved anyway).
+                    _skip(ignored_optional, field, "sertifika editörü kapatıldı")
+                    try:
+                        engine._mark_deliberate_blank(field)
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "certification.cancel_editor.blank")
                     return None
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "certification.cancel_editor")
