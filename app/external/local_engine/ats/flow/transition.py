@@ -155,12 +155,12 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     # "Apply now!"; the rescued contact values were not receipts, so the
     # press was refused as a submit before the form and the job dropped
     # (2026-12-20).
-    contact_start = bool(apply_like and run.substantive_before) and all(
+    contact_start = bool(apply_like) and all(
         re.search(r"(?i)\b(?:first|last|given|family|full|sur)?\s*name\b|e-?mail|phone|mobile",
                   str(getattr(field, "label", "") or ""))
         for field in run.substantive_before
     )
-    if hard_submit and not run.form_started and contact_start:
+    if hard_submit and not run.form_started and contact_start and not wrote_this_job:
         submit_like = False
     elif hard_submit and not run.form_started and wrote_this_job:
         submit_like = True
