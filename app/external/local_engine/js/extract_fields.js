@@ -1999,6 +1999,15 @@
               };
 
               const optionText = control => {
+                // THE LABEL AROUND THE CHOICE IS ITS NAME. Amazon (Stencil) puts
+                // a second <label for=...-YES> holding the QUESTION in the
+                // legend; read first, every option was the question and the
+                // group's name became "Yes" (2026-12-21).
+                const wrapping = control.closest?.('label');
+                if (wrapping && control.matches?.('input[type="radio"], input[type="checkbox"]')
+                    && clean(wrapping.innerText) && wrapping.querySelectorAll('input').length === 1) {
+                  return clean(wrapping.innerText);
+                }
                 if (control.id) {
                   const label = document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(control.id)}"]`);
                   if (label && clean(label.innerText)) return clean(label.innerText);
