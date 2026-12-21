@@ -130,6 +130,23 @@ node => {
       return [...s2back.selectedOptions].map(o => clean(o.text)).filter(Boolean);
     }
   }
+  // A TRIGGER THAT ONLY COUNTS ("1 item selected"). Amazon's Stencil select
+  // names its listbox with aria-controls; open, the rows say aria-selected,
+  // shut, the list is empty and a hidden input holds the value codes. Unread,
+  // a chosen country was reported missing and clicked again (2026-12-21).
+  {
+    const listId = node.getAttribute && node.getAttribute('aria-controls');
+    const list = listId ? document.getElementById(listId) : null;
+    if (list && list.getAttribute('aria-multiselectable') === 'true') {
+      const rows = [...list.querySelectorAll('[role="option"]')];
+      if (rows.length) {
+        return rows.filter(r => r.getAttribute('aria-selected') === 'true' || r.getAttribute('aria-checked') === 'true')
+          .map(r => clean(r.innerText || r.textContent)).filter(Boolean);
+      }
+      const hidden = node.parentElement && node.parentElement.querySelector('input[type="hidden"][aria-controls="' + listId + '"], input[type="hidden"][data-test-component*="Hidden"]');
+      if (hidden && hidden.value) return hidden.value.split(',').map(clean).filter(Boolean);
+    }
+  }
   const LABELS = '[class*="multi-value__label" i],[class*="multiValue__label" i],'
     + '[class*="MultiValueLabel" i],[data-automation-id="selectedItem"],'
     + '.MuiChip-label,.ant-select-selection-item-content,.select2-selection__choice__display,'
@@ -256,6 +273,14 @@ class MultiSelectMixin(FormEngineConstants):
             return False
         if "__ALL__" in chips:
             return True
+        # A hidden value code for the country: "TR" / "TUR" / "792" is Turkey.
+        try:
+            from ..country_names import is_turkiye_option
+
+            if is_turkiye_option(item) and any(str(c).strip().upper() in {"TR", "TUR", "792"} for c in chips):
+                return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_chip_holds.country_code")
         for chip in chips:
             have = normalize_text(chip)
             if have == wanted:
