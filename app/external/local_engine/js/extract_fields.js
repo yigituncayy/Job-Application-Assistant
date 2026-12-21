@@ -3095,9 +3095,39 @@
                 }
                 return null;
               };
+              // A CLOSED CHECKBOX DROPDOWN IS STILL A QUESTION. Sii's required
+              // "Office location" is an <a> trigger over a display:none panel of
+              // name=location_code boxes: never read, the coverage said clean
+              // and Apply was pressed into "Option was not selected" until the
+              // job looped (2026-12-20/21). The rows' label.click() works with
+              // the panel shut, so the box is listed as it stands.
+              const inClosedDropdown = checkbox => {
+                if (!checkbox.matches?.('input[type="checkbox"]') || !checkbox.name) return false;
+                for (let up = checkbox.parentElement, d = 0; up && d < 9; up = up.parentElement, d += 1) {
+                  if (up.matches('form,body,main')) return false;
+                  // The panel itself (…dropdown__scrollableOptions) is hidden;
+                  // the box that holds it and its trigger is the one drawn.
+                  if (!/dropdown/i.test(String(up.className || '')) || !rawVisible(up)) continue;
+                  if (!visible(up)) return false;
+                  const peers = [...up.querySelectorAll('input[type="checkbox"]')]
+                    .filter(c => c.name === checkbox.name);
+                  if (peers.length < 2 || peers.some(c => rawVisible(c))) return false;
+                  const drawn = [...up.querySelectorAll('a,button,[role="button"]')]
+                    .some(t => rawVisible(t) && !t.contains(checkbox) && !t.closest('label'));
+                  // The outermost dropdown box holds the label too
+                  // (…filter-dropdown > label + …filter-dropdown__main).
+                  let box = up;
+                  while (box.parentElement && /dropdown/i.test(String(box.parentElement.className || ''))
+                    && !box.parentElement.matches('form,body,main')) box = box.parentElement;
+                  if (drawn) closedDropdownBox.set(checkbox, box);
+                  return drawn;
+                }
+                return false;
+              };
+              const closedDropdownBox = new Map();
               for (const checkbox of document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')) {
                 if (mirrorsNativeControl(checkbox)) continue;
-                if (!choiceVisible(checkbox)) continue;
+                if (!choiceVisible(checkbox) && !inClosedDropdown(checkbox)) continue;
                 const explicitGroup = explicitGroupFor(checkbox);
                 const candidate = explicitGroup ? null : mirrorOf.get(checkbox);
                 const mirror = candidate && trueMirror(candidate) ? candidate : null;
@@ -3125,6 +3155,7 @@
                 if (!checkboxGroups.has(identity)) {
                   checkboxGroups.set(identity, {
                     container: explicitGroup || (mirror && fieldContainer(mirror))
+                      || closedDropdownBox.get(checkbox)
                       || (typeof identity === 'object' ? identity : null) || fieldContainer(checkbox),
                     controls: [],
                     question: mirror ? usableLabelText(clean(mirror.labels?.[0]?.innerText || '')) : '',
