@@ -1116,6 +1116,15 @@ class RepeatRowsMixin(FormEngineConstants):
                 (o for o in options if re.search(kind_rx, str(o), re.I)),
                 key=lambda o: (not re.search(time_rx, str(o), re.I), len(str(o))),
             )
+            if not ranked and intern:
+                # NO INTERN ROW: AN INTERNSHIP IS TEMPORARY WORK. Government of
+                # Alberta (SuccessFactors) lists permanent / temporary / casual
+                # only; the Contoso row stopped the job as "sensitive".
+                ranked = sorted(
+                    (o for o in options if re.search(r"temporar|fixed[- ]?term|befrist|tempor|contract", str(o), re.I)),
+                    key=lambda o: (not re.search(r"temporar|fixed[- ]?term|befrist", str(o), re.I),
+                                   not re.search(time_rx, str(o), re.I), len(str(o))),
+                )
             return ("answer", ranked[0]) if ranked else None
         if role == "is_current":
             current = bool(record.get("is_current"))
