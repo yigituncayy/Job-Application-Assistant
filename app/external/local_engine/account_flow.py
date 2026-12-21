@@ -3184,8 +3184,28 @@ class AccountFlowManager:
         hosts = self._portal_hosts()
         requested_at = time.time()
         try:
+            try:
+                forgot_href = str(forgot.evaluate(
+                    "e => { const a = e.closest('a[href]'); return a ? a.href : '' }"
+                ) or "")
+            except Exception:  # noqa: BLE001
+                forgot_href = ""
+            before = str(self.page.url or "")
             self._press_workday_aware(forgot)
             self.page.wait_for_timeout(2_500)
+            # SuccessFactors' sign-in dialog swallows the click on its own
+            # "Forgot your password?" link (KUKA, 2026-12-21): the page stays,
+            # the e-mail went into the dialog and no Submit existed. The link's
+            # address is the reset page.
+            if (forgot_href.startswith("http") and str(self.page.url or "") == before
+                    and forgot_href.split("#")[0] != before.split("#")[0]):
+                try:
+                    still = forgot.is_visible(timeout=500)
+                except Exception:  # noqa: BLE001
+                    still = False
+                if still:
+                    self.page.goto(forgot_href, wait_until="domcontentloaded", timeout=30_000)
+                    self.page.wait_for_timeout(2_000)
             self._fill_first(self.EMAIL_INPUTS, email)
             send = find_clickable(self.page, (
                 r"reset\s+password", r"send(?:\s+(?:reset|link|email|e-mail))?", r"submit", r"continue",
