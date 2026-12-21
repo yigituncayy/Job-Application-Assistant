@@ -933,7 +933,40 @@ class FileUploadMixin(FormEngineConstants):
                 return
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_set_files_through_trigger")
+            # THE TRIGGER MAY OPEN A MENU, NOT THE CHOOSER. Michael Page
+            # (Drupal managed_file): "Upload CV" unfolds "Browse"; a file set
+            # on the input stayed in its FileList, fids stayed empty and Next
+            # answered "Upload CV" three times (2026-12-20). The menu's own
+            # Browse row opens the chooser the page handles.
+            try:
+                if target.evaluate(self._BROWSE_ROW_JS):
+                    browse = self._scope.locator('[data-eaa-browse-row="1"]').first
+                    with self.page.expect_file_chooser(timeout=5_000) as chooser:
+                        browse.click(timeout=3_000)
+                    chooser.value.set_files(str(path))
+                    self._await_named_file(path)
+                    print("      [UPLOAD] menünün Browse satırı ile yüklendi")
+                    return
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_set_files_through_trigger.browse")
         target.set_input_files(str(path), timeout=2200)
+
+    _BROWSE_ROW_JS = r"""
+    el => {
+      document.querySelectorAll('[data-eaa-browse-row]').forEach(n => n.removeAttribute('data-eaa-browse-row'));
+      const rx = /^(browse|browse files?|choose (a )?file|select (a )?file|from (my )?(computer|device)|my (computer|device)|upload from (computer|device))$/i;
+      let box = el.parentElement;
+      for (let d = 0; box && d < 5; d++, box = box.parentElement) {
+        if (box.querySelectorAll('input[type=file]').length > 1) break;
+        const row = [...box.querySelectorAll('a,button,[role=button],[role=menuitem],li')].find(b => {
+          const r = b.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && rx.test(String(b.innerText || b.getAttribute('aria-label') || '').trim());
+        });
+        if (row) { row.setAttribute('data-eaa-browse-row', '1'); return true; }
+      }
+      return false;
+    }
+    """
 
     def _await_named_file(self, path, budget_s: float = 2.5) -> None:
         """Until the page names the file it was handed (a flat 2.5 s before)."""
