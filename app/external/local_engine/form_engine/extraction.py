@@ -1521,6 +1521,13 @@ class FieldExtractionMixin(FormEngineConstants):
             # Global Talent Community ... Yes/No*" was sieved out, and Save
             # and Continue was pressed three times into it).
             and (field.required or not self._JOB_PAGE_WIDGET_RX.search(str(field.label or "")))
+            # A JOB-ALERT CARD BESIDE THE APPLICATION. Ben Machine (PrevueAPS):
+            # Refer.io's "Sign Up For Job Alerts!" name/email/postcode/terms
+            # were filled while the application's own email step stayed empty
+            # (2026-12-20).
+            and (field.required or not re.search(
+                r"(?i)\b(?:sign up for|subscribe to|get|receive) (?:our |new )?job alerts?\b|\bsend me jobs\b",
+                str(getattr(field, "context_text", "") or "")[:400]))
             # Avature's hidden template row ("42346-7-sample"): Siemens'
             # "Is current study?" blocked Next in three jobs (2026-10-31).
             and not re.search(r"[-_]sample$", str(field.dom_id or ""))
