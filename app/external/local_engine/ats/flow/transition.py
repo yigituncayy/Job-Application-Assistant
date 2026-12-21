@@ -150,7 +150,19 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     # (2026-11-12).
     if submit_like and not answer_bearing_before and not wrote_this_job:
         submit_like = False
-    if hard_submit and not run.form_started and wrote_this_job:
+    # A START BOX OF NAME + EMAIL UNDER AN "APPLY NOW" IS THE ENTRY. Workwolf
+    # (Lynn Rodens): "Start Application" = First name / Last name / Email +
+    # "Apply now!"; the rescued contact values were not receipts, so the
+    # press was refused as a submit before the form and the job dropped
+    # (2026-12-20).
+    contact_start = bool(apply_like and run.substantive_before) and all(
+        re.search(r"(?i)\b(?:first|last|given|family|full|sur)?\s*name\b|e-?mail|phone|mobile",
+                  str(getattr(field, "label", "") or ""))
+        for field in run.substantive_before
+    )
+    if hard_submit and not run.form_started and contact_start:
+        submit_like = False
+    elif hard_submit and not run.form_started and wrote_this_job:
         submit_like = True
     elif hard_submit and not run.form_started:
         raise ManualCheckpoint(
