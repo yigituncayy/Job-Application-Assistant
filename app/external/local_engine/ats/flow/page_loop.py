@@ -98,6 +98,14 @@ def page_state(adapter: Any) -> str:
                 raw += f"\n{frame.url}|{inner.get('n')}|{inner.get('values')}|{inner.get('errors')}"
     except Exception as _obs_exc:  # noqa: BLE001 - the top page still speaks
         obs.swallowed(_obs_exc, "page_loop.frames")
+    # NEW ANSWERS ARE PROGRESS. UCalgary's Talemetry dialog read the same at
+    # every step opening (its contents load after the read) and the job was
+    # handed to the page agent as "same page 4 times" while each step wrote
+    # new answers (2026-12-21). A real loop rewrites the same ones.
+    try:
+        raw += f"\nanswered={len(dict(getattr(getattr(adapter, 'form', None), '_completed_operations', {}) or {}))}"
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "page_loop.answered")
     return hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()[:16]
 
 
