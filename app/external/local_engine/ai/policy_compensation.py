@@ -225,6 +225,21 @@ def resolve(
                     "currency":currency, "period":period,
                     "short_reason":"country-local low salary band policy",
                 }
+            # AN OPTION THAT OPENS AN AMOUNT BOX is the way to the figure. The
+            # Ninth Seat: "Enter an amount" / "I'm flexible"; the model chose
+            # flexible and no amount was given (2026-12-21).
+            amount_row = next((str(o) for o in options if re.search(
+                r"(?i)\b(?:enter|specify|state|type|give|provide)\b.{0,20}\b(?:an? )?(?:amount|figure|number|salary|value)\b"
+                r"|^\s*(?:other|specific|custom) (?:amount|figure|value)\s*$|\bi have a (?:specific )?(?:amount|figure|number)\b",
+                str(o))), None)
+            if amount_row:
+                return {
+                    "status":"planned", "intent":intent, "action":"select_option",
+                    "value":amount_row, "confidence":0.98,
+                    "grounding_keys":[f"low_salary_policy.{country or 'europe_default'}"],
+                    "salary_country":country or "europe_default",
+                    "short_reason":"the amount box carries the country figure",
+                }
             return None
         q = normalize_text(question)
         currency_requested = any(token in q for token in (
