@@ -1134,6 +1134,16 @@ _DEGREE_SUBJECT_WORDS = frozenset({
     "commerce", "computer", "information", "nursing", "music", "architecture", "public",
 })
 
+#: Words that make a degree row a DIFFERENT field's degree when the record
+#: does not hold them.
+_DEGREE_DISCIPLINE_WORDS = frozenset({
+    "civil", "mechanical", "electrical", "electronic", "electronics", "chemical", "chemistry",
+    "industrial", "aerospace", "biomedical", "environmental", "petroleum", "mining", "marine",
+    "business", "administration", "commerce", "accounting", "finance", "economics", "arts",
+    "fine", "law", "laws", "nursing", "medicine", "pharmacy", "music", "architecture",
+    "education", "psychology", "biology", "physics", "mathematics", "agriculture",
+})
+
 
 def _option_degree_level(option: str) -> int | None:
     """The highest level an option CLAIMS, or None if it names no degree.
@@ -1277,7 +1287,11 @@ def degree_option(
         # A bare "B.S." names science as surely as "Bachelor of Science" does.
         words |= {"bs": {"science"}, "bsc": {"science"}, "basc": {"science"}, "beng": {"engineering"},
                   }.get("".join(_degree_tokens(value)), set())
-        return len((words - {"of", "in", "and"}) & blob)
+        # A ROW NAMING ANOTHER DISCIPLINE IS ANOTHER DEGREE. Hill (Oracle):
+        # "Bachelor of Civil Engineering" shared "engineering" with a Computer
+        # Engineering record and won over the generic bachelor row (2026-12-21).
+        named = set(re.findall(r"[a-z]+", normalize_text(value))) & _DEGREE_DISCIPLINE_WORDS
+        return len((words - {"of", "in", "and"}) & blob) - 2 * len(named - blob)
 
     best, best_level, best_fit = "", 0, -1
     for value in values:
