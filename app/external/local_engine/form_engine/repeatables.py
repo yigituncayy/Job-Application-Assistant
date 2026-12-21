@@ -1001,7 +1001,11 @@ class RepeatableSectionMixin(FormEngineConstants):
       for (const tile of tiles) {
         const text = (tile.innerText || '').replace(/\s+/g, ' ').trim();
         if (!text || text.length > 400) continue;
-        const empty = /\b(unnamed|untitled)\b/i.test(text) && /no date provided/i.test(text);
+        // ...or a nameless card the site itself flags: Citco's leftover
+        // "Unnamed License / Fields to fix: 1" was opened and "fixed" with a
+        // made-up value on every pass until the job looped (2026-12-21).
+        const empty = /\b(unnamed|untitled)\b/i.test(text)
+          && /no date provided|fields? to fix|champs? à corriger|zu korrigieren/i.test(text);
         const key = text.toLowerCase();
         if (empty || seen.has(key)) {
           tile.setAttribute('data-eaa-dup-tile', '1');
