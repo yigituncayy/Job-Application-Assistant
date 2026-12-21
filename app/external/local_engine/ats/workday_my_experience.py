@@ -104,9 +104,20 @@ def _science_bachelor_row(rows) -> str:
     if short:
         return short
     for r in rows:
-        if "bachelor" in r.casefold() or "baccalaur" in r.casefold():
+        # A BACCALAUREATE IS A BACHELOR ONLY AS A DEGREE: "Vocational
+        # Baccalaureate" (Fastweb+Vodafone) and the French/International
+        # baccalauréat are school-leaving exams -- the degree was filed as one.
+        low = r.casefold()
+        if re.search(r"vocational|international|high ?school|secondary|professionnel|technolog", low) \
+                and "bachelor" not in low:
+            continue
+        if "bachelor" in low or ("baccalaur" in low and "degree" in low):
             if not re.search(r"\barts?\b|\(ba\)|\bfine\b", r, re.I) or re.search(r"science|engineer", r, re.I):
                 return r
+    local = next((r for r in rows if re.search(
+        r"\blaurea(?! *(?:magistrale|specialistica))\b|\blisans\b(?! *[üu]st[üu])|\blicenciatura\b|\bgrado\b|^\s*licence\b", r, re.I)), "")
+    if local:
+        return local
     return next((r for r in rows if re.match(r"\s*undergraduate (?:degree|diploma)\b(?!.*\bsome\b)", r, re.I)), "")
 
 
