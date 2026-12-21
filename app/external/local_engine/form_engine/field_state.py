@@ -82,6 +82,16 @@ class FieldStateMixin(FormEngineConstants):
         if cur_d and exp_d and exp_d[2] == 1 and cur_d[:2] == exp_d[:2]:
             return True
 
+        # A NORTH-AMERICAN PHONE MASK IN A PLAIN TEXT BOX. fxinnovation
+        # (Ateko) shows "5301234566" as "(530) 123-4567" and takes nothing
+        # longer; read as a failed write, every retry cut a "+90" (2026-12-20).
+        if field.kind == "text" and re.fullmatch(r"\(\d{3}\) \d{3}-\d{4}", current):
+            want = re.sub(r"\D", "", expected)
+            if want.startswith("90") and len(want) == 12:
+                want = want[2:]
+            if want.lstrip("0") == re.sub(r"\D", "", current):
+                return True
+
         # A NUMBER MASK KEEPS THE FIGURE. Workable's salary box turns "3650
         # EUR gross per month" into "3,650"; read as a failed write, FP
         # Markets looped on it (2026-11-21). The box holding exactly the
