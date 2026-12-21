@@ -958,6 +958,13 @@ class AnswerSelectionMixin(FormEngineConstants):
         except Exception:  # noqa: BLE001 - a lock must never block the pass
             pass
 
+        # AN OPTIONAL "LANGUAGE VARIANTS" BOX IS LEFT AS IT IS. SuccessFactors
+        # (Government of Alberta): the empty optional sub-list under each
+        # language row got "English||German" from the model, no row matched,
+        # and the add loop ran until the loop breaker (2026-12-21).
+        if not field.required and re.search(r"(?i)\bvariants?\b", str(field.label or "")):
+            return False
+
         # A same-session receipt is only an expected value, never acceptance
         # proof. Re-check every completed operation against the exact live
         # control. This also prevents a stale extractor snapshot from refilling
