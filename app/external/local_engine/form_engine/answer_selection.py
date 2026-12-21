@@ -1661,10 +1661,8 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     return None
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "certification.cancel_editor")
-            # A plain required BOX naming one is answered truthfully: he holds none.
-            if field.kind == "text" and not re.search(
-                    r"(?i)\boptional\b|add (?:a |another )?(?:licen|certif)", str(getattr(field, "context_text", "") or "")):
-                return AnswerDecision(field, "None", {"source": "PROFILE_RECORD", "intent": "CERTIFICATION"}, False)
+            # No "None" is typed: inside Oracle's add-certificate editor it was
+            # saved as a certificate named "None" (Citco, 2026-12-21).
             raise ManualCheckpoint(
                 f"Sertifika kaydı yok, zorunlu alan: {label_text}", code="record_missing", recoverable=True,
             )
