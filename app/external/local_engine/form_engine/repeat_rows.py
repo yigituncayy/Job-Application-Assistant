@@ -250,6 +250,12 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
             "employment status", "beschaftigungsart", "anstellungsart", "vertragsart",
             "type de contrat", "tipo de contrato", "tipo de empleo", "calisma sekli", "istihdam turu",
         ),
+        # The row's line of work, not its title: Government of Alberta (SF)
+        # "Function" got "Communications" for an IT support row (2026-12-21).
+        "job_function": _words(
+            "function", "job function", "job category", "job family", "field of work",
+            "area of work", "occupation category", "industry", "sector", "branche",
+        ),
         "company": _words(
             "employer", "company", "arbeitgeber", "firma", "unternehmen", "organisation",
             "organization", "werkgever", "bedrijf", "empresa", "entreprise", "employeur",
@@ -1125,6 +1131,21 @@ class RepeatRowsMixin(FormEngineConstants):
                     key=lambda o: (not re.search(r"temporar|fixed[- ]?term|befrist", str(o), re.I),
                                    not re.search(time_rx, str(o), re.I), len(str(o))),
                 )
+            return ("answer", ranked[0]) if ranked else None
+        if role == "job_function":
+            # Every role in the record is IT work; the list's IT row says so.
+            options = list(field.options or [])
+            if not options and not observe_only:
+                try:
+                    options = list(self._agent_prepare_field(field).options or [])
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_repeat_row_answer.job_function")
+            ranked = sorted(
+                (o for o in options if re.search(
+                    r"information (?:and |& )?(?:communications? )?technolog|\binformation technology\b|\bICT\b|\bIT\b|"
+                    r"technology|computer|informatik|software|telecommunication", str(o), re.I)),
+                key=lambda o: (not re.search(r"information", str(o), re.I), len(str(o))),
+            )
             return ("answer", ranked[0]) if ranked else None
         if role == "is_current":
             current = bool(record.get("is_current"))
