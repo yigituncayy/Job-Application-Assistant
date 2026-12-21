@@ -2629,16 +2629,20 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # Compugen's text box under "How did you hear: LinkedIn" got "a LinkedIn
     # post from a recruiter" from the model (2026-12-21): nobody posted it.
     # Nordea's "Other sources" got "...a former colleague recommended I apply".
-    if chosen is None and field.kind in {"text", "textarea"} and re.fullmatch(
-        r"(?i)\W*(?:please )?(?:provide (?:more )?details?|details?|specify|please specify|if other,? (?:please )?specify|source details?|other sources?)\W*(?:required)?\W*",
+    # SF Alberta: "Please provide further information (e.g. name of
+    # publication or job board)" sat two questions below "How did you hear:
+    # LinkedIn" and got "the Government of Alberta careers website".
+    if chosen is None and field.kind in {"text", "textarea"} and (re.fullmatch(
+        r"(?i)\W*(?:please )?(?:provide (?:more |further |additional )?(?:details?|information)|details?|specify|please specify|if other,? (?:please )?specify|source details?|other sources?)\W*(?:required)?\W*",
         str(field.label or ""),
-    ):
+    ) or re.search(r"(?i)name of (?:the )?(?:publication|job board|website)|which job board", str(field.label or ""))):
         ids = [item.fingerprint for item in fields]
         at = ids.index(field.fingerprint) if field.fingerprint in ids else -1
-        prev = fields[at - 1] if at > 0 else None
+        source_rx = r"(?i)hear about|how did you (?:find|learn|hear)|source|where did you (?:see|find)"
+        prev = next((fields[i] for i in range(at - 1, max(-1, at - 6), -1)
+                     if at > 0 and re.search(source_rx, str(fields[i].label or ""))), None)
         source = str(getattr(prev, "value", "") or "").strip() if prev is not None else ""
-        if source and re.search(r"(?i)hear about|how did you (?:find|learn|hear)|source|where did you (?:see|find)",
-                                str(prev.label or "")):
+        if source and prev is not None:
             chosen = (field, f"{source} job posting" if not re.search(r"(?i)posting|advert|ad\b", source) else source)
             chosen_meta = {"source": "SOURCE_DETAIL", "intent": "SOURCE_DETAIL"}
             print(f"      [SOURCE] {str(field.label or '')[:60]}: {chosen[1]}")
