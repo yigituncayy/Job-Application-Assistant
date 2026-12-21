@@ -32,6 +32,10 @@ _ROOT = Path(__file__).resolve().parents[2]
 
 #: Topic words too generic to prove experience with the thing asked about.
 _GENERIC = {
+    # Words a question uses about itself, not a technology: "(e.g., studies, student team or
+    # project)" made "robotics, drones, aviation" Yes (Alpine Eagle, 2026-12-21).
+    "academic", "ausbildung", "studies", "studium", "thesis", "university", "universite", "okul",
+    "ders", "egitim", "mezun", "bitirme", "software", "vendor", "upgrade", "sync", "filename", "tender",
     "access", "account", "achievement", "api", "architecture", "audit", "automation", "billing",
     "branch", "capacity", "certificate", "cli", "cloud", "cluster", "configuration", "connectivity",
     "contract", "cost", "customer", "database", "databases", "degree", "deployment", "design",
