@@ -2577,8 +2577,9 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # THE SOURCE'S "PLEASE PROVIDE DETAILS" BOX IS THE SOURCE, NOT A STORY.
     # Compugen's text box under "How did you hear: LinkedIn" got "a LinkedIn
     # post from a recruiter" from the model (2026-12-21): nobody posted it.
+    # Nordea's "Other sources" got "...a former colleague recommended I apply".
     if chosen is None and field.kind in {"text", "textarea"} and re.fullmatch(
-        r"(?i)\W*(?:please )?(?:provide (?:more )?details?|details?|specify|please specify|if other,? (?:please )?specify|source details?)\W*(?:required)?\W*",
+        r"(?i)\W*(?:please )?(?:provide (?:more )?details?|details?|specify|please specify|if other,? (?:please )?specify|source details?|other sources?)\W*(?:required)?\W*",
         str(field.label or ""),
     ):
         ids = [item.fingerprint for item in fields]
