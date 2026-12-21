@@ -186,6 +186,15 @@ def _engine_answer_stands(form: Any, detected: Any, new: str) -> str:
             return ""
         if str(getattr(detected, "error", "") or "").strip() or not getattr(detected, "valid", True):
             return ""
+        # A LIMIT THE SITE STATED IS A COMPLAINT. Taleo lists "exceeds the
+        # maximum length allowed (25)" at the top of the page, not on the box;
+        # the 300-character answer "stood" and Cognizant looped (2026-12-20).
+        try:
+            limit = int(form._written_length_limit(detected) or 0)
+        except Exception:  # noqa: BLE001
+            limit = 0
+        if limit and len(given) > limit >= len(str(new or "")):
+            return ""
         return given if form._operation_already_accepted(detected) else ""
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "page_agent.engine_answer_gate")

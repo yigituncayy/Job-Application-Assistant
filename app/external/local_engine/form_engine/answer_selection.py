@@ -1297,6 +1297,25 @@ def not_a_question(field: DetectedField) -> bool:
     )
 
 
+def _parent_answer(engine: FormEngine, field: DetectedField, fields: list[DetectedField]) -> str:
+    """The answer the engine gave the nearest choice question above this box."""
+    try:
+        index = next(i for i, f in enumerate(fields) if f.key == field.key)
+    except StopIteration:
+        return ""
+    done = dict(getattr(engine, "_completed_operations", {}) or {})
+    for prior in reversed(fields[:index]):
+        if prior.kind in {"text", "textarea"}:
+            continue
+        if prior.kind in {"select", "radio", "combobox"}:
+            try:
+                return str(done.get(engine._operation_key(prior)) or "")
+            except Exception:  # noqa: BLE001
+                return ""
+        break
+    return ""
+
+
 def choose_answer(engine: FormEngine, field: DetectedField,
                   fields: list[DetectedField], ignored_optional: set[str]) -> AnswerDecision | None:
     """None means re-observe; deliberate skips update the pass's ignored set.
@@ -1318,6 +1337,17 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         _skip(ignored_optional, field, "is ilani karti / is arama kutusu")
         print(f"      [JOB-CARD] {str(field.label or '')[:60]}: soru değil, dokunulmadı")
         return None
+
+    # "ENTER N/A IF NOT APPLICABLE" UNDER A "NO" IS N/A. Cognizant (Taleo):
+    # "Have you been employed by any government agency...?" No, then "2. What
+    # was your role? (enter N/A, if not applicable)" got a 300-character
+    # NORTHWIND story; the 25-character box looped the job (2026-12-20).
+    if field.kind in {"text", "textarea"} and re.search(
+            r"(?i)\bn/?a\b[^.]{0,12}\bif (?:it is |this is )?not applicable\b", str(field.label or "")):
+        parent = _parent_answer(engine, field, fields)
+        if parent and re.match(r"(?i)\s*(?:no|none|not applicable|n/?a)\b", parent):
+            print(f"      [N/A] {str(field.label or '')[:60]}: üst soru '{parent[:20]}' -> N/A")
+            return AnswerDecision(field, "N/A", {"source": "POLICY", "intent": "NOT_APPLICABLE"}, False)
 
     # THE DETAILS OF A PERMIT HE DOES NOT HOLD ARE NOT ASKED OF HIM. DKV's
     # optional "Validity of the work permit until (non-EU citizen only)" got
