@@ -2833,7 +2833,12 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # GPA IS GIVEN ONLY WHEN THE FORM DEMANDS IT (user, 2026-10-20: "gpa
     # sadece zorunluysa 2.8", on a 4.0 scale). Optional boxes stay empty; a
     # box on another scale (out of 5, 10, 100) is not converted.
-    if chosen is None and field.kind not in {"checkbox", "radio"} and re.search(r"(?i)\bgpa\b|grade point average|cumulative grade|\bgrade (?:obtained|achieved|awarded)\b", str(field.label or "")):
+    if chosen is None and field.kind not in {"checkbox", "radio"} and re.search(
+        # Oracle's "Average Grade" took a model's invented "3.5. My university
+        # uses a 4.0 scale..." (Fortinet, 2026-12-21).
+        r"(?i)\bgpa\b|grade point average|cumulative grade|\bgrade (?:obtained|achieved|awarded)\b"
+        r"|\b(?:average|overall|final|mean) (?:grade|mark|score)s?\b|\bgrade average\b|\bnotendurchschnitt\b|\bnot ortalamas",
+        str(field.label or "")):
         scale_other = re.search(r"(?i)out of (?:5|10|100)|/\s*(?:5|10|100)\b|\b(?:5|10|100)[- ]point", str(field.label or ""))
         # A DEGREE EDITOR'S GPA GATES THE DEGREE: Bending Spoons keeps "Add
         # degree" disabled until it is given, so it is required in effect.
