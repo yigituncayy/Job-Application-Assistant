@@ -1083,7 +1083,11 @@ class DropdownMixin(FormEngineConstants):
                   // live, the right row was "clicked" and the box stayed
                   // EMPTY, so every strategy after it typed spellings at a
                   // list that had already been offered the answer.
-                  document.querySelectorAll('[data-eaa-option-target]')
+                  // Through shadow roots: a mark left on the previous widget's
+                  // row (SmartRecruiters spl rows sit in shadow DOM) was
+                  // .first and got the click -- each list's answer toggled
+                  // the previous list's chip off (Kanz, 2026-12-21).
+                  NS.deepQueryAll('[data-eaa-option-target]')
                     .forEach(el=>el.removeAttribute('data-eaa-option-target'));
                   picked.setAttribute('data-eaa-option-target','1');
                   try{ picked.scrollIntoView({block:'nearest'}); }catch(_){}
