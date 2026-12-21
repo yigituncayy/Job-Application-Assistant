@@ -357,6 +357,33 @@ def _held_languages_only(engine: FormEngine, field: DetectedField, answer: str) 
     return "||".join(keep)
 
 
+_REMOTE_ONLY_RX = re.compile(
+    r"(?i)(?=.*\b(?:only|exclusively|strictly|nur|uniquement|solo|solamente)\b)(?=.*\b(?:remote(?:ly)?|from home|telework\w*|home.?office)\b)"
+)
+_MODE_RX = re.compile(r"(?i)hybrid|on.?site|office|in.?person|relocat|flexib|presencial|vor ort")
+
+
+def _without_remote_only(field: DetectedField, answer: str) -> str:
+    """He relocates and works hybrid or on site: "only remote" is never his.
+
+    The model added "I would only work remotely" beside "My current country of
+    residence" on a SmartRecruiters "Where are you allowed to work?" list
+    (Kanz, 2026-12-21). A list answer drops the row; a single answer moves to
+    the list's hybrid/on-site row, or is left unanswered when there is none.
+    """
+    if str(field.kind or "") not in {"select", "combobox", "radio", "radio_group", "checkbox_group"}:
+        return answer
+    parts = [p.strip() for p in str(answer or "").split("||") if p.strip()]
+    if not any(len(p) <= 120 and _REMOTE_ONLY_RX.search(p) for p in parts):
+        return answer
+    keep = [p for p in parts if not _REMOTE_ONLY_RX.search(p)]
+    if keep:
+        return "||".join(keep)
+    alt = next((str(o) for o in (field.options or [])
+                if _MODE_RX.search(str(o)) and not _REMOTE_ONLY_RX.search(str(o))), "")
+    return alt
+
+
 def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) -> str:
     """Name the untrue statement this answer would make, or "".
 
@@ -3207,6 +3234,13 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             _skip(ignored_optional, selected_field, "kayıtta olmayan dil")
             return None
         answer = honest_languages
+    narrowed = _without_remote_only(selected_field, str(answer))
+    if narrowed != str(answer):
+        print(f"      [TRUTH-GUARD] {str(selected_field.label or '')[:60]}: yalnız-remote satırı seçilmez "
+              f"({str(answer)[:50]!r} -> {narrowed[:50]!r})")
+        if not narrowed:
+            return None
+        answer = narrowed
     untrue = _false_legal_claim(engine, selected_field, str(answer)) or _foreign_pay_quote(
         engine, selected_field, str(answer)
     )
