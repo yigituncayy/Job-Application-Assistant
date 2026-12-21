@@ -404,6 +404,17 @@ class FieldWriterMixin(FormEngineConstants):
                 if own and quoted.strip().casefold() == own:
                     limit = int(number)
                     break
+            # SuccessFactors: "... below. Please provide further information
+            # (e.g. name of publication or job board): has a max length of 100."
+            # (SF Alberta, 2026-12-21: the 130-character answer "stood").
+            if not limit and own:
+                for named, number in re.findall(
+                    r"([^\n]{1,200}?)\s*has a max(?:imum)? length of\s*(\d{1,5})", body, re.I,
+                ):
+                    named = re.sub(r"[\s.*:]+$", "", named).strip().casefold()
+                    if named.endswith(own):
+                        limit = int(number)
+                        break
         if limit:
             memory[name] = limit
             return limit
