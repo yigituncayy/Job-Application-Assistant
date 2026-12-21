@@ -827,7 +827,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "PASSPORT"
     if has("driver license", "driver's license", "drivers license", "drivers licence", "driver's licence", "g license", "g licence", "g2 license", "class 5 licen", "class 5 driver", "driver licence", "driving licence", "driving license", "driving permit", "fuhrerschein", "führerschein", "rijbewijs", "ehliyet"):
         return "DRIVER_LICENSE"
-    if has("remote work", "work remotely", "hybrid work", "on-site", "on site", "onsite", "present on site", "be present on site", "work from office", "days per week in our office", "office days", "five days a week"):
+    if not re.search(r"\b(?:person|someone|anyone|relative|family member)\b[^?]{0,60}\b(?:employed|works? (?:for|at)|working (?:for|at))\b", own) and has("remote work", "work remotely", "hybrid work", "on-site", "on site", "onsite", "present on site", "be present on site", "work from office", "days per week in our office", "office days", "five days a week"):
         return "WORK_MODE"
     if has(
         "years of experience", "years experience", "how many years",

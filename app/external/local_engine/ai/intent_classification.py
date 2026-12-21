@@ -53,6 +53,12 @@ from .semantic_base import (
 )
 
 
+def _about_someone_elses_job(text: str) -> bool:
+    """\"Do you share a remote workspace with a PERSON EMPLOYED BY a competitor\" is a
+    conflict disclosure, not work mode (BNP answered \"Yes\", 2026-12-21)."""
+    return bool(re.search(r"\b(?:person|someone|anyone|relative|family member)\b[^?]{0,60}\b(?:employed|works? (?:for|at)|working (?:for|at))\b", str(text or "").lower()))
+
+
 def classify_intent(
     label: str,
     context: str = "",
@@ -1264,7 +1270,7 @@ def _classify_intent(
     )):
         return "DRIVER_LICENSE"
 
-    if _contains_any(text, (
+    if not _about_someone_elses_job(text) and _contains_any(text, (
         "remote work", "work remotely", "hybrid work", "on-site", "on site", "onsite",
         "present on site", "be present on site", "work from office", "days per week in our office", "office days", "five days a week",
         # EOS: "We have a min. 60% office attendance rate per month. Does that
