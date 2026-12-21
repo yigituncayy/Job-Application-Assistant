@@ -236,6 +236,11 @@ def _score(row: dict[str, Any]) -> int:
         score += 8
     if row.get("onscreen"):
         score += 5
+    # Oracle's "Welcome Back" screen lies over the posting: its "USE PROFILE
+    # FROM <date>" is the way on, the posting's APPLY NOW below it restarts
+    # the same screen (Lapp, 2026-12-21).
+    if re.match(r"(?i)\s*use (?:my )?profile\b", text):
+        score += 40
     return score
 
 

@@ -211,6 +211,10 @@ APPLY_ENTRY_WORDS: tuple[str, ...] = (
     "apply as guest", "continue application", "continue as guest",
     # TÜV Rheinland: "Apply now" opens "Register and apply / Direct application".
     "direct application", "direktbewerbung",
+    # Oracle's returning candidate: "Welcome Back ... USE PROFILE FROM
+    # 12/11/2026." is the only way on; the engine pressed the posting's
+    # APPLY NOW again and looped (Lapp, 2026-12-21). The date is stripped.
+    "use profile from", "use my profile", "use profile",
     # A saved draft resumes here; SuccessFactors' "My Applications" offers
     # "Continue Applying" beside a read-only "View Applications" whose Next is
     # disabled (K2/Kuok stood still on it, 2026-11-25).
@@ -974,6 +978,7 @@ def is_apply_entry(label: str) -> bool:
     # A NEW TAB)" was no entry word, and the job was dropped as having none.
     probe = re.sub(r"\s*\((?:opens?|öffnet|ouvre|abre|se abre|apre)\b[^)]*\)\s*$", "", probe)
     probe = probe.strip(" .!→>»")
+    probe = re.sub(r"\s+\d{1,4}[./-]\d{1,2}[./-]\d{1,4}\.?$", "", probe)
     if not probe:
         return False
     if is_third_party_apply(probe):
