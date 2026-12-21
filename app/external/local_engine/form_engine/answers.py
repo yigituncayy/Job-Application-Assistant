@@ -287,7 +287,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         # written -- and some portals reject the ğ. The applicant's rule:
         # the program always types the name itself.
         if field.kind in {"text", ""} and self._semantic_profile_kind(field) in {
-            "first_name", "last_name", "full_name",
+            "first_name", "last_name", "full_name", "full_name_last_first",
         }:
             wanted = str(self._deterministic_profile_answer(field) or "")
             shown = re.sub(r"\s+", " ", str(field.value or "")).strip()
@@ -1246,7 +1246,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         # The employer's phone is not the applicant's phone.
         if semantic in {
             "phone", "email", "website", "linkedin_url", "street_address", "city",
-            "state", "postal_code", "full_name", "first_name", "last_name",
+            "state", "postal_code", "full_name", "full_name_last_first", "first_name", "last_name",
         } and FormEngineConstants._OTHER_OWNER_RX.search(normalize_text(str(field.label or ""))):
             return ""
         kind = str(getattr(field, "kind", "") or "").casefold()
@@ -1464,6 +1464,10 @@ class AnswerSelectionMixin(FormEngineConstants):
         ):
             return "date_of_birth"
 
+        # A BOX THAT SPELLS OUT "Last Name, First Name" wants both, in that
+        # order. Hill (Oracle) got the first name alone (2026-12-21).
+        if re.search(r"(^|\b)(?:last name|surname|family name)\s*,?\s*(?:preferred )?(?:first name|given name)(\b|$)", label):
+            return "full_name_last_first"
         # ONE BOX THAT ASKS FOR BOTH IS THE FULL NAME. Ashby's "First and Last
         # name." matched "last name" and got "Tuncay" alone.
         if re.search(
@@ -1723,6 +1727,7 @@ class AnswerSelectionMixin(FormEngineConstants):
             "first_name": first,
             "last_name": last,
             "full_name": full,
+            "full_name_last_first": ", ".join(x for x in (last, first) if x),
             "email": str(personal.get("email") or "").strip(),
             "phone": phone,
             "phone_area_code": (lambda d: (d[2:] if d.startswith("90") and len(d) == 12 else d.lstrip("0"))[:3])(
@@ -1840,7 +1845,7 @@ class AnswerSelectionMixin(FormEngineConstants):
             return bool(re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value))
         if semantic == "phone":
             return len(re.sub(r"\D+", "", value)) >= 9
-        if semantic in {"first_name", "last_name", "full_name", "middle_name", "preferred_name"}:
+        if semantic in {"first_name", "last_name", "full_name", "full_name_last_first", "middle_name", "preferred_name"}:
             return len(value) <= 110 and "@" not in value and "\n" not in value and not any(x in low for x in paragraph_markers)
         if semantic == "social_profile":
             # A handle or its URL -- never another network's profile.
