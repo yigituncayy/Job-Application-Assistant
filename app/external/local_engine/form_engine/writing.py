@@ -1171,7 +1171,7 @@ class FieldWriterMixin(FormEngineConstants):
                         const host = qlEditor.closest('.ql-container');
                         const quill = host && (host.__quill || (window.Quill && window.Quill.find && window.Quill.find(host)));
                         if (quill && quill.setText) { quill.setText(String(text)); }
-                        else { qlEditor.innerHTML = String(text).split(/\n{2,}/).map(p => '<p>' + p.replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</p>').join(''); }
+                        else { qlEditor.innerHTML = String(text).split(/\\n{2,}/).map(p => '<p>' + p.replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</p>').join(''); }
                         qlEditor.dispatchEvent(new InputEvent('input', {bubbles: true}));
                         node.value = qlEditor.innerHTML;
                         node.dispatchEvent(new Event('input', {bubbles: true}));
