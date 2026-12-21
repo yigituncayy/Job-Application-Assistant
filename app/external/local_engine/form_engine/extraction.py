@@ -271,6 +271,20 @@ class FieldExtractionMixin(FormEngineConstants):
                       if(said.length>=3){ labels.push(said); break; }
                     }
                   }
+                  // A SIBLING <label> WITHOUT "for" IS THE CONTROL'S OWN. Raise
+                  // (LWC): <input class="checkbox-overlap"><label>Terms</label>,
+                  // the input drawn over its label; the geometric search below
+                  // skipped the covered label and took the one ABOVE, so the
+                  // SMS box was ticked as "Terms" and Apply stayed disabled
+                  // (2026-12-21). A tick box's words follow it; a box's precede.
+                  if(!labels.length){
+                    const tick=/^(checkbox|radio)$/i.test(String(el.getAttribute('type')||''));
+                    const sib=tick ? el.nextElementSibling : el.previousElementSibling;
+                    if(sib && sib.tagName==='LABEL' && (!sib.htmlFor || sib.htmlFor===el.id)){
+                      const said=clean(sib.innerText||sib.textContent||'');
+                      if(said.length>=2) labels.push(said);
+                    }
+                  }
                   for(const scope of [root, root.host ? root.host.getRootNode?.() : null]){
                   if(labels.length || !scope || !scope.querySelectorAll) continue;
                   if(true){
