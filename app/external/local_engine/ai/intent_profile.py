@@ -58,6 +58,13 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
     if k != "email" and re.search(
             r"\b(?:consent|agree|opt(?:\s|-)?in|subscribe|unsubscribe|permission|allow us|einwillig|zustimm)\w*\b", own):
         return ""
+    # A YES/NO QUESTION IS NOT A CONTACT FIELD. Pattison (Workday): "Do you
+    # have experience troubleshooting issues related to operating systems,
+    # applications, networks, and email?" became PROFILE_EMAIL, no row was
+    # the address, and the job stopped twice (2026-12-20).
+    if k not in {"email", "tel", "url"} and re.match(
+            r"(?:do|does|did|have|has|are|is|can|could|will|would|were|was|should)\s+(?:you|u)\b", own):
+        return ""
     if k == "email" or re.search(r"(^|\b)(e ?mail|email address|emailadresse)(\b|$)", own):
         return "PROFILE_EMAIL"
     if k == "tel" or re.search(
