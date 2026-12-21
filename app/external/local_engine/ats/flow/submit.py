@@ -372,6 +372,29 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 moved = emptied = False
             if moved or emptied or _new_questions(adapter, questions_before):
                 break
+        # THE SITE'S HOME AFTER A SEND IS THE RECEIPT. UCalgary (Talemetry):
+        # SUBMIT closed the dialog and the page went to careers.ucalgary.ca/;
+        # its job filters ("All Types", "FA1") were read as the next step and
+        # the engine filled the search (2026-12-21). Same host, the path now
+        # the site root or a bare job list, after a sending label.
+        if before_url:
+            try:
+                from urllib.parse import urlsplit
+                from ...action_words import is_submit, sends_application
+                was_u, now_u = urlsplit(before_url), urlsplit(str(adapter.page.url or ""))
+                if (is_submit(str(run.action_label or "")) or sends_application(str(run.action_label or ""))) \
+                        and (was_u.hostname or "").casefold() == (now_u.hostname or "").casefold() \
+                        and was_u.path.rstrip("/") != now_u.path.rstrip("/") \
+                        and re.fullmatch(r"(?i)/?(?:(?:[a-z]{2}(?:[-_][a-z]{2})?/)?(?:jobs?|careers?|search|job-search|stellen)?)?/?", now_u.path or "/"):
+                    obs.event("apply.post_submit_home", label=str(run.action_label or "")[:80], url=str(adapter.page.url)[:160])
+                    print(f"      [SUBMIT] '{run.action_label}' sonrası sitenin ana/ilan sayfasına dönüldü; gönderim sayıldı")
+                    return SubmissionResult(
+                        "SUBMITTED",
+                        "Başvuru gönderildi; site gönderimden sonra ana sayfaya döndü.",
+                        metadata={"success_reasons": ["returned_to_site_home_after_send"]},
+                    )
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "submit.post_submit_home")
         fresh = _new_questions(adapter, questions_before)
         # A PROCESSING OVERLAY OR A SERVER ERROR IS NOT THE NEXT STEP. Proximus
         # answered Submit with "Loading... Please wait while we process your
