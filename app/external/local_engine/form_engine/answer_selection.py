@@ -2339,7 +2339,12 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             if verdict == "surplus":
                 if engine._drop_surplus_history_row(field):
                     return None
-                verdict = "blank"
+                # A row past the record stays empty even when required: the
+                # model does not invent a fourth language (SF Alberta).
+                _skip(ignored_optional, field, "kayit disi satir (silinemedi)")
+                engine._mark_deliberate_blank(field)
+                print(f"      [ROW] {field.label[:60]}: kayıt dışı satır silinemedi, boş bırakıldı")
+                return None
             if verdict == "blank" and not field.required:
                 _skip(ignored_optional, field, "kayit satiri bos (opsiyonel)")
                 engine._mark_deliberate_blank(field)
