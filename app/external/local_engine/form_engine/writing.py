@@ -1233,7 +1233,21 @@ class FieldWriterMixin(FormEngineConstants):
                 max(0, len(candidates) - 1),
             )
             value = candidates[candidate_index] if candidates else str(answer)
-            self._phone_fill_attempts[op_key] = candidate_index + 1
+            # A NORTH-AMERICAN MASK HOLDS TEN DIGITS. fxinnovation (Ateko):
+            # "+905301234566" was shown as "(905) 377-0987" and every "+90"
+            # retry was cut the same way; the national number fits the mask.
+            if candidate_index:
+                try:
+                    shown_now = str(target.input_value(timeout=1_000) or "")
+                except Exception:  # noqa: BLE001
+                    shown_now = ""
+                if re.fullmatch(r"\(\d{3}\) \d{3}-\d{4}", shown_now.strip()):
+                    national = re.sub(r"\D", "", str(answer))
+                    if national.startswith("90") and len(national) == 12:
+                        national = national[2:]
+                    national = national.lstrip("0")
+                    if len(national) == 10:
+                        value = national
             if candidate_index:
                 print(
                     f"      ↻ {field.label}: deterministic phone format "
