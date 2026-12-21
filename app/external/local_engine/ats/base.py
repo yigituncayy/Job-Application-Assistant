@@ -873,10 +873,44 @@ class ATSAdapter(ABC):
             obs.swallowed(_obs_exc, "backup_codes_notice")
             return False
 
+    def _await_interstitial_clears(self, budget_s: float = 25.0) -> bool:
+        """A Cloudflare "Just a moment..." page passes by itself; wait, never click.
+
+        Sii (2026-12-21): the job was parked CAPTCHA_PENDING 12 s after
+        opening, labelled "form complete"; the tab showed the job ad on its own
+        seconds later. True when the interstitial was seen and has cleared.
+        """
+        def on_interstitial() -> bool:
+            try:
+                title = str(self.page.title() or "")
+                if re.search(r"(?i)^\s*(just a moment|einen moment|un instant|un momento|chwileczk)", title):
+                    return True
+                text = str(self.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 1500)") or "")
+                return bool(re.search(r"(?i)performing security verification|checking (?:if the site connection is secure|your browser)", text))
+            except Exception:  # noqa: BLE001
+                return False
+        if not on_interstitial():
+            return False
+        print("      [SECURITY] Cloudflare ara sayfası; kendiliğinden geçmesi bekleniyor (tıklanmaz)")
+        from ....browser import idle_sleep
+        deadline = time.monotonic() + budget_s
+        while time.monotonic() < deadline:
+            idle_sleep(1.0)
+            if not on_interstitial():
+                try:
+                    self.page.wait_for_load_state("domcontentloaded", timeout=8000)
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "interstitial.load")
+                print("      [SECURITY] Cloudflare ara sayfası geçti")
+                return True
+        return False
+
     def check_security(self, *, defer_if_form_unfinished: bool = False) -> None:
         if self._pass_backup_codes_notice():
             return
         challenge = has_security_challenge(self.page)
+        if challenge == "captcha" and self._await_interstitial_clears():
+            challenge = has_security_challenge(self.page)
         if challenge == "captcha" and defer_if_form_unfinished:
             # Inline CAPTCHA widgets are often rendered at the bottom before
             # the application is filled.  They are not an immediate blocker at
