@@ -1068,6 +1068,11 @@ class FieldStateMixin(FormEngineConstants):
                         target.count()
                         and self._phone_country_verified_near_target(target)
                     )
+                    # A box that masks to "(530) 123-4567" and has no country
+                    # control beside it cannot hold "+90" at all (Ateko
+                    # fxinnovation); the national number is the answer there.
+                    if not allow_local and re.fullmatch(r"\(\d{3}\) \d{3}-\d{4}", str(current or "").strip()):
+                        allow_local = not self._phone_has_separate_prefix_selector(target)
                 except Exception:
                     allow_local = False
                 return self._phone_value_matches_expected(
