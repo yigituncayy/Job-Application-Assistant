@@ -702,6 +702,15 @@ class RepeatRowsMixin(FormEngineConstants):
         """
         if not field.key:
             return False
+        # A DELETE THAT DOES NOT STICK IS NOT TRIED AGAIN. SF Alberta (UI5):
+        # the 4th "Language" row came back after every Delete, eight times in
+        # 25 s, until the loop breaker stopped the job (2026-12-21).
+        tries = getattr(self, "_surplus_delete_tries", None)
+        if not isinstance(tries, dict):
+            tries = self._surplus_delete_tries = {}
+        try_key = (str(getattr(self.page, "url", "") or "").split("#")[0], normalize_text(str(field.label or "")))
+        if tries.get(try_key, 0) >= 2:
+            return False
         try:
             target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
             if not target.count():
@@ -733,6 +742,7 @@ class RepeatRowsMixin(FormEngineConstants):
                 pass
             return False
         self.page.wait_for_timeout(450)
+        tries[try_key] = tries.get(try_key, 0) + 1
         print(f"      [ROW] {field.label[:60]}: profilde karşılığı olmayan dolu satır silindi")
         obs.event("history.surplus_row_deleted", label=str(field.label or "")[:120])
         self._invalidate_dom_generation("surplus history row deleted")
