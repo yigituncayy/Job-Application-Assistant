@@ -97,6 +97,11 @@ def evaluate_reuse(provenance: dict[str, Any], *, profile: dict[str, Any],
     domains = provenance.get("policy_versions")
     if not isinstance(domains, dict) or not domains:
         return ReuseDecision(False, "policy_provenance_missing")
+    # PAY IS THE COUNTRY RULE'S, NEVER A REMEMBERED GUESS. A model's "I'm
+    # flexible" for Phare (Germany) was replayed at The Ninth Seat over an
+    # "Enter an amount" option (2026-12-21).
+    if "compensation" in domains and provenance.get("basis") != "POLICY":
+        return ReuseDecision(False, "compensation_not_from_policy")
     if "authorization" in domains or "compensation" in domains:
         if not country or country == "unknown" or provenance.get("country") != country:
             return ReuseDecision(False, "scope_mismatch")
