@@ -117,7 +117,7 @@ def execute(run: Any) -> PhaseResult:
                 f"Başvuru başka bir ilana geçti ({first[1]} -> {ids}): {url[:120]}",
                 code="job_identity_changed", recoverable=False,
             )
-    if url:
+    if url and not url.startswith("chrome-error://"):
         run.safe_url = url
 
     # A post-Submit CAPTCHA overlays the original form, so a healthy field

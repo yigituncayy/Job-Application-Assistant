@@ -159,9 +159,17 @@ def _run_step(run: Any, timeline: list[tuple[str, float]]) -> Any:
             run.adapter.page.go_back(timeout=15_000)
         except Exception as exc:  # noqa: BLE001
             obs.swallowed(exc, "sequencer.chrome_error_back")
-        if str(getattr(run.adapter.page, "url", "") or "").startswith("chrome-error://") and run.safe_url:
+        # Back onto a POST result is Chrome's "Confirm Form Resubmission"
+        # (ERR_CACHE_MISS), another error page; and the safe URL may itself
+        # be the error page. The posting's own link always loads (KUKA
+        # SuccessFactors after a failed password reset, 2026-12-21).
+        for target in (run.safe_url, str(getattr(getattr(run.adapter, "account_flow", None), "job_url", "") or "")):
+            if not str(getattr(run.adapter.page, "url", "") or "").startswith("chrome-error://"):
+                break
+            if not target or target.startswith("chrome-error://"):
+                continue
             try:
-                run.adapter.page.goto(run.safe_url, wait_until="domcontentloaded", timeout=30_000)
+                run.adapter.page.goto(target, wait_until="domcontentloaded", timeout=30_000)
             except Exception as exc:  # noqa: BLE001
                 obs.swallowed(exc, "sequencer.chrome_error_goto")
     guard = timed("guard", lambda: surface_guard.execute(run))
