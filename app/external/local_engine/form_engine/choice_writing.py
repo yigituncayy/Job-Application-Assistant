@@ -192,8 +192,38 @@ class ChoiceWriterMixin(FormEngineConstants):
             )
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_fill_checkbox.unocclude")
+        # A FORCED CLICK MAY LAND ON ANOTHER BOX. Raise (Salesforce LWC):
+        # both "checkbox-overlap" inputs share one spot; the Terms click ticked
+        # the SMS consent, Terms stayed empty and Apply stayed disabled
+        # (2026-12-20). Every other box the click changed is put back.
+        try:
+            before = target.evaluate(
+                """el => { document.querySelectorAll('[data-eaa-cb-self]').forEach(n => n.removeAttribute('data-eaa-cb-self'));
+                  el.setAttribute('data-eaa-cb-self', '1');
+                  return [...document.querySelectorAll('input[type=checkbox]')].map(c => c.checked); }"""
+            )
+        except Exception:  # noqa: BLE001
+            before = None
         try:
             target.click(force=True)
+            if isinstance(before, list):
+                try:
+                    self.page.wait_for_timeout(120)
+                    undone = int(self.page.evaluate(
+                        """before => {
+                          const boxes = [...document.querySelectorAll('input[type=checkbox]')];
+                          if (boxes.length !== before.length) return 0;
+                          let n = 0;
+                          boxes.forEach((c, i) => {
+                            if (c.getAttribute('data-eaa-cb-self') === '1' || c.checked === before[i]) return;
+                            c.click(); n += 1;
+                          });
+                          return n;
+                        }""", before) or 0)
+                    if undone:
+                        print(f"      [CHECKBOX] tık başka kutuya düştü; {undone} kutu geri alındı")
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_fill_checkbox.neighbour_restore")
             # A wrapper painted over the box takes a forced click (Formie's
             # .fui-checkbox div on Royal A-ware's privacy box): nothing
             # toggled. The input's own click() is what the box listens to.
