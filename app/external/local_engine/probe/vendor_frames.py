@@ -19,7 +19,13 @@ _VENDOR_RX = re.compile(
     r"|hcaptcha\.com|challenges\.cloudflare\.com|arkoselabs\.com|funcaptcha\.com"
     r"|geetest\.com|captcha-delivery\.com|friendlycaptcha"
     # Recruitee (Fasttrack) serves its own: captcha-assets.recruiteecdn.com/captcha/...
-    r"|captcha",
+    r"|captcha"
+    # A sign-in provider's button/one-tap widget and ad/tag frames hold no
+    # application field. Accenture (Workday) drew Google's GSI button frame on
+    # its account page; a code-box probe inside it never returned and the job
+    # was killed HUNG after 181 s (2026-12-21).
+    r"|accounts\.google\.com/gsi|appleid\.apple\.com|platform\.linkedin\.com"
+    r"|facebook\.com/(?:plugins|v\d)|doubleclick\.net|googletagmanager\.com",
     re.I,
 )
 
