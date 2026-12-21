@@ -1368,6 +1368,23 @@ class FieldWriterMixin(FormEngineConstants):
                         target.press("Backspace")
                         target.press_sequentially(international, delay=20)
                         print(f"      [PHONE] kutu numarayi {shown[:6]}... okudu; {international} yazildi")
+                    # A NORTH-AMERICAN MASK CUTS "+90..." TO TEN DIGITS. Ateko
+                    # (fxinnovation) sent "(905) 377-0987" (2026-12-21); with
+                    # no country control the national number is what fits.
+                    shown = str(target.input_value() or "").strip()
+                    national = re.sub(r"\D", "", str(answer))
+                    if national.startswith("90") and len(national) == 12:
+                        national = national[2:]
+                    national = national.lstrip("0")
+                    if (
+                        re.fullmatch(r"\(\d{3}\) \d{3}-\d{4}", shown)
+                        and len(national) == 10 and re.sub(r"\D", "", shown) != national
+                        and not self._phone_has_separate_prefix_selector(target)
+                    ):
+                        target.press("Control+A")
+                        target.press("Backspace")
+                        target.press_sequentially(national, delay=20)
+                        print(f"      [PHONE] maske {shown} gosterdi; ulusal {national} yazildi")
                 else:
                     target.fill(value)
                 # fill() fires input/change but no key event; a widget that
