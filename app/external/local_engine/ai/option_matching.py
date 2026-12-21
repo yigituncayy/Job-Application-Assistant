@@ -1455,12 +1455,12 @@ def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[in
         return int(annual), "annual"
     # "Desired target salary PLN/year" (Paessler) got the monthly 9800: the
     # slash form normalizes to "pln year" and named no period.
-    if re.search(r"(?i)/\s?(?:yr|year|jahr|annum|rok|an|ano|ano)\b", str(question or "")):
+    if re.search(r"(?i)/\s?(?:yr|year|jahr|annum|rok|an|ano|vuosi|v)\b", str(question or "")):
         return int(annual), "annual"
     # WLG: "expected rate EUR/hour on a pure B2B contract" got the annual 55000.
     if re.search(r"(?i)/\s?(?:h|hr|hrs|hour|stunde|std|godz\w*|uur|heure|ora)\b", str(question or "")):
         return _hourly_from_annual(annual, currency), "hourly"
-    if re.search(r"(?i)/\s?(?:mo|month|monat|mies|mois|mes)\b", str(question or "")):
+    if re.search(r"(?i)/\s?(?:mo|month|monat|mies|mois|mes|kk|kuukausi)\b", str(question or "")):
         return _monthly_from_annual(annual, currency), "monthly"
     # In the form's own language: Fielmann de-DE's "Gehaltswunsch
     # (brutto/monatlich)" received the annual 44000 while the en-US twin of
@@ -1475,7 +1475,7 @@ def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[in
         "annual", "yearly", "per year", "per annum", "gross year", "year gross",
         "jahrlich", "jährlich", "jahresgehalt", "jahresbrutto", "pro jahr",
         "annuel", "par an", "annuale", "anual", "por ano", "por año", "yillik",
-        "yıllık", "jaarlijks", "per jaar", "roczn",
+        "yıllık", "jaarlijks", "per jaar", "roczn", "vuodessa", "vuosipalk", "per vuosi",
     )):
         return int(annual), "annual"
     if any(token in q for token in (
@@ -1483,6 +1483,7 @@ def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[in
         "monatlich", "pro monat", "monatsgehalt", "monatsbrutto", "mensuel",
         "par mois", "mensile", "al mese", "mensual", "al mes", "por mes",
         "aylik", "aylık", "maandelijks", "per maand", "miesiecz", "miesięcz",
+        "kuukaudessa", "kuukausi", "kuukausipalk", "per kk", "e kk",
     )):
         return _monthly_from_annual(annual, currency), "monthly"
     # NO PERIOD NAMED: THE MARKET'S OWN HABIT. Bosch Poland's "oczekiwania
@@ -1490,6 +1491,11 @@ def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[in
     # reads as a monthly demand ten times the market; Swedish forms the same
     # with 430000 SEK. These markets quote pay per month.
     if str(currency or "").upper() in _MONTHLY_NORM_CURRENCIES:
+        return _monthly_from_annual(annual, currency), "monthly"
+    # FINLAND QUOTES PAY PER MONTH but in euro, so the currency cannot say
+    # it: the Finnish question itself does. Dittmar & Indrenius' "Mikä on
+    # palkkatoiveesi tehtävään?" received the annual 47500 (2026-12-21).
+    if re.search(r"(?i)\bpalkka|palkkatoive|palkkapyyn", str(question or "")):
         return _monthly_from_annual(annual, currency), "monthly"
     return int(annual), "annual"
 
