@@ -824,6 +824,13 @@ class FormEngineCore(FormEngineConstants):
                             if (/first.?name|given.?name|fore.?name|last.?name|surname|family.?name/.test(hint)) score += 5;
                             if (/country|nationality|citizenship/.test(hint)) score += 4;
                           }
+                          // A DOCUMENT SLOT MARKS THE APPLICATION. Recruitment
+                          // Partners: the page's "Questions? Comments?" Gravity
+                          // form (six required boxes) out-scored the JobAdder
+                          // application frame (CV + cover note), was then set
+                          // aside as a contact form, and 0 fields were read
+                          // four times over (2026-12-20).
+                          if (controls.some(el=>(el.type||'').toLowerCase()==='file')) score += 25;
                           const buttons=E.deepQueryAll('button,input[type=submit],[role=button]').filter(visible);
                           if (buttons.length) score += 2;
                           // A mailing-list signup is not an application (Dalux:
