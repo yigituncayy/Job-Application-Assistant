@@ -1738,7 +1738,11 @@ class AnswerSelectionMixin(FormEngineConstants):
             "gender": str(personal.get("gender") or personal.get("sex") or "").strip(),
             "honorific": str(personal.get("honorific") or personal.get("title") or "").strip(),
             "professional_title": str(personal.get("current_position_title") or personal.get("current_job_title") or "").strip(),
-            "middle_name": str(personal.get("middle_name") or "").strip(),
+            # He has none. A REQUIRED box gets "N/A" -- the truth, not a name
+            # (Insight "Middle Name or Initial *" stopped the job, 2026-12-21);
+            # an optional one stays blank (filler).
+            "middle_name": str(personal.get("middle_name") or "").strip()
+                or ("N/A" if field.required and field.kind in {"text", ""} else ""),
             "preferred_name": str(personal.get("preferred_name") or first or "").strip(),
         }
         if semantic == "social_profile":
