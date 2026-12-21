@@ -2825,7 +2825,7 @@ class LocalFallbackProcessor:
             import json as _json
             conn = self.tracking_db.conn
             rows = conn.execute(
-                "select linkedin_job_id, final_url, external_url from external_jobs"
+                "select linkedin_job_id, final_url, external_url, updated_at from external_jobs"
                 " where status='CAPTCHA_PENDING' and last_error like ? and updated_at >= datetime('now','-14 day')"
                 " order by updated_at desc", (f"%{ACCOUNT_CAPTCHA_NOTE}%",)).fetchall()
             if not rows:
@@ -2842,8 +2842,13 @@ class LocalFallbackProcessor:
         probed = self.__dict__.setdefault("_tenant_probed", set())
         self._tenant_resume_running = True
         try:
-            for job_id, final_url, external_url in rows:
+            from datetime import datetime as _dt
+            for job_id, final_url, external_url, parked_at in rows:
                 job_id = str(job_id)
+                try:
+                    parked = _dt.fromisoformat(str(parked_at).replace("Z", "+00:00")).timestamp()
+                except Exception:  # noqa: BLE001
+                    parked = 0.0
                 if job_id in done or not self._owns_job(job_id):
                     continue
                 key = ""
@@ -2852,8 +2857,14 @@ class LocalFallbackProcessor:
                     if "?" in key:
                         break
                 status, seen = accounts.get(key, ("", 0.0))
-                if status in {"login_ok", "created", "exists", "applied"}:
+                # NOTHING NEW SINCE IT WAS PARKED, NOTHING TO RERUN. BMW's account
+                # is "exists" but its sign-in is CAPTCHA-gated: every program
+                # start reloaded the tab, retyped the login and parked it again
+                # (user, 2026-12-21: "program keeps open the bmw successfactors").
+                if status in {"login_ok", "created", "exists", "applied"} and (not parked or seen > parked + 5):
                     reason = "portalda hesap artık kayıtlı"
+                elif status in {"login_ok", "created", "exists", "applied"}:
+                    continue
                 elif (status == "captcha_pending" and key not in probed and job_id not in watched
                         and now - seen > 24 * 3600):
                     probed.add(key)
