@@ -4973,10 +4973,13 @@ class LocalFallbackProcessor:
                                     gaps += [str(x) for x in (getattr(adapter.form, probe_name)() or [])]
                                 except Exception as _obs_exc:  # noqa: BLE001
                                     obs.swallowed(_obs_exc, f"captcha_leave_open.{probe_name}")
-                            # The CAPTCHA itself is the person's step, not a gap.
+                            # The CAPTCHA itself is the person's step, not a gap --
+                            # nor is a box about it: AgileGrid's robot-check stop
+                            # page asks for "feedback ... relating to this captcha
+                            # page" and was filed INCOMPLETE (2026-12-21).
                             return list(dict.fromkeys(
                                 g for g in gaps if g.strip()
-                                and not re.fullmatch(r"(?i)\s*(?:re)?captcha\s*", g)))
+                                and not re.search(r"(?i)\b(?:re)?captcha\b|\bnot a robot\b", g)))
 
                         missing = leave_gaps()
                         if missing:
