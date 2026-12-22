@@ -1,7 +1,7 @@
 {
   "indeed": {
     "countries": ["germany", "united kingdom", "netherlands", "ireland", "belgium", "austria", "luxembourg", "france", "spain", "portugal", "italy", "poland", "czechia", "sweden", "denmark", "finland", "romania", "hungary", "canada", "united states", "australia", "united arab emirates"],
-    "keywords": ["system administrator", "systems engineer", "network engineer", "network administrator", "infrastructure engineer", "IT support", "IT specialist", "IT administrator", "linux administrator", "cloud engineer", "devops engineer", "azure", "microsoft 365", "help desk", "service desk", "IT operations", "data center"],
+    "keywords": ["system administrator", "systems engineer", "network engineer", "network administrator", "infrastructure engineer", "IT specialist", "IT administrator", "linux administrator", "cloud engineer", "devops engineer", "azure", "microsoft 365", "IT operations", "data center"],
     "days": 14,
     "max_pages_per_search": 5,
     "rotation_rest_seconds": 1800
@@ -32,7 +32,7 @@
     "search_rotation": {
       "enabled": true,
       "time_window": "r604800",
-      "keywords": ["system administrator", "systems engineer", "network engineer", "network administrator", "infrastructure engineer", "IT support", "IT specialist", "IT administrator", "linux administrator", "cloud engineer", "devops engineer", "azure engineer", "microsoft 365", "help desk", "service desk", "IT operations", "data center technician", "sistem yöneticisi", "sistem uzmanı", "network uzmanı", "bilgi işlem uzmanı", "IT destek uzmanı", "bilgi teknolojileri uzmanı"],
+      "keywords": ["system administrator", "systems engineer", "network engineer", "network administrator", "infrastructure engineer", "IT specialist", "IT administrator", "linux administrator", "cloud engineer", "devops engineer", "azure engineer", "microsoft 365", "IT operations", "data center technician", "sistem yöneticisi", "sistem uzmanı", "network uzmanı", "bilgi işlem uzmanı", "bilgi teknolojileri uzmanı"],
       "regions": [["Europe", "91000000"], ["Dubai", "106204383"], ["Canada", "101174742"], ["United States", "103644278"], ["Australia", "101452733"]]
     },
     "shortlist_runtime_disabled": true,
@@ -138,6 +138,7 @@
       "micro1",
       "haystack"
     ],
+    "skip_support_roles": true,
     "skip_title_words": [
       "senior",
       "intern",

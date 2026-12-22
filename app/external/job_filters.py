@@ -52,6 +52,25 @@ DEFAULT_REQUIRED_TITLE_WORDS: tuple[str, ...] = (
 _OFF_PROFILE = "off-profile role (no IT/system/network word)"
 
 
+#: HE DOES NOT WANT SUPPORT-DESK WORK (user, 2026-12-22): IT support, help
+#: desk, service desk, desktop / end-user / technical support. A title whose
+#: job is administration or system/network/cloud engineering stays, whatever
+#: it says about support ("System Engineer - deployment and support").
+_SUPPORT_ROLE = re.compile(
+    r"support(?!ing|ed|ive)\w*|help[ -]?desk\w*|service[ -]?desk\w*|desk[ -]?side|desktop (?:engineer|technician|analyst)|"
+    r"end[- ]?user (?:services?|technology|computing)|(?:1st|2nd|first|second)[ -](?:line|level)|"
+    r"\bdestek\w*|\bsoporte\b|\bassistenza\b|\bl[äa]hituki\w*|yard[ıi]m masas[ıi]", re.I)
+_CORE_ROLE = re.compile(
+    r"(?<!desk )(?<!support )(?<!level )administrator\w*|administrador\w*|sys\s?admin|y[öo]neticisi|devops|"
+    r"\bsystems? engineer|"
+    r"\b(?:network|cloud|infra(?:structure|ops)?|linux)(?:[\s&/,-]+\w+){0,3}[\s&/,-]+(?:engineer|specialist|technician|analyst)", re.I)
+
+
+def support_desk_role(title: str) -> bool:
+    text = " ".join(str(title or "").split())
+    return bool(_SUPPORT_ROLE.search(text)) and not _CORE_ROLE.search(text)
+
+
 def blocked_title_word(title: str, config: dict[str, Any] | None) -> str:
     """The configured word this advert's title carries, or ""."""
     text = " ".join(str(title or "").split())
@@ -67,6 +86,8 @@ def blocked_title_word(title: str, config: dict[str, Any] | None) -> str:
         forms = _WORD_FORMS.get(key, re.escape(key))
         if re.search(rf"(?<![\w-])(?:{forms})(?![\w])", text, re.I):
             return key
+    if section.get("skip_support_roles") and support_desk_role(text):
+        return "support desk role"
     required = section.get("required_title_words")
     needed = DEFAULT_REQUIRED_TITLE_WORDS if required is None else tuple(required or ())
     if needed and not re.search(

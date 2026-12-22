@@ -47,7 +47,7 @@ _KNOWN_ONLY = (
     ("pinpoint", r"//([\w-]+)\.pinpointhq\.com"),
     ("rippling", r"ats\.rippling\.com/(?:[a-z]{2}-[A-Z]{2}/)?([\w-]+)/jobs"),
 )
-_ORACLE_SEARCHES = ("IT support", "system administrator", "network engineer", "cloud engineer")
+_ORACLE_SEARCHES = ("infrastructure engineer", "system administrator", "network engineer", "cloud engineer")
 _NOT_SLUGS = {"embed", "boards", "jobs", "job", "api", "www", "j"}
 
 

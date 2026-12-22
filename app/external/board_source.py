@@ -76,7 +76,7 @@ _COUNTRIES = re.compile(
 #: "Crewe, gb": a code counts only as the place's last part ("Bogota, ... de ...").
 _CODE = re.compile(r",\s*(?:de|at|nl|be|lu|ie|gb|uk|fr|es|pt|it|pl|cz|se|dk|fi|ro|hu|ee|lv|lt|mt|cy|no|ch|sk|si|hr|ca|us|au|ae)\s*$", re.I)
 _WORKDAY = re.compile(r"//([\w-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([\w-]+)/(?:job|details)/")
-_WORKDAY_SEARCHES = ("it support", "system administrator", "network engineer")
+_WORKDAY_SEARCHES = ("cloud engineer", "system administrator", "network engineer")
 #: WORKDAY SAYS WHEN IT IS TOO MUCH. 8 sites at once got 32 of 60 requests
 #: refused with 429 (2026-12-04): one request at a time, a slice of the sites
 #: an hour, and the first 429 ends the slice.
