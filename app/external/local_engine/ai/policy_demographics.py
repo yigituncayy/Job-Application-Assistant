@@ -319,6 +319,17 @@ def resolve(
         q = normalize_text(question)
         explicit_gender = str(_fact(facts, applicant, "gender", "sex") or "").strip()
         # "How do you identify?" names no topic; its rows are Man / Woman.
+        # Three Ireland asks "What is your gender?" over He/Him, She/Her rows.
+        said = str(_fact(facts, applicant, "pronouns") or "").strip()
+        if said and "gender" in q and sum(
+                bool(re.match(r"(?i)\s*(?:he|she|they)\s*/\s*(?:him|her|them)\b", str(o))) for o in options or []) >= 2:
+            row = next((str(o) for o in options if normalize_text(str(o)).startswith(normalize_text(said))), None)
+            if row:
+                return {
+                    "status":"planned","intent":intent,"action":"select_option","value":row,
+                    "confidence":0.99,"grounding_keys":["pronouns"],
+                    "short_reason":"pronouns stated by the applicant",
+                }
         if explicit_gender and ("gender" in q or q in {"sex", "gender sex"} or _options_name_genders(options)):
             aliases = (explicit_gender, "Male", "Man", "M", "Erkek", "Mr", "Mr.", "Herr", "Mann", "Monsieur") if normalize_text(explicit_gender) in {"male","man","m","erkek"} else (explicit_gender,)
             if options:

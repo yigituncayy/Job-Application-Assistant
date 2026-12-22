@@ -1195,7 +1195,7 @@ def _classify_intent(
     if own in {
         "degree", "degree type", "qualification", "academic degree",
         "education degree", "level of degree",
-    } or _contains_any(own, ("degree level", "level of degree")):
+    } or _contains_any(own, ("degree level", "level of degree", "highest diploma", "diploma level", "level of diploma")):
         return "HIGHEST_EDUCATION"
     if own in {
         "discipline", "major", "field of study", "study field",

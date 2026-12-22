@@ -2414,6 +2414,12 @@
                 if (node?.required || node?.getAttribute?.('aria-required') === 'true' || explicitLabelRequired) {
                   return true;
                 }
+                // The mark can sit on the group itself (Cornerstone, Three
+                // Ireland: role=radiogroup aria-required=true, bare radios).
+                if (node?.type === 'radio'
+                    && node.closest?.('[role="radiogroup"]')?.getAttribute('aria-required') === 'true') {
+                  return true;
+                }
                 // V111 CSS-DRAWN REQUIRED MARKER.
                 //
                 // Ashby paints the red asterisk with a ::after rule attached to

@@ -121,6 +121,9 @@ def resolve(
             if not choice and "Bachelor" in candidates:
                 choice=next((o for o in options if re.search(r"\b(?:bsc|b sc|bachelor\w*|ba)\b", normalize_text(str(o)))
                              and not re.search(r"\b(?:msc|m sc|master\w*|ma|phd)\b", normalize_text(str(o)))), None)
+            # A French scale counts years after school: a bachelor is BAC +3.
+            if not choice and "Bachelor" in candidates:
+                choice=next((o for o in options if re.search(r"(?i)\bbac(?:calaur\w*)?\s*\+\s*3\b", str(o))), None)
             if choice:
                 return {"status":"planned","intent":intent,"action":"select_option","value":choice,
                         "confidence":0.995,"grounding_keys":["education"],"short_reason":"highest documented education"}

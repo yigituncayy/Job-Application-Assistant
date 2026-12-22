@@ -527,6 +527,16 @@ def strip_dial_code(option: str) -> str:
     return text.strip(" -\u2013(),")
 
 
+def qualification_rows(options) -> bool:
+    """Diploma levels written with a plus: "Bachelor (BAC +3)", "Bac+5 Master".
+
+    Enovos' required "Highest diploma" was taken for a dial-code list and left
+    blank (2026-12-22).
+    """
+    return sum(1 for item in options or [] if re.search(
+        r"(?i)\b(?:bac(?:calaur\w*)?\s*\+|bachelor|master|licence|doctor\w*|ph\.?d|diplom\w*|degree)", str(item or ""))) >= 2
+
+
 def looks_like_dial_option_list(options) -> bool:
     """True only for a phone-country picker, never for a numeric bucket list.
 
@@ -535,7 +545,7 @@ def looks_like_dial_option_list(options) -> bool:
     style values is a salary/amount control and must keep normal matching.
     """
     values = [str(x) for x in options if str(x or "").strip()]
-    if len(values) < 5:
+    if len(values) < 5 or qualification_rows(values):
         return False
     coded = sum(1 for item in values if dial_code_of(item))
     if coded < max(5, int(len(values) * 0.6)):
