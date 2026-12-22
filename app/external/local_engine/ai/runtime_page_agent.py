@@ -383,6 +383,18 @@ class PageAgentMixin:
                                     "result": "refused: this control leaves the application form; fill the field instead"})
                     previous = None
                     continue
+            # THE CAREER SITE'S JOB SEARCH IS NOT THE APPLICATION. Arup (Taleo):
+            # the agent left a half-filled application through "JOB SEARCH",
+            # searched for the title, and the engine then filled the search and
+            # job-alert boxes (2026-12-22).
+            if name in {"click", "fill"} and re.match(
+                    r"(?i)\s*(?:job search|search (?:for )?jobs|find jobs|browse jobs|all jobs|view all jobs|"
+                    r"search openings|jobsuche|stellensuche|stellenangebote)\b", target.split(" (in:")[0]):
+                history.append({"step": str(step), "did": f"{name} {target}"[:160],
+                                "result": "refused: the job search leaves this application; continue the application page or answer done"})
+                obs.event("ai.page_agent_job_search_refused", target=target[:120])
+                previous = None
+                continue
             if name == "click" and _UPLOAD_RX.search(target):
                 history.append({"step": str(step), "did": f"click {target}"[:160],
                                 "result": "refused: uploads are done by the engine, not by clicks"})
