@@ -958,7 +958,7 @@ def _continue_incomplete_application(adapter: Any) -> bool:
 
 
 _REFUSAL_LINE = re.compile(
-    r"(?im)^.{0,12}?((?:please (?:complete|fill (?:in|out)) (?:all )?(?:the )?required fields|the following fields? (?:require|are required|need|contain)"
+    r"(?im)^.{0,12}?((?:please (?:complete|fill (?:in|out)) (?:all )?(?:the )?(?:required|marked) fields|please correct the errors below|the following fields? (?:require|are required|need|contain)"
     r"|there (?:was|were|are) (?:an? )?(?:\d+ )?(?:errors?|problems?) (?:with|in|on) (?:your|the) (?:application|form|submission)"
     r"|bitte f[uü]llen sie alle (?:pflichtfelder|erforderlichen)).{0,260})$"
 )
@@ -974,8 +974,11 @@ def _page_refusal_line(page: Any) -> str:
         text = str(page.evaluate(
             r"""() => {
               const seen = e => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
-              if ([...document.querySelectorAll('input:not([type=hidden]),select,textarea')].filter(seen).length < 3) return '';
-              return [...document.querySelectorAll('[role=alert],[class*=error i],[class*=alert i],[id*=error i]')]
+              // SuccessFactors folds every section after a refusal: no input is
+              // visible, only its own message area (ESA, Epiroc, 2026-12-22).
+              const folded = [...document.querySelectorAll('.rcmValidationMsgArea,[id*="errorArea" i],[class*="errorMessage" i]')].some(seen);
+              if (!folded && [...document.querySelectorAll('input:not([type=hidden]),select,textarea')].filter(seen).length < 3) return '';
+              return [...document.querySelectorAll('.rcmValidationMsgArea,[role=alert],[class*=error i],[class*=alert i],[id*=error i]')]
                 .filter(seen).map(e => (e.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 400)).join('\n');
             }"""
         ) or "")
