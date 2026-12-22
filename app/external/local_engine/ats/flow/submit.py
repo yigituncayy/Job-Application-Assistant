@@ -847,6 +847,28 @@ _CHALLENGE_IFRAME_JS = r"""() => {
 }"""
 
 
+_SAID_NO_JS = r"""() => {
+  const seen = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+    return r.width > 4 && r.height > 4 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const rx = /(?:field|answer|question) is (?:mandatory|required)|must not be (?:greater|longer|more) than|\(and \d+ more errors?\)|cannot be (?:left )?(?:blank|empty)|please (?:select|choose) (?:an?|one) (?:option|answer)|pflichtfeld|darf nicht leer|champ (?:est )?obligatoire|campo (?:es )?obligatorio/i;
+  if (![...document.querySelectorAll('input:not([type=hidden]),select,textarea,[role=combobox]')].some(seen)) return '';
+  for (const e of document.querySelectorAll('[role=alert],[aria-live=assertive],[class*="error" i],[class*="invalid-feedback" i]')) {
+    if (!seen(e)) continue;
+    const t = (e.innerText || '').replace(/\s+/g, ' ').trim();
+    if (t && t.length < 400 && rx.test(t)) return t.slice(0, 200);
+  }
+  return '';
+}"""
+
+
+def _site_said_no(page: Any) -> str:
+    """The error the site wrote after the press, with the form still open."""
+    try:
+        return str(page.evaluate(_SAID_NO_JS) or "")
+    except Exception:  # noqa: BLE001 - a page in motion says nothing yet
+        return ""
+
+
 def _hold_while_submit_in_flight(adapter: Any, action: Any, submit_before: Any):
     """Wait out a submit that is still working; a challenge goes to the person."""
     started = time.monotonic()
@@ -887,6 +909,14 @@ def _hold_while_submit_in_flight(adapter: Any, action: Any, submit_before: Any):
                 confirmation=evidence.confirmation,
                 metadata={"success_score": evidence.score, "success_reasons": evidence.reasons},
             )
+        # AN ERROR IS AN ANSWER. Alpitronic wrote "This field is mandatory." and
+        # SIXT "must not be greater than 1000 characters" while the button was
+        # still disabled; both were filed as "maybe sent" and never retried.
+        refusal = _site_said_no(adapter.page)
+        if refusal:
+            print(f"      [SUBMIT] site hata verdi, gönderilmedi: {refusal[:120]}")
+            obs.event("apply.submit_refused", text=refusal)
+            return None
     if waited:
         # Still spinning after 45 s, or it stopped with no answer: pressing
         # again risks a second application. Unknown is checked by hand.

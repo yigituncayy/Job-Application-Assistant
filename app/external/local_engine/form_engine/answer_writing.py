@@ -131,6 +131,10 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                     and not str(field.value or "").strip()
                     and left_on
                     and normalize_text(left_on) != normalize_text(str(answer))
+                    # A tag box that took the first of "Linux, VMware, ..." holds
+                    # a true part of the answer (Thesis SM skills, 2026-12-22).
+                    and normalize_text(left_on) not in [
+                        normalize_text(part) for part in re.split(r"\s*(?:\|\||[,;])\s*", str(answer))]
                     # "Turkish" for "Turkey" is the right row in the list's words (Deloitte).
                     and not engine._value_matches_expected(field, left_on, str(answer))
                     # "English" for "English (US)" is the same row without its

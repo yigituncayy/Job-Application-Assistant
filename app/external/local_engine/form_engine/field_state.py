@@ -441,7 +441,11 @@ class FieldStateMixin(FormEngineConstants):
                     const rawValue=clean(node.value);
                     const opaqueValue=/^[0-9a-f]{16,}$/i.test(rawValue)
                       || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawValue);
-                    const displayText=clean(node.innerText||node.textContent||'');
+                    let displayText=clean(node.innerText||node.textContent||'');
+                    // A text the widget itself classes as placeholder ("None").
+                    const hinted=displayText && node.tagName!=='INPUT'
+                      && [...node.querySelectorAll('[class*="placeholder" i]')].some(x=>clean(x.textContent)===displayText);
+                    if(hinted) displayText='';
                     const preferDisplay=(buttonLike||opaqueValue)&&displayText;
                     value=clean(
                       groupText || ckeText
@@ -449,7 +453,7 @@ class FieldStateMixin(FormEngineConstants):
                       || node.value
                       || node.getAttribute?.('aria-valuetext')
                       || node.getAttribute?.('data-value')
-                      || (listLike ? (node.innerText||node.textContent||'') : '')
+                      || (listLike && !hinted ? (node.innerText||node.textContent||'') : '')
                       || (node.isContentEditable ? node.innerText : '')
                       || ''
                     );

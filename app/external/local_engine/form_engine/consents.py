@@ -66,7 +66,13 @@ class ConsentMixin(FormEngineConstants):
             self.page.wait_for_timeout(250)
             try:
                 asking = bool(eval_deep(self.page, r"""() => {
-                  const ns=window.__EAA, root=ns.surface();
+                  const ns=window.__EAA;
+                  // Telekom's window says "Consent to data processing", which
+                  // surface() leaves to the cookie handler: read it by its
+                  // place, the dialog under the middle of the screen
+                  // (T-Systems, CV missing on two sent forms, 2026-12-22).
+                  const mid=ns.hitAt(innerWidth/2,innerHeight/2);
+                  const root=ns.surface()||(mid&&mid.closest?mid.closest('[role=dialog],[aria-modal=true],dialog'):null);
                   if(!root) return false;
                   const text=String(root.innerText||'');
                   if(text.length>6000 || !/privacy|data protection|personal data|datenschutz|personenbezogen|privacidad|confidentialit|persoonsgegevens/i.test(text)) return false;

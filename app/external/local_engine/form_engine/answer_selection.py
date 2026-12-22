@@ -3353,6 +3353,15 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         _skip(ignored_optional, selected_field, "referans kaydi yok")
         print(f"      [TRUTH-GUARD] {str(selected_field.label or '')[:60]}: referans kaydı yok, uydurulmaz")
         return None
+    # THE RECOMMENDER IS SOMEBODY ELSE. Telekom's "If you were recommended by an
+    # employee, please enter the email address of the recommender person" got
+    # the applicant's own address, whoever answered (2026-12-22).
+    own_mail = normalize_text(str((dict(engine.profile_data or {}).get("personal") or {}).get("email") or ""))
+    if (not selected_field.required and own_mail and normalize_text(str(answer)) == own_mail
+            and re.search(r"(?i)\brecommend(?:ed|er|ing)|\breferr(?:ed|er|al)|\bempfohlen|\baj[aá]nl", str(selected_field.label or ""))):
+        engine._mark_deliberate_blank(selected_field)
+        _skip(ignored_optional, selected_field, "oneren kisi yok")
+        return None
     answer = _date_for_part(selected_field, str(answer))
     # A PARAGRAPH BOX GETS A SENTENCE, NOT A BARE COUNT. PartnerRe: "Do you have
     # at least five years of experience as ...?" (textarea) got "3".
