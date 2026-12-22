@@ -33,7 +33,7 @@ from playwright.sync_api import Page
 
 from .ats_router import ATSRouter
 from .database import ExternalDatabase
-from .job_filters import blocked_title_word
+from .job_filters import blocked_title_word, off_field_advert
 from .language_gate import non_english, required_language, text_language
 from .linkedin_scanner import ScanStats
 from .local_engine.exceptions import HotSkip
@@ -812,6 +812,11 @@ class IndeedScanner:
                 self.db.set_status(key, "LANGUAGE_SKIPPED", f"Advert language: {language}")
                 stats.processed += 1
                 print(f"Sonuç: LANGUAGE_SKIPPED — ilan dili {language}"); return
+            off_field = off_field_advert(job.title, advert)
+            if off_field:
+                self.db.set_status(key, "TITLE_SKIPPED", off_field)
+                stats.processed += 1
+                print(f"Sonuç: TITLE_SKIPPED — {off_field}"); return
             self._capture_job_text(key)
             url = str(detail.get("indeed_apply") or "")
             ats = "indeed_apply"

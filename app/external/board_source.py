@@ -32,7 +32,11 @@ from .language_predict import THRESHOLD as LOCAL_LANGUAGE, load as load_language
 #: also a rocket's: it needs an IT word beside it (Anduril, Exploration Company).
 _ROLE = re.compile(
     r"\b(?:systems? (?:administrator|admin)|sysadmin|network (?:administrator|engineer|technician|operations engineer|support)|"
-    r"infrastructure (?:engineer|administrator|specialist|technician)|"
+    r"infrastructure (?:(?:support|operations) )?(?:engineer|administrator|specialist|technician|analyst)|"
+    r"noc (?:engineer|technician|analyst|operator|specialist)|"
+    r"network (?:and (?:systems?|infrastructure) )?(?:specialist|analyst)|"
+    r"(?:desk ?side|desktop|end user|workplace) (?:\w+ )?(?:support|services?|computing|engineer|technician|specialist)|"
+    r"(?:endpoint|modern workplace|digital workplace|virtuali[sz]ation) (?:engineer|administrator|specialist)|"
     r"it (?:support|administrator|engineer|technician|specialist|operations|systems?|service desk|helpdesk|infrastructure)|"
     r"(?:technical|desktop|application|cloud|end user|workplace) support (?:engineer|specialist|technician|analyst)|"
     r"(?:it )?service desk (?:engineer|analyst|agent|specialist|technician)|help ?desk|"
@@ -47,7 +51,8 @@ _NOT_ROLE = re.compile(
     r"quadrilingue|trilingue|bilingue|veiersproochegen|submissions|test infrastructure|gtm|data infrastructure|"
     r"deutsch|(?:german|french|dutch|italian|spanish|swedish|danish|norwegian|finnish|polish|czech|japanese|korean|arabic|hebrew) "
     r"(?:speak\w*|language|required)|with (?:german|french|dutch|italian|spanish|swedish|danish|polish)|"
-    r"ai infrastructure|ml infrastructure|machine learning)\b")
+    r"ai infrastructure|ml infrastructure|machine learning|workplace experience|facilit\w+|"
+    r"anwendungs\w+|missile|warfare|starshield|maritime|autonomy)\b")
 _COUNTRIES = re.compile(
     r"\b(?:germany|deutschland|berlin|munich|munchen|hamburg|frankfurt|cologne|koln|stuttgart|dusseldorf|leipzig|"
     r"united kingdom|uk|gb|england|scotland|london|manchester|edinburgh|bristol|"
@@ -56,12 +61,14 @@ _COUNTRIES = re.compile(
     r"italy|milan|milano|rome|poland|warsaw|krakow|wroclaw|gdansk|czechia|czech republic|prague|brno|"
     r"sweden|stockholm|gothenburg|malmo|denmark|copenhagen|aarhus|finland|helsinki|espoo|tampere|"
     r"romania|bucharest|cluj|hungary|budapest|estonia|tallinn|latvia|riga|lithuania|vilnius|kaunas|malta|cyprus|limassol|"
+    r"norway|oslo|bergen|trondheim|stavanger|switzerland|schweiz|zurich|geneva|geneve|basel|lausanne|bern|zug|"
+    r"slovakia|bratislava|kosice|slovenia|ljubljana|croatia|zagreb|iceland|reykjavik|"
     r"canada|toronto|vancouver|montreal|ottawa|calgary|united states|usa|australia|sydney|melbourne|brisbane|perth|"
     r"dubai|abu dhabi|uae|united arab emirates|europe|emea)\b")
 
 
 #: "Crewe, gb": a code counts only as the place's last part ("Bogota, ... de ...").
-_CODE = re.compile(r",\s*(?:de|at|nl|be|lu|ie|gb|uk|fr|es|pt|it|pl|cz|se|dk|fi|ro|hu|ee|lv|lt|mt|cy|ca|us|au|ae)\s*$", re.I)
+_CODE = re.compile(r",\s*(?:de|at|nl|be|lu|ie|gb|uk|fr|es|pt|it|pl|cz|se|dk|fi|ro|hu|ee|lv|lt|mt|cy|no|ch|sk|si|hr|ca|us|au|ae)\s*$", re.I)
 _WORKDAY = re.compile(r"//([\w-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([\w-]+)/(?:job|details)/")
 _WORKDAY_SEARCHES = ("it support", "system administrator", "network engineer")
 #: WORKDAY SAYS WHEN IT IS TOO MUCH. 8 sites at once got 32 of 60 requests
@@ -72,6 +79,13 @@ _WORKDAY_PAUSE = 1.5
 
 #: Where a 429 ended the slice; the next hour starts there, not 35 sites on.
 _STOPPED_AT: list[tuple[str, str]] = []
+#: ONE SITE'S REFUSAL IS NOT WORKDAY'S. cdw answers 429 to its very first
+#: request; the slice stopped there and the next one started there again, so
+#: none of the 453 sites was read for a day (2026-12-21). Measured the next
+#: day: 3 of 6 sites refuse a single request, 3 answer at once. A refusing site
+#: is left alone for a day; this many refusals in one slice end the slice.
+_REFUSED: list[tuple[str, str]] = []
+_MAX_REFUSALS = 4
 
 
 class TooFast(Exception):
@@ -140,6 +154,11 @@ def _read(boards: list[tuple[str, str]]) -> Iterator[tuple[tuple[str, str], list
         try:
             yield board, workday_rows(board[1])
         except TooFast:
+            _REFUSED.append(board)
+            if len(_REFUSED) < _MAX_REFUSALS:
+                obs.event("board_source.workday_refused", site=board[1])
+                time.sleep(3)
+                continue
             print("[ŞİRKET-SAYFALARI] Workday yavaşlamamızı istedi; bu saatlik bırakıldı.")
             obs.event("board_source.workday_429", site=board[1])
             _STOPPED_AT.append(board)
@@ -216,11 +235,14 @@ class BoardFeed:
         if self._age("feeds") >= self.hours:
             self.state["feeds"] = time.time()
             return [b for b in boards if b[0] != "workday"]
-        sites = sorted(b for b in boards if b[0] == "workday")
+        day_ago = time.time() - 86400
+        refused = {k for k, t in dict(self.state.get("refused") or {}).items() if float(t) > day_ago}
+        sites = sorted(b for b in boards if b[0] == "workday" and b[1] not in refused)
         start = int(self.state.get("next") or 0) % max(1, len(sites))
         self.state["workday"] = time.time()
         self._sites = sites
         _STOPPED_AT.clear()
+        _REFUSED.clear()
         self.state["next"] = start + self.slice if start + self.slice < len(sites) else 0
         return sites[start:start + self.slice]
 
@@ -280,6 +302,12 @@ class BoardFeed:
         sites = getattr(self, "_sites", [])
         if _STOPPED_AT and _STOPPED_AT[-1] in sites:
             self.state["next"] = sites.index(_STOPPED_AT.pop())
+        if _REFUSED:
+            day_ago = time.time() - 86400
+            rested = {k: t for k, t in dict(self.state.get("refused") or {}).items() if float(t) > day_ago}
+            rested.update({board[1]: time.time() for board in _REFUSED})
+            self.state["refused"] = rested
+            _REFUSED.clear()
         for item in jobs:
             decision = router.route(item["url"])
             job = ExternalJob(item["job_id"], item["url"], item["title"], item["company"], item["location"])
