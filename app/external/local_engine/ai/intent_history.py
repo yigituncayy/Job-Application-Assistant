@@ -231,6 +231,12 @@ def employment_card_context(context: str) -> bool:
     return sum(1 for pattern in _EMPLOYMENT_ROW_KINDS if pattern.search(nearby)) >= 2
 
 
+def applicant_contact_block(context: str) -> bool:
+    """Does this text hold the applicant's own first AND last name boxes?"""
+    nearby = normalize_text(context)
+    return bool(re.search(r"\b(?:first|given) name\b", nearby) and re.search(r"\b(?:last|family|sur) ?name\b", nearby))
+
+
 def _work_history_intent(label: str, context: str = "") -> str:
     """Classify atomic fields owned by a repeatable employment-history row.
 
@@ -263,6 +269,10 @@ def _work_history_intent(label: str, context: str = "") -> str:
     if own in {"supervisor", "supervisor name", "manager", "manager name"}:
         return "WORK_HISTORY_SUPERVISOR"
     if own in {"phone", "phone number", "telephone", "employer phone", "supervisor phone"}:
+        # Beside his own First / Last Name it is his: Enovos (SuccessFactors)
+        # puts the whole page in one container and stopped here (2026-12-19).
+        if own not in {"employer phone", "supervisor phone"} and applicant_contact_block(context):
+            return ""
         return "WORK_HISTORY_PHONE"
     if own in {"salary", "previous salary", "ending salary", "starting salary"}:
         return "WORK_HISTORY_SALARY"

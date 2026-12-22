@@ -951,3 +951,23 @@ def test_the_record_answers_closed_questions(question, expected):
 def test_standing_abroad_is_not_claimed(question):
     _intent, plan = _plan(question, ["Yes", "No"], location="Ottawa, ON, Canada", kind="radio")
     assert plan is not None and plan["value"] == "No"
+
+
+# Live labels, 2026-12-19..22 (Pinsent Masons, Enovos).
+@pytest.mark.parametrize("question, expected", [
+    ("Do you require any adjustments to the recruitment process?", "no"),
+    ("Are you able to perform the essential functions with or without reasonable accommodation?", "yes"),
+    ("If you are hired, will you need visa sponsorship or any other work authorization to continue employment?", None),
+])
+def test_adjustments_and_other_work_authorization(question, expected):
+    from app.external.local_engine.ai.answer_truth import expected_yes_no
+
+    verdict = expected_yes_no(question, _profile())
+    assert (verdict[0] if verdict else None) == expected
+
+
+def test_own_phone_beside_own_name_is_not_an_employers_phone():
+    from app.external.local_engine.ai.intent_classification import classify_intent
+
+    page = "Experience First Name Last Name Phone Number current employer start date end date job title"
+    assert classify_intent("Phone Number", page, kind="tel", options=[]) == "PROFILE_PHONE"

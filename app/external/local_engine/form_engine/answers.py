@@ -11,6 +11,7 @@ from ..utils import bool_value, german_profile_name_kind, is_name_prefix
 from .... import obs
 from ..ai.form_agent_v2 import classify_intent
 from ..ai.form_agent_v2 import employment_card_context, looks_like_salutation_options
+from ..ai.intent_history import applicant_contact_block
 from ..ai.form_agent_v2 import plan_from_profile_object
 from ..ai.form_agent_v2 import refers_to_prior_employment
 from ..ai.intent_classification import asks_for_detail
@@ -1332,7 +1333,8 @@ class AnswerSelectionMixin(FormEngineConstants):
         # honorific rule and the applicant's SALUTATION was written into the
         # job-title box -- observed live on SmartRecruiters, with "Title is
         # required" still showing underneath it.
-        history_owned = employment_card_context(field.context_text)
+        history_owned = employment_card_context(field.context_text) and not (
+            label in {"phone", "phone number", "telephone"} and applicant_contact_block(field.context_text))
         if history_owned and (
             label in {
                 "employer", "employer name", "address city", "address/city",
