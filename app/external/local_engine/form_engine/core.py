@@ -29,6 +29,18 @@ from .common import (
 from .constants import FormEngineConstants
 
 
+def _same_answer(shown: str, expected: str) -> bool:
+    """Equal, or one long text read back cut short.
+
+    MSD's consent list draws a 330-character row; one reader keeps 300 of it
+    and the chosen row counted as unanswered twice (2026-12-22).
+    """
+    one, two = normalize_text(shown), normalize_text(expected)
+    if one == two:
+        return True
+    return min(len(one), len(two)) >= 120 and (one.startswith(two) or two.startswith(one))
+
+
 class FormEngineCore(FormEngineConstants):
     """Construction, cancellation, DOM generation and the operation ledger."""
 
@@ -692,7 +704,7 @@ class FormEngineCore(FormEngineConstants):
         if (
             expected is None
             and normalize_text(expected_answer)
-            and normalize_text(str(field.value or "")) == normalize_text(expected_answer)
+            and _same_answer(str(field.value or ""), expected_answer)
             and field.valid
             and not str(field.error or "").strip()
         ):
@@ -716,7 +728,7 @@ class FormEngineCore(FormEngineConstants):
             # reader did not know the widget, and Submit was blocked on it.
             # Equality only: a wrapper listing every option never equals one.
             if (
-                normalize_text(str(field.value or "")) == normalize_text(expected_answer)
+                _same_answer(str(field.value or ""), expected_answer)
                 and normalize_text(expected_answer)
                 and field.valid
                 and not str(field.error or "").strip()

@@ -442,6 +442,10 @@ class LocalFallbackProcessor:
         # cezanneHR (ABP) stamps "JOB CLOSED / Thanks to all applicants!" over
         # a live-looking form; Apply was pressed three times (2026-11-06).
         r"|^\s*job\s+closed\s*!?\s*$|\bthanks\s+to\s+all\s+applicants\b"
+        # Amazon: "Sorry, the job you're looking for is not available".
+        r"|\bjob\s+you\s*(?:re|are)\s+looking\s+for\s+is\s+(?:not|no\s+longer)\s+available\b"
+        # Traits (Billennium): "could not be found or is no longer available."
+        r"|\b(?:job\s+posting|job|position|vacancy)\s+could\s+not\s+be\s+found\b"
         # talentglade: "Position not found / This role may have closed or moved."
         r"|^\s*(?:position|job|role|vacancy|posting)\s+not\s+found\s*\.?\s*$"
         r"|\b(?:role|position|job|posting)\s+may\s+have\s+(?:closed|expired|been\s+filled)\b"
@@ -4647,7 +4651,7 @@ class LocalFallbackProcessor:
                     # Unattended only; a person watching still gets the prompt.
                     if self._nobody_watching() and checkpoint_code in {
                         "sensitive_fact_manual", "record_missing", "account_password_mismatch",
-                        "account_two_factor",
+                        "account_two_factor", "assessment_required",
                     }:
                         capture = self.debug.capture(
                             page, job=job, stage=f"hopeless_{checkpoint_code}", error=exc,

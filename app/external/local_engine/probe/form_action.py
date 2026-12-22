@@ -79,6 +79,20 @@ _SCAN_JS = (
         }
         return false;
       };
+      // A FIELD SCROLLED OUT OF ITS OWN PANE ENDS WHERE THE PANE ENDS. GoHire's
+      // form scrolls inside .form-container above a fixed row of buttons; the
+      // questions below the fold put the line under "Submit" (Phaistos).
+      const paneBottom = (el) => {
+        let limit = Infinity;
+        for (let n = parentOf(el), d = 0; n && n !== document.body && d < 25; n = parentOf(n), d++) {
+          try {
+            if (/(auto|scroll)/.test(getComputedStyle(n).overflowY) && n.scrollHeight > n.clientHeight + 4) {
+              limit = Math.min(limit, n.getBoundingClientRect().bottom);
+            }
+          } catch (_) { break; }
+        }
+        return limit;
+      };
       const formAnchors = anchors.filter((a) => !E.closestDeep(a, 'footer,[role="contentinfo"]') && !floating(a));
       for (const a of (formAnchors.length ? formAnchors : anchors)) {
         const r = a.getBoundingClientRect();
@@ -90,10 +104,10 @@ _SCAN_JS = (
           'input:not([type="hidden"]),textarea,select,[role="radio"],[role="checkbox"],label'
         )].filter((x) => E.visible(x)) : [];
         if (own.length && a.querySelector && a.querySelector('button,[role="button"],input[type="submit"]')) {
-          for (const x of own) lastBottom = Math.max(lastBottom, x.getBoundingClientRect().bottom);
+          for (const x of own) lastBottom = Math.max(lastBottom, Math.min(x.getBoundingClientRect().bottom, paneBottom(x)));
           continue;
         }
-        lastBottom = Math.max(lastBottom, r.bottom);
+        lastBottom = Math.max(lastBottom, Math.min(r.bottom, paneBottom(a)));
       }
       const ownerChain = chainOf(owner);
       const depthAbove = (node) => {
@@ -205,6 +219,9 @@ _AUXILIARY = re.compile(
     r"|select file|attach|hochladen|durchsuchen|datei|print|download|share|save (?:as )?draft"
     r"|save for later|save progress|entwurf|preview|vorschau|edit|bearbeiten|change|ändern"
     r"|show more|mehr anzeigen|read more|close|schließen|schliessen|dismiss|skip to|paste"
+    # PeopleAdmin's section jumper ("Go to Section: [Demographics] [Go]") sat
+    # under the last field and won over Save & Continue four times (CNC).
+    r"|^\s*go\s*$"
     r"|exit|powered by|click here|learn more|job board|toggle|captcha|not a robot)\b",
     re.I,
 )

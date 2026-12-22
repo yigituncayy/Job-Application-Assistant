@@ -3685,7 +3685,7 @@
                 // ancestor within three levels is the select's painted face.
                 const paintedFace = node.tagName === 'SELECT' && !(container && visible(container))
                   ? [node.parentElement, node.parentElement?.parentElement, node.parentElement?.parentElement?.parentElement]
-                      .find(el => el && !el.matches('form,body') && visible(el)) : null;
+                      .find(el => el && !/^(FORM|BODY)$/i.test(String(el.nodeName || '')) && typeof el.closest === 'function' && visible(el)) : null;
                 const hiddenNativeSelect = node.tagName === 'SELECT'
                   && node.options?.length > 1
                   && ((container && visible(container)) || Boolean(paintedFace));

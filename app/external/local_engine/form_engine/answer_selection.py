@@ -3173,6 +3173,8 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     # with his whole history. Stopping there threw away
                     # a finished form over its last question.
                     if not engine._stance_or_open_question(field):
+                        print("      [MANUAL-FIELD] satırlar: "
+                              + " | ".join(str(o)[:70] for o in (field.options or [])[:15]))
                         raise ManualCheckpoint(
                             f"Form Agent bu zorunlu alan için doğrulanabilir gerçek bulamadı: {field.label}",
                             code="form_agent_manual_required", recoverable=True,
