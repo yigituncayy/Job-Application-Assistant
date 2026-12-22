@@ -138,6 +138,32 @@ class ChoiceWriterMixin(FormEngineConstants):
         if toggled:
             self.page.wait_for_timeout(120)
             return
+        # THE STATEMENT'S OWN "ACCEPT" TICKS THE BOX. SuccessFactors' capture
+        # form (Yamaha): the hidden box sits in a label whose link opens the
+        # privacy dialog; set by hand it reads checked while Submit stays
+        # disabled until the dialog's Accept is pressed (2026-12-20).
+        if yes:
+            try:
+                behind = target.evaluate(
+                    """el => {
+                      if (!el.matches?.('input[type="checkbox"]')) return false;
+                      const label = el.closest('label') || (el.id && document.querySelector(
+                        `label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`));
+                      const r = el.getBoundingClientRect();
+                      const link = label?.querySelector('[data-toggle="modal"],[data-bs-toggle="modal"]');
+                      if (!link || (r.width > 4 && r.height > 4)) return false;
+                      // The link is drawn only once a country is chosen; the
+                      // box ticked before that is accepted again at the gate.
+                      if (!link.getBoundingClientRect().width) { el.setAttribute('data-eaa-unread-statement', '1'); return false; }
+                      return true;
+                    }""")
+                if behind and self.accept_privacy_dialog():
+                    self.page.wait_for_timeout(200)
+                    if target.is_checked():
+                        print("      [CONSENT] gizlilik metni kendi 'Accept' düğmesiyle onaylandı")
+                        return
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_fill_checkbox.statement_dialog")
         # A 1px box is painted by its label (rexx: <i> icon at the label's
         # left edge). A forced click on the pixel landed on <body>; the
         # label's middle is its "Privacy policy" link. Click the painted edge.

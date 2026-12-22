@@ -197,7 +197,14 @@ class ConsentMixin(FormEngineConstants):
                         const tied=el.id?document.querySelector('label[for="'+CSS.escape(el.id)+'"]'):null;
                         const demanded=el.getAttribute('aria-haspopup')==='dialog'&&legal.test(named)
                           &&(/\brequired\b/i.test(named)||!!(tied&&(/\*/.test(tied.innerText||'')||tied.querySelector('.required,[class*="required" i]'))));
-                        if(!demanded&&!openerRx.test(label)){
+                        // The label of an unticked box whose words open the
+                        // statement (Yamaha's "I have reviewed the Data
+                        // Privacy Consent Statement.").
+                        const boxLabel=el.closest('label');
+                        const box=boxLabel&&(boxLabel.querySelector('input[type=checkbox]')||(boxLabel.htmlFor&&document.getElementById(boxLabel.htmlFor)));
+                        const boxed=!!box&&(!box.checked||box.hasAttribute('data-eaa-unread-statement'))&&legal.test(label)&&!marketing.test(label)
+                          &&el.matches('[data-toggle="modal"],[data-bs-toggle="modal"]');
+                        if(!demanded&&!boxed&&!openerRx.test(label)){
                           // TÜV Rheinland: "Please read and accept our Privacy
                           // Policy to continue." with a button "Privacy notice"
                           // -- the card asks, the button only names the paper.
@@ -292,6 +299,7 @@ class ConsentMixin(FormEngineConstants):
                       for(const dialog of dialogs){
                         const target=acceptIn(dialog);
                         if(!target) continue;
+                        document.querySelectorAll('[data-eaa-unread-statement]').forEach(n=>n.removeAttribute('data-eaa-unread-statement'));
                         const label=clean(target.innerText||target.value||'');
                         // Some statements enable Accept only once read to the end.
                         for(const pane of [dialog,...dialog.querySelectorAll('*')]){
