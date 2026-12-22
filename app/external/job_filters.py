@@ -35,7 +35,7 @@ DEFAULT_REQUIRED_TITLE_WORDS: tuple[str, ...] = (
     r"sys\w*", r"systems?", r"systeem\w*", r"syst[eè]mes?", r"sistem\w*", r"järjestelmä\w*",
     r"net\w*ops", r"network\w*", r"netzwerk\w*", r"netwerk\w*", r"r[ée]seaux?", r"redes", r"rete",
     r"võrgu\w*", r"ağ", r"tietoliikenne\w*", r"telecom\w*", r"telekom\w*", r"voip",
-    r"infra\w*", r"cloud\w*", r"devops", r"azure", r"aws", r"gcp", r"kubernetes",
+    r"infra\w*", r"cloud\w*", r"devops", r"sre", r"site reliability", r"azure", r"aws", r"gcp", r"kubernetes",
     r"microsoft", r"m365", r"o365", r"office ?365", r"intune", r"sccm", r"active directory",
     r"help ?-?desk", r"service ?-?desk", r"desktop", r"deskside", r"end[- ]?user", r"endpoint",
     r"workplace", r"workspace", r"support\w*", r"soporte", r"destek\w*", r"lähituki\w*",
