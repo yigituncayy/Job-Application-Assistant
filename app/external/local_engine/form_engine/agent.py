@@ -788,7 +788,13 @@ class FieldAgentMixin(FormEngineConstants):
             prepared.label, prepared.context_text,
             kind=prepared.kind, options=list(prepared.options or []),
         )
-        if intent in {"START_DELAY_DAYS", "WEEKLY_AVAILABILITY_HOURS"}:
+        # Real rows ("35–48 hours") are choices, not a counter's +/- pair:
+        # TalentGlade's radio was "promoted" to a number, answered 40, and the
+        # gate never matched the receipt to the ticked row (2026-12-22).
+        real_rows = [o for o in list(prepared.options or [])
+                     if str(o or "").strip() and not self._is_stepper_pseudo_option(o)]
+        if intent in {"START_DELAY_DAYS", "WEEKLY_AVAILABILITY_HOURS"} and not (
+                prepared.kind in {"radio", "checkbox_group", "select"} and len(real_rows) >= 2):
             try:
                 target = self._scope.locator(f'[data-eaa-field="{prepared.key}"]').first
                 rebound = bool(target.count() and target.evaluate(

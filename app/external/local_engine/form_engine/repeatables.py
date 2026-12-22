@@ -784,19 +784,21 @@ class RepeatableSectionMixin(FormEngineConstants):
     #: editor's own section (a heading level stops the climb).
     _SAVED_CARDS_JS = r"""
     (el) => {
-      const actRx = /^(edit|delete|remove|bearbeiten|l[oö]schen|entfernen|modifier|supprimer|editar|eliminar|bewerken|verwijderen|×|x|menu|more|more options|options|actions|⋮|…)$/i;  // HiBob: a card's only control is aria-label "Menu" (2026-12-21: Turkish x3, English x3)
+      const actRx = /^(edit|delete|remove|bearbeiten|l[oö]schen|entfernen|modifier|supprimer|editar|eliminar|bewerken|verwijderen|×|x|menu|more|more options|options|actions|⋮|…|(?:delete|remove|edit)\s+(?:language|row|entry|item))$/i;  // HiBob: a card's only control is aria-label "Menu" (2026-12-21: Turkish x3, English x3)
       const said = b => String(b.getAttribute('aria-label') || b.innerText || '').trim();
       let node = el.parentElement;
       for (let d = 0; node && d < 14 && node !== document.body; d++, node = node.parentElement) {
         const cards = [];
-        for (const btn of node.querySelectorAll('button,[role="button"]')) {
+        // Elevato (Seaonics) draws the row's own control as a bare link,
+        // <a>Delete language</a>; unread, English was added twice (2026-12-20).
+        for (const btn of node.querySelectorAll('button,[role="button"],a')) {
           if (!actRx.test(said(btn))) continue;
           let card = btn.parentElement;
           // HiBob nests its kebab five wrappers below the card text: climb
           // further, but never past a box holding another card's control.
           for (let k = 0; card && k < 8; k++, card = card.parentElement) {
             if (card.contains(el) || card.querySelector('input,select,textarea')) { card = null; break; }
-            if ([...card.querySelectorAll('button,[role="button"]')].filter(b => actRx.test(said(b))).length > 2) { card = null; break; }
+            if ([...card.querySelectorAll('button,[role="button"],a')].filter(b => actRx.test(said(b))).length > 2) { card = null; break; }
             const text = String(card.innerText || '').replace(/\b(edit|delete|remove)\b/gi, '').trim();
             if (text.length > 1) { cards.push(text); break; }
           }

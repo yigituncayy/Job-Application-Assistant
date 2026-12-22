@@ -898,6 +898,13 @@ class PhoneNumberMixin(FormEngineConstants):
                     obs.swallowed(_obs_exc, "_open_dial_and_type.ready")
                 if not self._keys_reach(target):
                     continue
+                # THE SEARCH BOX REMEMBERS THE LAST TERM. TalentGlade reopened
+                # with "Turkey" in it; "+90" made "Turkey+90", no row, and the
+                # number stayed under +49 (2026-12-20). Only the picker's own
+                # box is selected, never an answer of the form.
+                self.page.evaluate(
+                    """() => { const a = document.activeElement;
+                      if (a && a.matches?.('input') && !a.hasAttribute('data-eaa-field') && a.value) a.select(); }""")
                 self.page.keyboard.type(term, delay=60)
                 # The term makes the wait end on the FILTERED list (<=12 rows
                 # or the term on top), which is what the fixed 700 ms

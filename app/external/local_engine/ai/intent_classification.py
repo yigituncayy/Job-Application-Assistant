@@ -1460,6 +1460,13 @@ def _classify_intent(
     if asks_current_pay(own):
         return "CURRENT_SALARY"
 
+    # TalentGlade splits the pay question: "MINIMUM AMOUNT", "CURRENCY",
+    # "PER" [Hour, Month, Year]; the number was left to a person (2026-12-20).
+    if re.fullmatch(r"(?:minimum|min|expected|desired) amount", own.strip(" *:")):
+        return "SALARY_EXPECTATION"
+    if own.strip(" *:") == "per" and any(normalize_text(str(o)) in {"year", "month"} for o in (options or [])):
+        return "SALARY_FREQUENCY"
+
     if _contains_any(text, (
         "salary", "compensation", "financial expectations", "expected pay",
         "desired pay", "pay expectation", "expected annual", "expected monthly",
