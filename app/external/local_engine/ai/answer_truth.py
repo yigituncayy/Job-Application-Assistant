@@ -384,6 +384,17 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
             if abs(age - limit) > 1:
                 below = bool(re.search(r"\b(?:under|younger than|below|less than)\b", q))
                 return ("yes" if (age < limit) == below else "no"), f"age {age} on record"
+    # HE NEEDS NO ADJUSTMENTS (no disability on record): 37 remembered answers
+    # say No; Pinsent Masons got a model's Yes and then an invented reason
+    # (2026-12-19). "Able to do the job with or without accommodation" is Yes.
+    if re.search(r"\b(?:adjustments?|accommodations?)\b", q) and normalize_text(
+            str(personal.get("disability") or personal.get("disability_status") or "")).split(" ")[0] in {"no", "none", "not"}:
+        if re.search(r"\bwith or without\b", q) and re.search(r"\b(?:able|can you|perform|capable)\b", q) \
+                and not _NEGATED.search(re.sub(r"\bwith or without\b", " ", q)):
+            return "yes", "can do the job without adjustments"
+        if re.search(r"\b(?:require|requires|need|requesting|request|want to request|would you like)\b", q) \
+                and not re.search(r"\b(?:housing|relocat\w*|rent|visa|sponsor\w*|salary|with or without|without)\b", q):
+            return "no", "no adjustments needed (record)"
     # A TRADE OUTSIDE IT IS A RECORD: "Do you have experience in installing
     # stairlifts, wheelchair lifts, home elevators ...?" went Yes as a
     # technical claim (2026-12-19). None of these is on record.
@@ -502,7 +513,9 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         return "no", f"never worked for {employer}"
     # Cigna: "If you become employed by The Cigna Group, will you be engaged or
     # involved in any other business or employment ...?" went Yes.
-    if re.search(r"\b(?:any )?(?:other|outside|secondary|side|additional) (?:business\w*|employment|jobs?|work|occupation|activit\w*)\b", q) \
+    # "visa sponsorship or any OTHER WORK authorization" is a legal question.
+    if not re.search(r"\b(?:visa|sponsor\w*|authori[sz]ation|permit)\b", q) \
+            and re.search(r"\b(?:any )?(?:other|outside|secondary|side|additional) (?:business\w*|employment|jobs?|work|occupation|activit\w*)\b", q) \
             and re.search(r"\b(?:engaged|involved|hold|have|own|run|plan|intend|continue|perform|employed)\b", q) \
             and not re.search(r"\b(?:willing|able|open|prepared|happy|interested|consider)\b", q):
         return "no", "no other business or employment"

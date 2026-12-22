@@ -2579,8 +2579,15 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     if chosen is None and field.kind in {"radio", "select", "combobox"} and field.options:
         from ..ai.answer_truth import expected_yes_no
         from ..ai.option_matching import no_option, yes_option
+        asked = str(field.label or "")
+        # Oracle labels the pair "Please select an option:"; the question is
+        # the text above it (Pinsent Masons).
+        if re.match(r"(?i)^\W*(?:please )?(?:select|choose)(?: an?| one)?(?: option| answer)?\W*$", asked):
+            above = str(field.context_text or "")
+            hit = re.findall(r"[^.?!\n]*\b(?:adjustments?|accommodations?)\b[^.?!\n]*\?", above) if len(above) < 1500 else []
+            asked = hit[-1].strip() if hit else asked
         try:
-            verdict = expected_yes_no(str(field.label or ""), dict(getattr(engine, "profile_data", {}) or {}))
+            verdict = expected_yes_no(asked, dict(getattr(engine, "profile_data", {}) or {}))
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "choose_answer.truth_first")
             verdict = None
@@ -2615,6 +2622,19 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 chosen = (field, word)
                 chosen_meta = {"source": "TRUTH_RECORD", "intent": "RECORD_YES_NO"}
                 print(f"      [TRUTH-FIRST] {label_s[:70]}: {word} ({verdict[1][:60]})")
+
+    # DETAILS OF ADJUSTMENTS HE DOES NOT NEED. The model wrote a salary there,
+    # and "I need to relocate to Prague" under "accommodation request".
+    if chosen is None and field.kind in {"text", "textarea", ""} and re.search(
+            r"(?i)\b(?:details?|describe|description|specify|state|information|explain)\b.{0,60}\b(?:adjustments?|accommodations?)\b"
+            r"|\b(?:adjustments?|accommodations?)\b.{0,40}\b(?:details|request|below)\b", str(field.label or "")) \
+            and not re.search(r"(?i)\b(?:housing|relocat\w*|rent)\b", str(field.label or "")):
+        if not field.required:
+            _skip(ignored_optional, field, "uyarlama gerekmiyor")
+            engine._mark_deliberate_blank(field)
+            return None
+        chosen = (field, "No adjustments needed.")
+        chosen_meta = {"source": "TRUTH_RECORD", "intent": "NO_ADJUSTMENTS"}
 
     # "IF YES ..." UNDER A "NO" IS NOT A QUESTION. Microsoft: "If yes, what
     # location did you work from?" under "Have you worked for Microsoft?" = No
