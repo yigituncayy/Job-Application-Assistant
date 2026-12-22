@@ -24,6 +24,9 @@ ACTION_SELECTOR = (
     # it out: <a class="ink-button main-action">Candidate-se</a>, no href
     # (Noesis, application_entry_not_found; the supervisor chose "Autenticar").
     'button,a[href],a[class*="btn" i],a[class*="button" i],[role="button"],[onclick],'
+    # Net-Connect (Vue): <a aria-disabled="false" class="... cursor-pointer">
+    # Submit Application</a>, no href, no role, no "btn" (2026-12-20).
+    'a[aria-disabled]:not([href]),a[class*="cursor-pointer" i]:not([href]),'
     'input[type="button"],input[type="submit"],'
     # hibob's "Overview | Application" are href-less <a role="tab">; the
     # Application tab is the form. Only its label can make it a way in.
