@@ -11,6 +11,8 @@ A desktop automation system that finds IT jobs, opens each employer's applicatio
 
 It began as a small script for LinkedIn Easy Apply. The hard part turned out to be everything after the "Apply" button. Every employer has a different form, built with a different framework, often in a different language. Most of this repository is the engine that reads, answers and verifies those forms.
 
+> **New here?** Download the project, double-click `setup.bat`, and follow the **[step-by-step setup guide](docs/setup_guide.md)**. No programming is needed.
+
 **Contents:** [What it does](#what-it-does) · [How it works](#how-it-works) · [Architecture](#architecture) · [Engineering problems](#engineering-problems) · [Setup](#setup) · [Project layout](#project-layout) · [Configuration](#configuration) · [Tools](#tools) · [Privacy](#privacy) · [Limits](#limits)
 
 ## What it does
