@@ -25,7 +25,7 @@ from typing import Any
 from . import obs
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
-_EXTERNAL_CONFIG = _PROJECT_ROOT / "app" / "external" / "external_config.json"
+_EXTERNAL_CONFIG = _PROJECT_ROOT / "external_config.json"
 
 # Resolved once per process; None means "not resolved yet", False means
 # "unavailable, stop trying".

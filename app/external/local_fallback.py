@@ -5548,11 +5548,13 @@ class LocalFallbackProcessor:
     def _build_runtime(self) -> tuple[AppConfig, ProfileStore]:
         # One CV policy: every country / ATS receives the same normal resume.
         # The old International/no-photo branching is intentionally disabled.
-        resume = self._find_resume("Candidate_CV.pdf")
+        cv_name = str(((self.config.get("linkedin") or {}).get("resumes") or {}).get("default_filename")
+                      or "Candidate_CV.pdf")
+        resume = self._find_resume(cv_name)
         if resume is None:
             raise FileNotFoundError(
-                "Local ATS fallback için CV bulunamadı: Candidate_CV.pdf. "
-                "Dosyayı proje köküne, assets klasörüne veya Desktop'a koy."
+                f"Local ATS fallback için CV bulunamadı: {cv_name}. setup.bat ile ekle ya da "
+                "dosyayı proje köküne, assets klasörüne veya Desktop'a koy."
             )
 
         cover_text = self.runtime_dir / "Cover_Letter_General.txt"

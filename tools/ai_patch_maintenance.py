@@ -36,7 +36,7 @@ from app.external.local_engine.ai.patch_maintenance import (  # noqa: E402
 
 
 def load_config() -> tuple[object, Path]:
-    config_path = ROOT / "app" / "external" / "external_config.json"
+    config_path = ROOT / "external_config.json"
     if not config_path.is_file():
         print(f"external_config.json not found at {config_path}")
         raise SystemExit(2)

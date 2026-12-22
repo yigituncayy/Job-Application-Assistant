@@ -11,7 +11,7 @@ A desktop automation system that finds IT jobs, opens each employer's applicatio
 
 It began as a small script for LinkedIn Easy Apply. The hard part turned out to be everything after the "Apply" button. Every employer has a different form, built with a different framework, often in a different language. Most of this repository is the engine that reads, answers and verifies those forms.
 
-**Contents:** [What it does](#what-it-does) · [How it works](#how-it-works) · [Architecture](#architecture) · [Engineering problems](#engineering-problems) · [Setup](#setup) · [Configuration](#configuration) · [Tools](#tools) · [Privacy](#privacy) · [Limits](#limits)
+**Contents:** [What it does](#what-it-does) · [How it works](#how-it-works) · [Architecture](#architecture) · [Engineering problems](#engineering-problems) · [Setup](#setup) · [Project layout](#project-layout) · [Configuration](#configuration) · [Tools](#tools) · [Privacy](#privacy) · [Limits](#limits)
 
 ## What it does
 
@@ -105,30 +105,54 @@ The longer explanations are in the [engineering notes](docs/engineering-notes.md
 
 ## Setup
 
-You need Windows, Python 3.10 or newer, and the Brave browser.
+You need Windows 10 or 11. Setup offers to install Python and the Brave browser if they are missing.
 
 ```powershell
 git clone https://github.com/yigituncayy/Job-Application-Assistant.git
 cd Job-Application-Assistant
-.\install.bat
+.\setup.bat
 ```
 
-The installer creates a virtual environment and copies the example profile. Then:
+No Git? Use **Code > Download ZIP**, unpack it and double-click `setup.bat`.
 
-1. Fill in `app/external/profile.json` with your own details.
-2. Fill in `app/external/career_knowledge.json` with your real experience. Free-text answers are built from it.
-3. Put your CV in `assets/` and set its file name in `config.json`.
-4. Add at least one AI key: `powershell -File tools\setup_ai_keys.ps1`.
-5. Keep `review_before_submit` set to `true` in `external_config.json`. The program then waits for your approval before each submission.
+A guided window then asks for everything the program needs:
+
+| Step | What you give it | Where it is kept |
+|---|---|---|
+| 1. Your details | Name, contact, work permits, languages | `app/external/profile.json` |
+| 2. CV and documents | Drag your CV into the window; photo and cover letter are optional | `assets/` |
+| 3. AI keys | At least one free key, for example from [Groq](https://console.groq.com/keys). Each key is tested at once. | Windows user settings |
+| 4. Experience | With your consent, an AI service reads your jobs and education from the CV. You check the result. | `app/external/career_knowledge.json` |
+| 5. Portal password | A new password for employers' account pages | `app/external/profile.json`, as plain text |
+| 6. Gmail (optional) | An app password, to read codes and replies | Windows user settings |
+| 7. Job search | Roles, regions, and whether to wait for your approval before sending | `external_config.json` |
+
+ENTER skips a step or keeps the current value. Run `setup.bat` again at any time to change one thing, or `setup.bat --check` to see what is ready.
+
+Then open **`start.bat`** and pick what to run. On the first run, sign in to LinkedIn once in the Brave window that opens.
 
 | Start | Purpose |
 |---|---|
+| `start.bat` | Menu for everything below, plus Easy Apply, the skills report and setup |
 | `run_external_only.bat` | LinkedIn jobs on employers' sites |
 | `run_indeed.bat` | Indeed jobs, in a separate browser |
-| `run_easy_only.bat` | LinkedIn Easy Apply |
-| `run_mail.bat` or `run_mail_gui.bat` | Reply triage, in the console or a window |
+| `run_mail_gui.bat` | Reply triage window |
 
 Run the tests with `.venv\Scripts\python -m pytest`.
+
+## Project layout
+
+```text
+setup.bat  start.bat            install and start
+run_*.bat                       direct shortcuts
+easy_main.py  external_main.py  mail_main.py
+config.json  external_config.json  mail_config.json
+app/                            the three engines, setup and logging
+tools/                          diagnosis and maintenance commands
+tests/                          regression tests
+docs/                           engineering notes
+assets/  data/                  your documents and local databases (ignored by Git)
+```
 
 ## Configuration
 
@@ -165,11 +189,12 @@ Most behaviour is set in [`external_config.json`](external_config.json).
 - Job sites may restrict automated use in their terms. This is a personal engineering project. Check a site's rules before using it there.
 - When an application form shows a CAPTCHA, the tab is left open for a person. The Indeed scanner has its own handling, which tries to tick a verification checkbox before it waits.
 - Forms change, and some still cannot be completed.
+- Work-permit rules were built for an applicant living in Türkiye. There is one answer for Türkiye and one for all other countries, so review these questions if your situation is different.
 - You are responsible for every answer sent in your name. Review them.
 
 ## About this repository
 
-The commit history is the real development history, with personal data removed before publication. Contact details, past employers and similar values are placeholders, and private files were removed from every commit. Commit messages, older [release notes](docs/history) and much of the console output are in Turkish.
+The commit history is the real development history, with personal data removed before publication. Contact details, past employers and similar values are placeholders, and private files were removed from every commit. Commit messages and much of the console output are in Turkish.
 
 AI coding tools assisted the development, as the commit trailers show.
 

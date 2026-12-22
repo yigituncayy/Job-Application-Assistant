@@ -21,7 +21,7 @@ def main() -> int:
     parser.add_argument("--check-baseline", action="store_true",
                         help="also require the historical Easy Apply hashes to match")
     parser.add_argument("--no-pause", action="store_true",
-                        help="used by self_test.bat for unattended execution")
+                        help="do not wait for a key at the end")
     args = parser.parse_args()
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):

@@ -38,9 +38,7 @@ Gmail baglantisi icin tek seferlik kurulum
 1) Google hesabinda 2 Adimli Dogrulama acik olmali.
 2) https://myaccount.google.com/apppasswords adresinden 16 haneli bir
    "uygulama sifresi" olustur (normal hesap sifresi IMAP'te calismaz).
-3) Bu klasorde su komutu calistir ve sifreyi yapistir:
-
-   powershell -ExecutionPolicy Bypass -File tools/setup_gmail.ps1
+3) setup.bat dosyasini ac, Gmail adimini sec ve sifreyi yapistir.
 
 4) Acik terminali kapatip yeniden ac, sonra:  python mail_main.py --check
 """
