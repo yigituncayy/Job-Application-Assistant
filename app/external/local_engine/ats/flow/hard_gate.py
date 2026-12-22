@@ -75,8 +75,35 @@ def _digits_where_refused(adapter: Any) -> None:
             obs.swallowed(_obs_exc, "hard_gate.digits_only")
 
 
+def _password_pair_restored(adapter: Any) -> None:
+    """Both boxes of a registration password hold the portal's stored one.
+
+    SuccessFactors re-draws the page after a refused Apply or an accepted
+    privacy notice and puts its own mask into the password boxes; only one was
+    typed again and Apply was refused for "Retype Password" (PartnerRe,
+    2026-12-22).
+    """
+    try:
+        boxes = [b for b in adapter.page.locator("input[type=password]").all()[:4] if b.is_visible()]
+        if len(boxes) != 2:
+            return
+        stored = str(adapter.form.answer_engine.profile.credentials_for(str(adapter.page.url or "")).get("password") or "")
+        held = [str(b.input_value(timeout=500) or "") for b in boxes]
+        if not stored or stored not in held or held[0] == held[1]:
+            return
+        for box, value in zip(boxes, held):
+            if value != stored:
+                box.fill(stored, timeout=1500)
+                box.press("Tab")
+        adapter.page.wait_for_timeout(300)
+        print("      [HARD-GATE] iki parola kutusu farklıydı; ikisi de kayıtlı parolaya getirildi")
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "hard_gate.password_pair")
+
+
 def execute(run: Any) -> PhaseResult:
     adapter = run.adapter
+    _password_pair_restored(adapter)
     # NO FALSE LEGAL ANSWER LEAVES THE PAGE, WHOEVER WROTE IT. SuccessFactors
     # (Swiss Re) restored "Are you authorized/eligible to work in the job
     # location? Yes" from the candidate profile; the ordered fill stopped at

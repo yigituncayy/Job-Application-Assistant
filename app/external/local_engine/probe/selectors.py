@@ -26,6 +26,9 @@ ACTION_SELECTOR = (
     'button,a[href],a[class*="btn" i],a[class*="button" i],[role="button"],[onclick],'
     # Net-Connect (Vue): <a aria-disabled="false" class="... cursor-pointer">
     # Submit Application</a>, no href, no role, no "btn" (2026-12-20).
+    # GoHire (Angular): <div class="btn primary-btn"><p>Submit</p></div>, no
+    # role, no onclick; a finished form was left unsent (Phaistos, 2026-12-22).
+    'div[class~="btn" i],span[class~="btn" i],'
     'a[aria-disabled]:not([href]),a[class*="cursor-pointer" i]:not([href]),'
     'input[type="button"],input[type="submit"],'
     # hibob's "Overview | Application" are href-less <a role="tab">; the

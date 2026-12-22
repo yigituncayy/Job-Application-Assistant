@@ -2260,6 +2260,8 @@ class LocalFallbackProcessor:
     _APPLICATION_CAP_RX = re.compile(
         r"reached the (?:maximum number|limit) of (?:\d+ )?(?:job )?applications"
         r"|hit the limit of \d+ (?:job )?applications"
+        # Emirates: "limit of five active applications for UAE-based jobs".
+        r"|reached the limit of \w+ (?:active |open |job )?applications"
         r"|you can'?t submit an application at this time"
         r"|maximum number of (?:active )?applications"
         r"|reached the application limit"
@@ -4343,6 +4345,15 @@ class LocalFallbackProcessor:
                     checkpoint_code = str(getattr(exc, "code", "manual_required") or "manual_required")
                     if self.unattended is not None:
                         self.unattended.note_checkpoint(checkpoint_code, str(exc))
+                    if checkpoint_code in {"action_not_found", "application_entry_not_found", "step_loop"}:
+                        # The step itself can say it (Emirates greys out Next).
+                        cap_line, cap_hours = self._landing_reports_application_cap(page)
+                        if cap_line:
+                            self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", f"site: başvuru sınırı: {cap_line}")
+                            self.tracking_db.rest_for(job_id, hours=max(cap_hours, 168.0))
+                            self._note_site_cap(str(page.url or ""), max(cap_hours, 168.0))
+                            print(f"      ! Site başvuru sınırında ({cap_line[:90]}); site atlanacak.")
+                            return False
                     if checkpoint_code == "application_limit":
                         # Not the form's verdict: the job is offered again
                         # once the site's cap has had time to lift.

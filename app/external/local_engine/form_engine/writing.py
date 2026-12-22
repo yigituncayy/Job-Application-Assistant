@@ -372,7 +372,10 @@ class FieldWriterMixin(FormEngineConstants):
       // Synmatch: "Keep this under 200 characters." under the Headline.
       const under = [...text.matchAll(/(?:under|less than|fewer than|below)\s*(\d{2,5})\s*(?:characters|chars|zeichen|karakter|caractères|caracteres|tekens)/gi)]
         .map(x => [x[0], String(Number(x[1]) - 1)]);
-      const all = [...m, ...counter, ...under];
+      // SuccessFactors: "Answer size should be 200 characters or less."
+      // (PartnerRe: 240 characters written, refused twice, 2026-12-22).
+      const orLess = [...text.matchAll(/(\d{2,5})\s*(?:characters|chars)\s*(?:or less|or fewer|max(?:imum)?\b|limit\b)/gi)];
+      const all = [...m, ...counter, ...under, ...orLess];
       return all.length ? Math.min(...all.map(x => Number(x[1]))) : 0;
     }
     """

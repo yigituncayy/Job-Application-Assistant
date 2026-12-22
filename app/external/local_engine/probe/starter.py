@@ -141,7 +141,7 @@ _VENDOR_CREDIT_HREF = re.compile(r"utm_(?:campaign|content|medium)=(?:powered[-_
 #: SuccessFactors' lead form ("/lp/Data Capture/"), which was filled as the
 #: application (2026-12-12). "/talentcommunity/apply/<id>" is a real one.
 _TALENT_POOL_HREF = re.compile(
-    r"/lp/data(?:%20|[ +_-])?capture|/talent[-_]?(?:community|network|pool)(?=[/?#]|$)(?!/apply)", re.I,
+    r"/lp/data(?:%20|[ +_-])?capture|/(?:join[-_]?(?:our[-_]?|the[-_]?)?)?talent[-_]?(?:community|network|pool)(?=[/?#]|$)(?!/apply)|[?&]applytype=jtc\b", re.I,
 )
 
 

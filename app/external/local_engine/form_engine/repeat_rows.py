@@ -449,7 +449,9 @@ class RepeatRowsMixin(FormEngineConstants):
         if kind == "language":
             # "This is my native language" ticks the row's language as the
             # mother tongue; it is not the language box.
-            if str(field.kind or "") in {"checkbox", "radio"} and _NATIVE_LANGUAGE_RX.search(label):
+            # Oracle's row flag is the bare word "Native" (Ford sent Turkish: No).
+            if str(field.kind or "") in {"checkbox", "radio"} and (
+                    label == "native" or _NATIVE_LANGUAGE_RX.search(label)):
                 return "native"
             # Workday: "I am fluent in this language." -- the row's flag.
             if str(field.kind or "") in {"checkbox", "radio"} and re.search(r"\b(fluent|fliessend|courant|fluido)\b", label):

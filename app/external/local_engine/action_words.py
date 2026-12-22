@@ -312,6 +312,9 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     # A SPONTANEOUS APPLICATION IS NOT THIS JOB'S. Richemont's Workday header
     # "Spontaneous Application" was taken as the starter over the posting's
     # Apply: three jobs sent the general CRM form instead (2026-11-14).
+    # Proximus' closed advert offers only "Apply spontaneously": its talent
+    # community was filled and stored as sent (BICS, 2026-12-22).
+    "apply spontaneously", "spontaneously apply", "apply for a spontaneous",
     "spontaneous application", "unsolicited application", "speculative application",
     "open application", "general application", "introduce yourself",
     "initiativbewerbung", "candidature spontanée", "candidature spontanee",
