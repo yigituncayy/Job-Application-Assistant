@@ -40,7 +40,7 @@ _ROLE = re.compile(
     r"it (?:support|administrator|engineer|technician|specialist|operations|systems?|service desk|helpdesk|infrastructure)|"
     r"(?:technical|desktop|application|cloud|end user|workplace) support (?:engineer|specialist|technician|analyst)|"
     r"(?:it )?service desk (?:engineer|analyst|agent|specialist|technician)|help ?desk|"
-    r"cloud (?:engineer|administrator|operations engineer|infrastructure engineer|support engineer)|devops engineer|"
+    r"cloud (?:engineer|administrator|operations engineer|infrastructure engineer|support engineer)|devops engineer|site reliability engineer|sre|"
     r"(?:linux|windows|vmware|microsoft 365|m365|azure) (?:systems? )?(?:administrator|engineer|specialist)|"
     r"data cent(?:er|re) (?:technician|engineer|operations (?:technician|engineer))|"
     r"(?:it|linux|windows|cloud|network|microsoft|virtuali[sz]ation) (?:and \w+ )?systems? engineer|"
