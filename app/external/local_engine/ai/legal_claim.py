@@ -76,6 +76,8 @@ _STATUS_RX = re.compile(
     # A modal that grants: "mag in Nederland werken", "darf in Deutschland
     # arbeiten", "allowed to work". Paired with a work/live word like the rest.
     r"|allowed|mag|mogen|darf|durfen"
+    # "Are you LEGAL TO WORK in the country ...?" went Yes (2026-12-20).
+    r"|legal(?= to (?:work|live|reside|be employed))"
     r")\b"
 )
 
@@ -405,6 +407,14 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
                     return LegalClaim(head.topic, head.country, head.evidence, question)
                 break
     probe = normalize_text(question)
+    # A PLACE CALLED NATIONAL AND A LAW THAT REQUIRES ARE NOT THE CLAIM.
+    # "Are you currently located in the National Capital Region" read as a
+    # citizenship question, and "provide verification of ... authorization to
+    # work in Canada, to the extent REQUIRED by law" as needing a permit; both
+    # went Yes (2026-12-19/20).
+    probe = re.sub(r"\bnational (?=capital\b|park\b|harbou?r\b)", " ", probe)
+    probe = re.sub(r"\b(?:to the extent|as|where|if|when) (?:is |may be )?(?:required|permitted|allowed) (?:by|under) (?:\w+ ){0,2}laws?\b", " ", probe)
+    probe = re.sub(r"\s+", " ", probe).strip()
     if context and not _NAMING_WORD_RX.search(probe):
         probe = normalize_text(f"{question} {context}")
     if not probe or _NOT_ABOUT_APPLICANT_RX.search(probe):
@@ -679,6 +689,13 @@ def legal_truth(
             _fact(facts, applicant, "country_residence") or ""
         )
         if not country:
+            # A PLACE THIS MODULE CANNOT NAME, FOR A ROLE ABROAD, IS NOT
+            # ISTANBUL: "Are you currently located in the National Capital
+            # Region?" (Ottawa) went Yes from a model (2026-12-20).
+            if job and not home and re.search(
+                    r"\b(?:live|living|reside|residing|based|located) (?:in|within|near) (?!(?:your|a|an|any|one of)\b)",
+                    normalize_text(claim.question or "")):
+                return False
             return None
         lives_in = COUNTRY_ALIASES.get(country, ())
         return any(normalize_text(alias) == residence for alias in lives_in) or (

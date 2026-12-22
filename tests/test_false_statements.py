@@ -920,3 +920,34 @@ def test_a_bare_yes_no_still_refuses_a_sentence_that_contains_the_word():
     assert find_option("No", ["Oui", "Non"]) == "Non"
     assert find_option("Yes", ["Ja", "Nein"]) == "Ja"
     assert find_option("No", AUSTRIAN_PERMIT_OPTIONS) is None
+
+
+# Labels sent wrong between 2026-12-17 and 2026-12-21, read from the live logs.
+@pytest.mark.parametrize("question, expected", [
+    ("Are you someone with trans experience?", "no"),
+    ("Do you currently work with our Principal Accountant PWC?", "no"),
+    ("Do you have experience in installing stairlifts, wheelchair lifts, home elevators, and other mobility products?", "no"),
+    ("Are you currently working towards a Bachelors or Master's Degree?", "no"),
+    ("Do you have at least five years of experience as an IT Business Analyst, or in a similar role?", "no"),
+    ("Have you completed the twelfth (12th) school grade, or GED?", "yes"),
+    # An age is not a career: the years rule must not answer these.
+    ("Are you 16 years of age or over?", "yes"),
+    ("Are you less than 65 years old?", "yes"),
+    ("Do you have experience with infrastructure monitoring and backup?", "yes"),
+    ("Do you have any holidays planned over the next 6 months?", None),
+])
+def test_the_record_answers_closed_questions(question, expected):
+    from app.external.local_engine.ai.answer_truth import expected_yes_no
+
+    verdict = expected_yes_no(question, _profile())
+    assert (verdict and verdict[0]) == expected
+
+
+@pytest.mark.parametrize("question", [
+    "Are you legal to work in the country where the position is located?",
+    "Are you currently located in the National Capital Region?",
+    "Can you provide verification of both your identity and authorization to work in Canada, to the extent required by law?",
+])
+def test_standing_abroad_is_not_claimed(question):
+    _intent, plan = _plan(question, ["Yes", "No"], location="Ottawa, ON, Canada", kind="radio")
+    assert plan is not None and plan["value"] == "No"

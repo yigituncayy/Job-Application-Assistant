@@ -523,6 +523,10 @@ def _classify_intent(
             r"\b(?:tools?|software|management (?:tools|controllers?)|ipmi|idrac|ilo|kvm|desktop support|remote access|"
             r"willing|open to|comfortable|able to|prefer|interested)\b", own):
         return "REMOTE_WORK_EXPERIENCE"
+    # "How much paid work experience do you have?" (talentglade, eight forms)
+    # named no years and a model picked "1-2 years" for three on record.
+    if re.search(r"\bhow much (?:\w+ ){0,2}(?:work|working|professional|job) experience\b", own):
+        return "EXPERIENCE_YEARS"
     # A YEARS QUESTION IS A YEARS QUESTION, whatever it is about: Nscale's "How
     # many years experience do you have in onsite fiber deployment?" read
     # "onsite" as WORK_MODE and "Yes" was sent (2026-11-03).

@@ -2427,6 +2427,21 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             chosen_meta = {"source": "DEPENDENCY_POLICY", "intent": "REFERRAL_SOURCE"}
             print(f"      [DEPENDENCY] referral source detail: {str(source_detail)[:100]}")
 
+    # "WHERE ARE YOU ALLOWED TO WORK?" LISTS PLACES, AND HE HOLDS ONE.
+    # A model ticked "European Union" and "United Kingdom" beside "My current
+    # country of residence" (2026-12-21): a permit claim in two places.
+    if chosen is None and field.options and re.search(
+        r"(?i)\bwhere (?:are|do) you\b.{0,30}\b(?:allowed|authori[sz]ed|eligible|permitted|entitled|legal|right)\b.{0,12}\bwork\b",
+        str(field.label or ""),
+    ):
+        rows = [str(o) for o in field.options]
+        row = next((o for o in rows if re.search(r"(?i)\bcountry of residence\b|\bt[uü]rk(?:ey|iye|ei)\b", o)), None) or next(
+            (o for o in rows if re.search(r"(?i)^\W*(?:none|other)\b", o)), None)
+        if row:
+            chosen = (field, row)
+            chosen_meta = {"source": "TRUTH_RECORD", "intent": "WORK_AUTHORIZATION"}
+            print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: {row}")
+
     # "HAVE YOU PREVIOUSLY APPLIED TO <US>?" IS ANSWERED BY OUR OWN LEDGER.
     # Amazon asked it on every AWS form and got "No" after a dozen
     # applications had gone in.
