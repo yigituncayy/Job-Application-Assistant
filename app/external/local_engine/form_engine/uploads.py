@@ -325,6 +325,25 @@ class FileUploadMixin(FormEngineConstants):
             # "Job Application Resume" field.  Trust the receipt only when this
             # field has live filename evidence or the page does not explicitly say
             # that its chooser is empty.
+            #
+            # A DRAWN, EMPTY FILE BOX IS ITS OWN WITNESS. Taleo (Arup): the CV
+            # went into the hidden input, ticking "I want to upload a resume"
+            # posted the page back with a new empty box, and "No file chosen"
+            # is painted by the browser, not page text. Fed twice and empty
+            # again, the site keeps the file elsewhere: the receipt stands.
+            try:
+                target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+                identity = self._upload_control_identity(target)
+                if (identity and identity not in self._consumed_upload_controls
+                        and getattr(self, "_upload_feeds", {}).get(identity, 0) < 2
+                        and target.evaluate(
+                            """el => { if (!el.matches('input[type=file]') || el.files.length) return false;
+                              const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+                              return r.width > 60 && r.height > 8 && s.visibility !== 'hidden' && Number(s.opacity) > 0.1; }""",
+                            timeout=800)):
+                    return False
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_file_receipt_accepted.drawn_box")
             try:
                 if bool(self._scope.evaluate(r"""
                     ({key}) => {
@@ -2734,6 +2753,11 @@ class FileUploadMixin(FormEngineConstants):
         # uploaded again -- re-parsing over the answers each time. The
         # control the engine fed and the page emptied is remembered; it
         # counts as answered once the file is on the page.
+        fed = self._upload_control_identity(target)
+        if fed:
+            if not isinstance(getattr(self, "_upload_feeds", None), dict):
+                self._upload_feeds = {}
+            self._upload_feeds[fed] = self._upload_feeds.get(fed, 0) + 1
         try:
             self.page.wait_for_timeout(150)
             if not target.count():
