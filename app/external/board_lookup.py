@@ -38,6 +38,16 @@ _KNOWN = (
     ("teamtailor", r"//([\w-]+)\.teamtailor\.com"),
     ("personio", r"//([\w-]+\.jobs\.personio\.(?:de|com))"),
 )
+#: Read when a job link names them, never guessed from a company name. BambooHR
+#: and JazzHR publish lists too, but 85 and 30 of their jobs wait at a CAPTCHA
+#: (2026-12-22); these four are sent.
+_KNOWN_ONLY = (
+    ("oracle", r"//([\w.-]+\.oraclecloud\.com)/hcmUI/CandidateExperience/[\w-]+/sites/([\w-]+)"),
+    ("breezy", r"//([\w-]+)\.breezy\.hr"),
+    ("pinpoint", r"//([\w-]+)\.pinpointhq\.com"),
+    ("rippling", r"ats\.rippling\.com/(?:[a-z]{2}-[A-Z]{2}/)?([\w-]+)/jobs"),
+)
+_ORACLE_SEARCHES = ("IT support", "system administrator", "network engineer", "cloud engineer")
 _NOT_SLUGS = {"embed", "boards", "jobs", "job", "api", "www", "j"}
 
 
@@ -70,10 +80,10 @@ def company_slugs(company: str) -> list[str]:
 def known_boards(urls: Iterable[str]) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     for url in urls:
-        for system, rx in _KNOWN:
+        for system, rx in (*_KNOWN, *_KNOWN_ONLY):
             match = re.search(rx, str(url or ""), re.I)
             if match and match.group(1).casefold() not in _NOT_SLUGS:
-                found.append((system, match.group(1)))
+                found.append((system, "|".join(match.groups())))
     return list(dict.fromkeys(found))[:4]
 
 
@@ -131,6 +141,37 @@ def board_rows(system: str, slug: str) -> list[tuple[str, str, str]]:
         data = _json(f"https://apply.workable.com/api/v1/widget/accounts/{slug}")
         for job in data.get("jobs", []) if isinstance(data, dict) else []:
             rows.append((job.get("title"), f"{job.get('city') or ''}, {job.get('country') or ''}", job.get("url")))
+    elif system == "breezy":
+        data = _json(f"https://{slug}.breezy.hr/json")
+        for job in data if isinstance(data, list) else []:
+            place = job.get("location") or {}
+            rows.append((job.get("name"), ", ".join(str(x) for x in (
+                place.get("city"), (place.get("country") or {}).get("name")) if x), job.get("url")))
+    elif system == "pinpoint":
+        data = _json(f"https://{slug}.pinpointhq.com/postings.json")
+        for job in data.get("data", []) if isinstance(data, dict) else []:
+            place = job.get("location") or {}
+            rows.append((job.get("title"), ", ".join(str(place.get(k)) for k in ("city", "province", "name") if place.get(k)),
+                         job.get("url")))
+    elif system == "rippling":
+        data = _json(f"https://ats.rippling.com/api/v2/board/{slug}/jobs?page=0&pageSize=100")
+        for job in data.get("items", []) if isinstance(data, dict) else []:
+            rows.append((job.get("name"), "; ".join(", ".join(str(x) for x in (p.get("city"), p.get("country")) if x)
+                                                     for p in job.get("locations") or []), job.get("url")))
+    elif system == "oracle":
+        host, site = slug.split("|")
+        seen: dict[str, tuple[str, str, str]] = {}
+        for text in _ORACLE_SEARCHES:
+            data = _json(f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true"
+                         f"&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber={site},limit=25,"
+                         f"keyword=%22{text.replace(' ', '%20')}%22,sortBy=POSTING_DATES_DESC")
+            if not isinstance(data, dict):
+                break
+            for job in ((data.get("items") or [{}])[0].get("requisitionList") or []):
+                places = [job.get("PrimaryLocation"), *(x.get("Name") for x in job.get("secondaryLocations") or [])]
+                seen[str(job.get("Id"))] = (job.get("Title"), "; ".join(str(p) for p in places if p),
+                                            f"https://{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{job.get('Id')}")
+        rows += seen.values()
     elif system in {"teamtailor", "personio"}:
         if system == "personio":
             host = slug if "." in slug else f"{slug}.jobs.personio.de"

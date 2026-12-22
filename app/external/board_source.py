@@ -43,7 +43,11 @@ _ROLE = re.compile(
     r"cloud (?:engineer|administrator|operations engineer|infrastructure engineer|support engineer)|devops engineer|"
     r"(?:linux|windows|vmware|microsoft 365|m365|azure) (?:systems? )?(?:administrator|engineer|specialist)|"
     r"data cent(?:er|re) (?:technician|engineer|operations (?:technician|engineer))|"
-    r"(?:it|linux|windows|cloud|network|microsoft|virtuali[sz]ation) (?:and \w+ )?systems? engineer)\b")
+    r"(?:it|linux|windows|cloud|network|microsoft|virtuali[sz]ation) (?:and \w+ )?systems? engineer|"
+    # Rows of these feeds the list above missed (2026-12-22).
+    r"(?:cloud|devops|it|kubernetes) platforms? engineer|platform support engineer|infrastructure systems engineer|"
+    r"it (?:services?|storage|platforms?) (?:engineer|technician|specialist)|it systemadministrator|"
+    r"(?:first|second|1st|2nd) (?:line|level) (?:it )?(?:support|engineer|technician)\w*)\b")
 _NOT_ROLE = re.compile(
     r"\b(?:sales|presales|pre sales|account|marketing|recruit\w*|student|intern|internship|thesis|co op|working student|werkstudent|"
     r"professor|teacher|buyer|procurement|mechanical|electrical|avionics|clearance|cleared|"
@@ -63,6 +67,8 @@ _COUNTRIES = re.compile(
     r"romania|bucharest|cluj|hungary|budapest|estonia|tallinn|latvia|riga|lithuania|vilnius|kaunas|malta|cyprus|limassol|"
     r"norway|oslo|bergen|trondheim|stavanger|switzerland|schweiz|zurich|geneva|geneve|basel|lausanne|bern|zug|"
     r"slovakia|bratislava|kosice|slovenia|ljubljana|croatia|zagreb|iceland|reykjavik|"
+    r"osterreich|zuid holland|noord holland|noord brabant|"
+    r"british columbia|ontario|quebec|alberta|manitoba|saskatchewan|nova scotia|new brunswick|"
     r"canada|toronto|vancouver|montreal|ottawa|calgary|united states|usa|australia|sydney|melbourne|brisbane|perth|"
     r"dubai|abu dhabi|uae|united arab emirates|europe|emea)\b")
 
@@ -181,6 +187,13 @@ def new_jobs(db: Any, config: dict[str, Any], *, per_company: int = 2, pick: Cal
             # "job-boards.greenhouse.io" was stored as a company name once.
             if company and "." not in str(company).split()[0][-12:]:
                 names.setdefault(board, str(company))
+    # A board whose only rows carry a host as company ("jobs.ashbyhq.com") was
+    # never read; its slug names it.
+    for url, final in db.conn.execute(
+            "SELECT COALESCE(external_url,''), COALESCE(final_url,'') FROM external_jobs WHERE company LIKE '%.%'"):
+        for board in known_boards((url, final)):
+            if board[0] != "oracle":
+                names.setdefault(board, re.sub(r"[-_.]+", " ", board[1].split(".jobs.personio")[0]).strip().title())
     boards = [b for b in names if not _NOT_ROLE.search(normalize(names[b]))]
     boards = pick(boards) if pick is not None else [b for b in boards if b[0] != "workday"]
     odds = load_language_odds(db.conn)
