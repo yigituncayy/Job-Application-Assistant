@@ -386,6 +386,9 @@ class SubmissionSuccessDetector:
         )
     )
 
+    LENGTH_REFUSAL_RE = re.compile(
+        r"\b(?:must|may|should|can)\s?not (?:be (?:greater|longer|more) than|exceed) \d{2,5} characters\b")
+
     #: A THANKS THAT NAMES THE SUBMISSION, HOWEVER THE MIDDLE IS WORDED.
     #:
     #: Aplitrak answers a finished application with the whole form gone and
@@ -690,6 +693,14 @@ class SubmissionSuccessDetector:
         if any(marker and marker in normalized for marker in cls.ERROR_MARKERS):
             score -= 90
             reasons.append("visible_error")
+        elif submitted:
+            # Laravel's stock refusal, new since the click: Net-Connect waited
+            # 30 s for a thanks under "must not be greater than 1000
+            # characters". Help text that stood before Submit is not one.
+            refusal = cls.LENGTH_REFUSAL_RE.search(normalized)
+            if refusal and refusal.group(0) not in before_normalized:
+                score -= 90
+                reasons.append("visible_error")
 
         confirmed = score >= 85
         probable = confirmed or score >= 60

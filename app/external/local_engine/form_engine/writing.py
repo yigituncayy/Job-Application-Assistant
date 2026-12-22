@@ -361,7 +361,9 @@ class FieldWriterMixin(FormEngineConstants):
         if (box.querySelectorAll('input,textarea,select').length + hosted > 1) break;
         text = box.innerText || text;
       }
-      const m = [...text.matchAll(/(?:longer than|more than|maximum(?: of)?|max\.?|at most|up to|no more than|höchstens|maximal|en fazla)\s*(\d{2,5})\s*(?:characters|chars|zeichen|karakter|caractères|caracteres|tekens)/gi)];
+      // Laravel's stock message: "must not be greater than 1000 characters"
+      // (Net-Connect: three refused submits, 2026-12-22).
+      const m = [...text.matchAll(/(?:longer than|greater than|not exceed|exceeds?|more than|maximum(?: of)?|max\.?|at most|up to|no more than|höchstens|maximal|en fazla)\s*(\d{2,5})\s*(?:characters|chars|zeichen|karakter|caractères|caracteres|tekens)/gi)];
       // A counter under the box says it too: "116/50 znak\u016f" (RENOMIA).
       const counter = [...text.matchAll(/\b\d{1,5}\s*\/\s*(\d{2,5})\s*(?:characters|chars|zeichen|znak\u016f|znaku|znak\u00f3w|caratteri|caracteres|caract\u00e8res|tekens|karakter|tecken|tegn|merkki\u00e4)/gi)];
       // Synmatch: "Keep this under 200 characters." under the Headline.
