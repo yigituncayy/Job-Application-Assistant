@@ -252,7 +252,10 @@ class FileUploadMixin(FormEngineConstants):
               const pending=ns.deepQueryWithin(root,'input[type=file]').some(el=>el.files && el.files.length);
               if(!shows && !pending) return false;
               const typing=ns.deepQueryWithin(root,'input:not([type=hidden]):not([type=file]):not([type=checkbox]):not([type=radio]),textarea,select,[role=combobox]')
-                .filter(el=>ns.visible(el));
+                // A box that filters the picker's own file list asks nothing
+                // (Filestack at Zifo: the CV waited behind "Filter").
+                .filter(el=>ns.visible(el) && !(el.type==='search'
+                  || /^(?:filter|search|suchen?|buscar|rechercher|cerca|zoeken|ara)\b/i.test(String(el.placeholder||el.getAttribute('aria-label')||'').trim())));
               if(typing.length) return false;
               const confirm=/^(?:done|save|ok|okay|confirm|upload|attach|add|apply|continue|finish|use (?:this )?file|fertig|speichern|ubernehmen|hochladen|valider|terminer|enregistrer|guardar|listo|aceptar|confirmar|subir|conferma|salva|fatto|klaar|opslaan|tamam|kaydet|yukle|gotowe|zapisz)$/i;
               const buttons=ns.deepQueryWithin(root,'button,[role="button"],input[type="button"],input[type="submit"]')

@@ -73,6 +73,17 @@ def resolve(
                 "grounding_keys": ["currently_employed"],
                 "short_reason": "no current employment record"}
 
+    if intent == "CURRENT_BENEFITS" and _fact(facts, applicant, "currently_employed") is False:
+        if options:
+            row = _match_any(options, ("None", "Not applicable", "N/A", "Not currently employed", "No"))
+            return {"status": "planned", "intent": intent, "action": "select_option", "value": row,
+                    "confidence": 0.98, "grounding_keys": ["currently_employed"],
+                    "short_reason": "no current employment record"} if row else None
+        return {"status": "planned", "intent": intent, "action": "fill_text",
+                "value": "None - I am not currently employed.", "confidence": 0.98,
+                "grounding_keys": ["currently_employed"],
+                "short_reason": "no current employment record"}
+
     if intent == "SALARY_EXPECTATION" and options and yes_option(options) and no_option(options) and re.search(
         r"\b(band|range|bracket|posted|advertised|published|spanne)\b", normalize_text(question)
     ) and re.search(r"\b(meet|match|fit|within|okay|ok|acceptable|align|comfortable|agree)\w*", normalize_text(question)):

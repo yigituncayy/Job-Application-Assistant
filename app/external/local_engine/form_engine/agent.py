@@ -1161,7 +1161,12 @@ class FieldAgentMixin(FormEngineConstants):
                     r"|variable|bonus|commission|fix(?:ed)?|base)\b|\bmonat|\bjahr",
                     policy_question,
                 ):
-                    policy_question = f"{policy_question} {str(policy_field.context_text or '')[:900]}".strip()
+                    # The component is the label's to name: Zifo's neighbour
+                    # "Please confirm any bonus or benefits" made the expected
+                    # salary "0" (2026-12-22).
+                    beside = re.sub(r"(?i)\b(?:variable|bonus\w*|commission|provision)\b", " ",
+                                    str(policy_field.context_text or "")[:900])
+                    policy_question = f"{policy_question} {beside}".strip()
             plan=plan_from_profile_object(
                 intent, options=policy_options,
                 profile=self.answer_engine.profile, job=self.job, required=policy_field.required,

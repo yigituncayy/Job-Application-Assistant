@@ -10,7 +10,7 @@ from ..probe.vendor_frames import app_frames
 from .... import obs
 from ..probe.deep_dom import deep_script
 from ..country_names import turkiye_js
-from ..utils import find_option
+from ..utils import find_option, qualification_rows
 from ..probe import eval_deep
 from ..models import DetectedField
 from ..utils import normalize_text
@@ -108,6 +108,8 @@ class PhoneNumberMixin(FormEngineConstants):
         # residence list prints "Turkey +90"; read as the dial half it shared
         # phone:dial_country with the real picker and was "damaged" every round.
         own = normalize_text(field.label)
+        if re.search(r"\b(?:diploma|degree|education|qualification|diplome|abschluss)\b", own) or qualification_rows(field.options):
+            return False
         if re.search(r"\b(residence|resident|country|nationality|citizenship|wohnsitz|wohnort|land|pays|pais|ulke|uyruk)\b", own) \
                 and not re.search(r"\b(code|dial|phone|telephone|mobile|prefix|vorwahl|calling)\b", own):
             return False

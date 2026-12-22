@@ -951,6 +951,15 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "SALARY_CURRENCY"
     if has("frequency salary expectation", "salary expectation frequency", "salary frequency", "pay frequency"):
         return "SALARY_FREQUENCY"
+    # Benefits he RECEIVES are part of a current job's pay (Three Ireland:
+    # "beyond my standard compensation" went out for someone without a job).
+    if re.search(r"\b(?:what|which|list|state|confirm|specify)\b.{0,30}\b(?:benefits|bonus\w*)\b.{0,20}\b(?:do you (?:currently )?(?:receive|get)|currently)\b"
+                 r"|\b(?:list|state|confirm|specify)\b.{0,30}\b(?:benefits|bonus\w*)\W*$"
+                 r"|\bcurrent (?:bonus|benefits)\b", own) \
+            and not re.search(r"\b(?:expect\w*|desired|important|looking for|would you|offer\w*|attract\w*|prefer\w*)\b", own):
+        return "CURRENT_BENEFITS"
+    if re.search(r"\b(?:website|site|platform|portal|channel)\b.{0,20}\b(?:did|have) you (?:apply|applied|use)", own):
+        return "REFERRAL_SOURCE"
     if asks_current_pay(own):
         return "CURRENT_SALARY"
     if has(

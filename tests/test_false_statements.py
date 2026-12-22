@@ -971,3 +971,16 @@ def test_own_phone_beside_own_name_is_not_an_employers_phone():
 
     page = "Experience First Name Last Name Phone Number current employer start date end date job title"
     assert classify_intent("Phone Number", page, kind="tel", options=[]) == "PROFILE_PHONE"
+
+
+def test_live_labels_of_2026_12_22():
+    # Enovos: a diploma scale is no dial-code list. Three Ireland: no benefits
+    # without a job; pronoun rows under "gender".
+    from app.external.local_engine.utils import looks_like_dial_option_list
+
+    scale = ["BAC", "BAC +1", "BAC +2", "BAC +3", "BAC +4", "BAC +5", "BAC +8"]
+    assert not looks_like_dial_option_list(scale)
+    assert _plan("* Highest diploma", scale, kind="combobox")[1]["value"] == "BAC +3"
+    assert _plan("What other benefits do you receive? (eg, annual bonus)", [], kind="textarea")[0] == "CURRENT_BENEFITS"
+    rows = ["She/Her", "He/Him", "They/Them", "Other", "Decline to self-identify"]
+    assert _plan("What is your gender?", rows, kind="radio")[1]["value"] == "He/Him"

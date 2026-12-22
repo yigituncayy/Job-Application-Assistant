@@ -11,6 +11,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime
@@ -194,6 +195,14 @@ def main() -> None:
                         print(f"[PHASE START] {name}", flush=True)
                         if args.watch and name == "submit" and run.submit_like:
                             raise ManualCheckpoint("Live watch stopped before final Submit", code="watch_before_submit")
+                        # A "Next" INTO "DONE" SENDS IT: PeopleHR's step 3 of
+                        # "Personal / Questions / Files / Done" sent a real
+                        # application from a watch run (FIMBank, 2026-12-22).
+                        if args.watch and name == "submit" and re.search(
+                                r"(?i)\n\s*(?:\d+\s*\n?\s*)?(?:done|finished|complete[d]?|thank you|confirmation)\s*(?:\n|$)",
+                                str(adapter.page.evaluate("() => document.body.innerText") or "")) \
+                                and adapter.page.locator("input[type=file]").count():
+                            raise ManualCheckpoint("Live watch stopped: the next step is Done", code="watch_before_submit")
                         start = time.perf_counter()
                         try:
                             return fn(run)
