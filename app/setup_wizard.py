@@ -14,6 +14,7 @@ Where things go:
     experience records         app/external/career_knowledge.json   (ignored)
     CV, photo, letters         assets/                                (ignored)
     API keys, Gmail password   Windows user environment, never a file
+    copies of replaced files   data/setup_backups/<date and time>/    (ignored)
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -51,6 +53,28 @@ AI_KEYS: tuple[tuple[str, str, str, str], ...] = (
     ("Cohere", "COHERE_API_KEY", "https://dashboard.cohere.com/api-keys", "backup"),
     ("Z.ai", "ZAI_API_KEY", "https://z.ai/manage-apikey/apikey-list", "backup"),
 )
+
+#: How to get each key, and what a real one looks like. The examples are made up.
+KEY_HELP: dict[str, tuple[str, str]] = {
+    "GROQ_API_KEY": ("Sign in, press Create API Key, give it any name, copy the key.",
+                     "gsk_a1B2c3D4e5F6...   (starts with gsk_)"),
+    "GEMINI_API_KEY": ("Sign in with Google, press Create API key, copy the key.",
+                       "AIzaSyA1b2C3d4...  or  AQ.Ab1C2d3...   (starts with AIza or AQ.)"),
+    "NVIDIA_API_KEY": ("Sign in, open any model, press Get API Key, copy the key.",
+                       "nvapi-a1B2c3D4e5...   (starts with nvapi-)"),
+    "OPENROUTER_API_KEY": ("Sign in, press Create Key, copy the key. No credit is needed for free models.",
+                           "sk-or-v1-0a1b2c3d...   (starts with sk-or-v1-)"),
+    "CLOUDFLARE_API_TOKEN": ("Press Create Token, choose the Workers AI template, create it, copy the token.",
+                             "cfut_a1B2c3D4...   The account ID is 32 characters, like 0a1b2c3d4e5f..."),
+    "MISTRAL_API_KEY": ("Sign in, choose the free plan, press Create new key, copy the key.",
+                        "a long code of letters and numbers"),
+    "COHERE_API_KEY": ("Sign in and copy the Trial key.", "a long code of letters and numbers"),
+    "ZAI_API_KEY": ("Sign in, press Create API Key, copy the key.",
+                    "0a1b2c3d4e5f....A1b2C3d4   (two parts with a dot between them)"),
+}
+
+#: The author's own set, as a model for a new user.
+RECOMMENDED = "Groq, Google Gemini, NVIDIA, OpenRouter, Cloudflare, Cohere and Z.ai"
 
 REGIONS: tuple[tuple[str, str], ...] = (
     ("Europe", "91000000"), ("Dubai", "106204383"), ("Canada", "101174742"),
@@ -121,8 +145,20 @@ def read_json(path: Path) -> dict[str, Any]:
     return json.loads(source.read_text(encoding="utf-8"))
 
 
+_BACKUPS = ROOT / "data" / "setup_backups" / time.strftime("%Y-%m-%d_%H-%M-%S")
+
+
+def keep_copy(path: Path) -> None:
+    """The file as it was before this window first changed it."""
+    kept = _BACKUPS / path.name
+    if path.is_file() and not kept.exists():
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, kept)
+
+
 def write_json(path: Path, data: dict[str, Any]) -> None:
     """Replace the file in one step, so a closed window cannot leave half of it."""
+    keep_copy(path)
     temporary = path.with_suffix(path.suffix + ".new")
     temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.replace(temporary, path)
@@ -150,6 +186,7 @@ def copy_into(source: Path, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists() and source.resolve() == target.resolve():
         return
+    keep_copy(target)
     shutil.copyfile(source, target)
 
 
@@ -259,7 +296,9 @@ _NEEDED = {"first_name", "last_name", "email", "phone_country_code", "phone", "c
 
 
 def step_you() -> None:
-    title("Your details", "Used exactly as you type them on every application form.")
+    title("Your details", "Name, contact, work permits and languages. Forms get them exactly as you type them,\n"
+                          "so write your name as it is in your passport.\n"
+                          "Example: phone country code +90, phone number 5301234567, date of birth 1998-04-23.")
     first_time = is_example(read_json(PROFILE)) or not PROFILE.exists()
     profile = read_json(PROFILE)
     personal = profile.setdefault("personal", {})
@@ -348,7 +387,8 @@ def _level_name(cefr: str) -> str:
 
 
 def step_cv() -> None:
-    title("CV and documents", "Your files are copied into the assets folder. The originals stay where they are.")
+    title("CV and documents", "Files are copied into the assets folder. The originals stay where they are.\n"
+                               "Only the CV is needed. ENTER keeps the file you already have.")
     config = read_json(CONFIG)
     resumes = config.setdefault("linkedin", {}).setdefault("resumes", {})
     personal = read_json(PROFILE).get("personal") or {}
@@ -447,12 +487,19 @@ def test_key(variable: str) -> tuple[bool, str]:
 
 
 def step_ai() -> None:
-    title("AI keys", "One free key is enough to start. Two or three keep a long run going when one reaches its limit.\n"
-                     "Keys are stored in your Windows user settings, never in this folder.")
-    for name, variable, url, note in AI_KEYS:
+    title("AI keys", "An AI service writes the answers that are not simple facts. A key is your personal code for that service.\n"
+                     "These accounts are free. One key is enough to start; two or three keep a long run going when one\n"
+                     f"reaches its daily limit. The author uses {RECOMMENDED}.\n"
+                     "\n"
+                     "For each service: open the link, create the key, paste it here (right-click or Ctrl+V), press ENTER.\n"
+                     "Nothing appears while you paste: that is normal. ENTER alone skips a service or keeps its key.\n"
+                     "Keys are stored in your Windows user settings, never in this folder. Never share them.")
+    for number, (name, variable, url, note) in enumerate(AI_KEYS, 1):
         installed = bool(os.environ.get(variable, "").strip())
-        state = _paint("32", "installed") if installed else _paint("90", "not set")
-        print(f"  {_paint('1', name)}  {state}  {_paint('90', note)}\n  {url}")
+        state = _paint("32", "already set, ENTER keeps it") if installed else _paint("90", "not set")
+        how, example = KEY_HELP[variable]
+        print(f"  {_paint('1', f'{number}/{len(AI_KEYS)} {name}')}  {state}  {_paint('90', note)}")
+        print(f"      Link:     {url}\n      How:      {how}\n      Example:  {example}")
         value = secret("Paste key")
         if value:
             previous = os.environ.get(variable, "")
@@ -538,7 +585,8 @@ def knowledge_from(found: dict[str, Any]) -> dict[str, Any]:
 
 
 def step_experience() -> None:
-    title("Your experience", "Free-text answers are written from these records, so they must be true.")
+    title("Your experience", "The AI writes about your work only from these records, so they must be true.\n"
+                             "This step reads them from your CV and shows them to you before it saves.")
     if KNOWLEDGE.exists() and "example" not in str(read_json(KNOWLEDGE).get("purpose") or "").casefold():
         good(f"{len(read_json(KNOWLEDGE).get('evidence') or [])} records are saved.")
         if not yes("Replace them, and your saved jobs and education, with a new reading of your CV?", False):
@@ -578,9 +626,6 @@ def step_experience() -> None:
     profile["work_experience"], profile["education"] = jobs, schools
     profile["certifications"] = [str(c) for c in found.get("certifications") or [] if str(c).strip()]
     profile.setdefault("personal", {})["currently_employed"] = any(job.get("is_current") for job in jobs)
-    for path in (PROFILE, KNOWLEDGE):
-        if path.exists():
-            shutil.copyfile(path, path.with_name(path.name + ".bak"))
     write_json(PROFILE, profile)
     write_json(KNOWLEDGE, knowledge)
     good("Saved. Read both files once and correct anything that is not right:")
@@ -695,6 +740,7 @@ STEPS: tuple[tuple[str, str, Callable[[], None]], ...] = (
 
 def guided() -> None:
     title("Welcome", "Seven short steps. ENTER skips a step or keeps the value in brackets.\n"
+                     "Have ready: your CV as a PDF, and one free AI key (step 3 shows how to get it).\n"
                      "You can close this window at any time and run setup.bat again: finished steps are kept.")
     step_brave()
     for number, (_key, label, run) in enumerate(STEPS, 1):
@@ -711,6 +757,8 @@ def menu() -> None:
         for number, (_key, label, _run) in enumerate(STEPS, 1):
             print(f"  {number}. {label}")
         print("  0. Close")
+        print(_paint("90", "\n  Nothing changes until you choose a step and type a new value. ENTER keeps what you have.\n"
+                           "  Before a file is replaced, a copy goes to data\\setup_backups."))
         choice = input("\n  Change: ").strip()
         if choice in {"", "0"}:
             return

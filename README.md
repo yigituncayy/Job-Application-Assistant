@@ -115,7 +115,7 @@ cd Job-Application-Assistant
 
 No Git? Use **Code > Download ZIP**, unpack it and double-click `setup.bat`.
 
-A guided window then asks for everything the program needs:
+A guided window then asks for everything the program needs. The [setup guide](docs/setup_guide.md) explains each step, with links and examples for every key:
 
 | Step | What you give it | Where it is kept |
 |---|---|---|
