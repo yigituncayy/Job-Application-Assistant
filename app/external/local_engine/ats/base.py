@@ -1297,6 +1297,16 @@ class ATSAdapter(ABC):
                 "İşveren başvurudan önce değerlendirme testi istiyor (Aon); test adaya ait",
                 code="assessment_required", recoverable=False,
             )
+        # ANOTHER JOB'S FORM IS NEVER FILLED. A closed Phenom posting lists
+        # similar jobs with their own "Apply Now": BRP's 37232 opened 37361
+        # (Team Leader) and was answered up to Submit (2026-12-22).
+        opened = re.search(r"[?&]jobSeqNo=(\w+)", str(getattr(self.page, "url", "") or ""), re.I)
+        wanted = re.search(r"/job/(\w*\d{4,}\w*)(?:/|$)", str(getattr(self.job, "external_url", "") or ""))
+        if opened and wanted and re.sub(r"\W|_", "", wanted.group(1)).upper() not in opened.group(1).replace("_", "").upper():
+            raise ManualCheckpoint(
+                f"Açılan form başka bir ilanın ({opened.group(1)}); istenen {wanted.group(1)}",
+                code="other_posting", recoverable=False,
+            )
         self._open_unreadable_form_frame()
         return None
 

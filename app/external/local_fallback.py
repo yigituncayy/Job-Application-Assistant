@@ -425,6 +425,9 @@ class LocalFallbackProcessor:
     _CLOSED_POSTING_RX = re.compile(
         r"\b(?:this\s+)?(?:position|job|vacancy|role|posting|opening|job\s+offer)\s+(?:is\s+)?no\s+longer\s+"
         r"(?:open|available|active|accepting)"
+        # Phenom (BRP): "We're sorry...the job you are trying to apply for is
+        # no longer available", over a list of other jobs with Apply buttons.
+        r"|\b(?:position|job|vacancy|role)\s+(?:that\s+)?you\b.{0,45}\bis\s+no\s+longer\s+(?:open|available|active)\b"
         r"|\bno\s+longer\s+accepting\s+applications\b"
         # Fitzii (Survalent) and UltiPro (Modern Niagara), 2026-12-12.
         r"|\b(?:job\s+opening|position|job|vacancy|role|posting|opportunity)\s+is\s+(?:not\s+currently|currently\s+not)\s+"
@@ -4651,7 +4654,7 @@ class LocalFallbackProcessor:
                     # Unattended only; a person watching still gets the prompt.
                     if self._nobody_watching() and checkpoint_code in {
                         "sensitive_fact_manual", "record_missing", "account_password_mismatch",
-                        "account_two_factor", "assessment_required",
+                        "account_two_factor", "assessment_required", "other_posting",
                     }:
                         capture = self.debug.capture(
                             page, job=job, stage=f"hopeless_{checkpoint_code}", error=exc,

@@ -614,6 +614,11 @@ class SubmissionSuccessDetector:
         strong_hits = [marker for marker in cls.STRONG_TEXT if marker and _asserted(marker)]
         if not strong_hits and cls.STRONG_RE.search(normalized):
             strong_hits = ["thanks_for_submitting_application"]
+        # FABAMAQ writes its receipt "Application submited with success!".
+        if not strong_hits and submitted and re.search(
+                r"\bapplication (?:was |has been )?submit+ed with success\b", normalized) \
+                and "with success" not in before_normalized:
+            strong_hits = ["application_reported_submitted"]
         if not strong_hits and cls._reports_submitted(normalized):
             strong_hits = ["application_reported_submitted"]
         if not strong_hits and submitted:

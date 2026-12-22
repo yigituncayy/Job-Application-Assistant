@@ -890,6 +890,12 @@ class RepeatRowsMixin(FormEngineConstants):
             if (kind == "language" and stamp.isdigit() and info.get("empty")
                     and any(self._record_shown(kind, r, outside) for r in records)):
                 stamp = ""
+            # ...and one editor box serves every job on Taleo's career site: it
+            # is saved into the list, emptied and opened again with the same
+            # stamp. NORTHWIND went in five times (City of Richmond, 2026-12-22).
+            if (kind != "language" and stamp.isdigit() and info.get("empty") and int(stamp) < len(records)
+                    and self._record_shown(kind, records[int(stamp)], outside)):
+                stamp = ""
             used = self._editor_records_used.setdefault(
                 (str(getattr(self.page, "url", "") or "").split("#")[0], kind), set()
             )

@@ -2212,6 +2212,9 @@ class FieldExtractionMixin(FormEngineConstants):
     @staticmethod
     def _clean_label(value: str) -> str:
         value = re.sub(r"\s+", " ", value or "").strip()
+        # Fresha writes "Your Linkedln Profile URL" with a small L: no owner
+        # knew it and the job stopped (2026-12-22).
+        value = re.sub(r"(?i)linked[l1|]n\b", "LinkedIn", value)
         # THE OPEN CALENDAR IS NOT PART OF THE QUESTION. Workable's month picker
         # put "Start date (Optional) SVGs not supported by this browser.
         # Previous Year 2026 Jan Feb ..." into the label; read as a year box it

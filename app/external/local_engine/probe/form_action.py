@@ -290,7 +290,10 @@ def refuse_reason(text: str, href: str = "", *, tag: str = "", role: str = "", s
         return "decoy"
     if _BACK.search(label) and not (aw.is_next(label) or aw.is_submit(label)):
         return "back"
-    if _ADD.search(label):
+    # PeopleAdmin's upload page ends in "Add to my Application": that attaches
+    # the file. Refused, "Return to your Application" was pressed instead and
+    # the CV was never on it (2026-12-22).
+    if _ADD.search(label) and not re.match(r"(?i)\s*add (?:it |file |document )?to (?:my|your|the|this) (?:job )?application\b", label):
         return "add_entry"
     if _AUXILIARY.search(label) and not (typed_submit and tag == "input" and label.casefold() == "share") and not (aw.is_next(label) or aw.is_submit(label)):
         return "auxiliary"
