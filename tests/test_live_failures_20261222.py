@@ -41,3 +41,26 @@ def test_hidden_counter_is_a_written_limit() -> None:
     pattern = re.search(r"drawn\)\.matchAll\(/(.+?)/gi\)", source).group(1)
     found = re.search(pattern, "53 out of 30 characters", re.I)
     assert found and found.group(1) == "30"
+
+
+def test_successfactors_host_is_not_a_receipt() -> None:
+    """Scania 35638: stored as sent on "success" inside "successfactors.eu"."""
+    from app.external.local_engine.submission_state import SubmissionSuccessDetector as Detector
+
+    page = dict(text="Thank you for your interest in Scania, let's keep in touch! Save Apply", submitted=True)
+    host = "https://career5.successfactors.eu/portalcareer?company=x"
+    assert not Detector.assess_text(url=host, **page).confirmed
+    assert not Detector.assess_text(url=host, before_field_count=20, after_field_count=0, text="Save Apply", submitted=True).confirmed
+    assert Detector.assess_text(url="https://jobs.example.com/apply/thank-you", **page).confirmed
+
+
+@pytest.mark.parametrize("text, url", [
+    ("We couldn't submit your application Thank you for your interest in opportunities with us.", "https://jobs.ashbyhq.com/x/application"),
+    ("Thanks, you have successfully joined our talent community", "https://jobs.proximus.com/be/en/jtcthankyou"),
+    ("Thank you for your interest. Please correct the errors below. Save Apply", "https://career5.successfactors.eu/portalcareer"),
+    ("merci de cliquer sur le bouton ci-dessous. Vérifiez votre adresse email", "https://careers.consort-group.com/x"),
+])
+def test_a_refusal_or_a_talent_pool_is_not_a_sent_application(text: str, url: str) -> None:
+    from app.external.local_engine.submission_state import SubmissionSuccessDetector as Detector
+
+    assert not Detector.assess_text(text=text, url=url, before_field_count=20, after_field_count=0, submitted=True).confirmed

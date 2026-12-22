@@ -383,7 +383,26 @@ class SubmissionSuccessDetector:
             "une erreur est survenue",
             "si e verificato un errore",
             "se produjo un error",
+            # SuccessFactors re-renders the collapsed profile under this line;
+            # Dentsply and Epiroc were stored as sent on it (2026-12-22 audit).
+            "please correct the errors below",
+            "please complete the marked fields",
         )
+    )
+
+    #: THE SITE NAMES THE REFUSAL, OR WHAT IT TOOK WAS NOT AN APPLICATION.
+    #: The audit of 5,213 stored successes (2026-12-22) found: Ashby "We
+    #: couldn't submit your application ... thank you for your interest"
+    #: (NEURA, Mistral), Phenom's /jtcthankyou "you have successfully joined
+    #: our talent community" (BICS, Campari, MSD, Equinix), and Consort's
+    #: "Verifiez votre adresse email" hold page whose mail was never opened.
+    NOT_AN_APPLICATION_RE = re.compile(
+        r"\bwe (?:couldn t|could not|were unable to) submit your application\b"
+        r"|\bapplication (?:was )?not submitted\b"
+        r"|\b(?:successfully )?joined (?:our|the) talent (?:community|network)\b"
+        r"|\bthank you for joining our (?:talent )?(?:community|network)\b"
+        r"|\byou re now part of our (?:talent )?community\b"
+        r"|\bverifiez votre adresse e ?-?mail\b"
     )
 
     LENGTH_REFUSAL_RE = re.compile(
@@ -571,6 +590,10 @@ class SubmissionSuccessDetector:
         # Confirm is pressed, recorded as submitted (2026-12-12).
         if cls.PENDING_CONFIRM_RE.search(normalized):
             return SuccessEvidence()
+        if cls.NOT_AN_APPLICATION_RE.search(normalized) and not (
+            cls._reports_submitted(normalized) or cls.reports_existing_application(normalized)
+        ):
+            return SuccessEvidence(reasons=["not_an_application"])
         before_normalized = normalize_text(before_text) if before_text else ""
         ntitle = normalize_text(title)
         nurl = str(url or "").casefold()
@@ -645,7 +668,11 @@ class SubmissionSuccessDetector:
             score += 55
             reasons.append("confirmation_title")
 
-        if any(token in nurl for token in cls.URL_TOKENS):
+        # THE HOST IS NOT A RECEIPT. "success" sits in "successfactors.eu", so
+        # every page there scored 65: Scania, three ESA jobs and Epiroc were
+        # stored as sent with the form still open (2026-12-22, mail-proven).
+        address = re.sub(r"^[a-z][a-z0-9+.-]*://[^/?#]*", "", nurl).replace("successfactors", "")
+        if any(token in address for token in cls.URL_TOKENS):
             score += 65
             reasons.append("confirmation_url")
         # THE ATS NAMED THE APPLICATION IT CREATED. Teamtailor sends the
