@@ -15,6 +15,8 @@ own owners and never reach here.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
+from pathlib import Path
 
 from .legal_claim import read_legal_claim
 from .semantic_base import normalize_text
@@ -100,7 +102,56 @@ def skill_checklist_value(question: str, options: list[str], kind: str) -> str |
     if sum(1 for row in rows if re.match(r"^[\d.#+]", row)) >= 2 or len(rows) > 20:
         return None
     keep = [row for row in rows if not _EXCLUSIVE_ROW.match(normalize_text(row))]
+    # "WHICH DATABASES HAVE YOU ADMINISTERED?" NAMES PRODUCTS. Phaistos was told
+    # every one of them -- RocksDB, Nomad, Podman, CircleCI, Hetzner -- none of
+    # which is anywhere in the record (2026-12-22). A list of areas is claimed
+    # whole; a list of products is claimed as far as the record goes.
+    if _WHICH_USED.search(text) and len(keep) >= 3:
+        held = [row for row in keep if _in_record(row)]
+        return "||".join(held) if held else None
     return "||".join(keep) if keep else None
+
+
+_WHICH_USED = re.compile(
+    r"\b(?:which|what)\b.*\b(?:used|use|worked with|work with|administer\w*|configured|maintained|deployed|managed|operated|performed)\b"
+)
+_ROW_FILLER = frozenset(
+    "and or the for with of based tools tool other server servers management configuration administration "
+    "certificates solutions platform platforms services service linux enterprise system systems".split()
+)
+
+
+@lru_cache(maxsize=1)
+def _record_words() -> str:
+    root = Path(__file__).resolve().parents[2]
+    text = ""
+    for name in ("career_knowledge.json", "profile.json"):
+        try:
+            text += " " + (root / name).read_text(encoding="utf-8")
+        except OSError:
+            continue
+    return f" {normalize_text(text)} "
+
+
+def _in_record(row: str) -> bool:
+    """Is this product or task named anywhere in the applicant's own record?"""
+    record = _record_words()
+    for part in re.split(r"\s*[/|]\s*", str(row)):
+        whole = normalize_text(part)
+        # "Go" is also the English verb: two letters prove nothing.
+        if len(whole) < 3:
+            continue
+        if f" {whole} " in record:
+            return True
+        # "Google Cloud" is one name; "google" and "cloud" apart are not it.
+        if len(part.split()) > 1 and all(w[:1].isupper() for w in part.split()):
+            continue
+        words = [w for w in whole.split() if w not in _ROW_FILLER]
+        if words and all(
+            re.search(rf"\b{re.escape(w[:7])}" if len(w) > 8 else rf"\b{re.escape(w)}\b", record) for w in words
+        ):
+            return True
+    return False
 
 
 # "DO YOU HAVE EXPERIENCE WITH X?" IS A TOOL QUESTION, NOT A RECORD.

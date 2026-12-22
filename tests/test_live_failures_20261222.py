@@ -95,6 +95,7 @@ def test_long_row_read_back_short_is_the_same_answer() -> None:
 @pytest.mark.parametrize("line", [
     "sorry the job you re looking for is not available",
     "this job posting could not be found or is no longer available",
+    "we re sorry the job you are trying to apply for is no longer available",
 ])
 def test_closed_posting_lines(line: str) -> None:
     from app.external.local_fallback import LocalFallbackProcessor
@@ -107,3 +108,13 @@ def test_five_active_applications_is_a_cap() -> None:
 
     assert LocalFallbackProcessor._APPLICATION_CAP_RX.search(
         "You've reached the limit of five active applications for UAE-based jobs.")
+
+
+def test_product_list_is_claimed_as_far_as_the_record_goes() -> None:
+    from app.external.local_engine.ai.skill_checklist import skill_checklist_value
+
+    got = skill_checklist_value("Which container technologies have you used professionally?",
+                                ["Docker", "Docker Compose", "Kubernetes", "Nomad", "Podman"], "checkbox_group")
+    assert got == "Docker||Docker Compose||Kubernetes"
+    areas = ["Networking", "Scripting", "Linux Administration"]
+    assert skill_checklist_value("Please select all fields you have experience with:", areas, "checkbox_group") == "||".join(areas)

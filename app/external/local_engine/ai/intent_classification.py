@@ -570,6 +570,10 @@ def _classify_intent(
     # The extractor names a signed-on date part from its id (Workday CC-305).
     if re.fullmatch(r"signature date \(?(?:month|day|year)\)?", own.strip(" :*")):
         return "SIGNATURE_DATE"
+    # "Candidate eSignature Date": the model signed four days ahead and the
+    # calendar refused it (City of Richmond, 2026-12-22).
+    if re.fullmatch(r"(?:\w+ ){0,2}(?:e |electronic )?(?:e?signature|sign off|signed) date(?: is a required field)?", own.strip(" :*")):
+        return "SIGNATURE_DATE"
     if own.strip(" :*") in {
         "date", "date signed", "signature date", "date of signature", "tarih", "datum", "fecha",
     } and str(kind or "").casefold() in {"", "text", "textarea", "date"} and _contains_any(text, (

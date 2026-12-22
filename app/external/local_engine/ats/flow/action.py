@@ -117,6 +117,8 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             print(f"[PERF] action find fallback: {action_ms}ms")
     if action is not None and is_non_application(adapter._action_label(action)):
         action = None
+    if action is not None and re.match(r"(?i)\s*(?:return|go back|back) to\b", str(adapter._action_label(action) or "")):
+        action = None
     # THE WAY IN IS NOT THE WAY ON. R&S's step list repeats "Bewerbung
     # starten" beside the filled "Persönliche Daten"; pressed as the form's
     # action it went back to step 1 and the run looped (2026-12-11). On a

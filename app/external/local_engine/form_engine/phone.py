@@ -2076,7 +2076,7 @@ class PhoneNumberMixin(FormEngineConstants):
                     let n = node.parentElement;
                     for (let d = 0; n && d < 3; d += 1, n = n.parentElement) {
                       const t = (n.innerText || '').slice(0, 600);
-                      if (/[9X#]{3}\)?[ .-][9X#]{3}[ .-][9X#]{4}/i.test(t)) return t;
+                      if (/(?:[9X#]{3}|555)\)?[ .-](?:[9X#]{3}|555)[ .-](?:[9X#]{4}|5555)/i.test(t)) return t;
                     }
                     return '';
                   })()
@@ -2192,8 +2192,9 @@ class PhoneNumberMixin(FormEngineConstants):
         # THE PAGE'S WRITTEN MASK WINS. Taleo (Scripps) says "Please input
         # with area code using the following format: 999-999-9999" and
         # refuses anything else ("The value does not match the pattern").
-        mask = re.search(r"\(?[9X#]{3}\)?[ .-]?[9X#]{3}[ .-][9X#]{4}",
-                         str(state.get("hint") or "") + " " + str(state.get("placeholder") or ""), re.I)
+        # ...and PeopleAdmin writes it as "Ex: 555-555-5555".
+        shown = (str(state.get("hint") or "") + " " + str(state.get("placeholder") or "")).replace("5555", "9999").replace("555", "999")
+        mask = re.search(r"\(?[9X#]{3}\)?[ .-]?[9X#]{3}[ .-][9X#]{4}", shown, re.I)
         if mask:
             slots = len(re.findall(r"[9X#]", mask.group(0), re.I))
             digits = re.sub(r"\D", "", local)
