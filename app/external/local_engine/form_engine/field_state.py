@@ -42,6 +42,11 @@ class FieldStateMixin(FormEngineConstants):
         expected = str(expected or "").strip()
         # "Citizen (Türkiye)" is the answer "Turkey" in the tenant's own words; the
         # guard called it damage and wrote it again until the job stopped (Magnum).
+        # A long consent row is read back cut short (MSD, 330 characters).
+        if field.kind in {"combobox", "select"} and min(len(current), len(expected)) >= 150:
+            one, two = " ".join(current.casefold().split()), " ".join(expected.casefold().split())
+            if one.startswith(two) or two.startswith(one):
+                return True
         if current and expected and field.kind in {"combobox", "select", "text"}:
             from ..country_names import is_turkiye_option
 

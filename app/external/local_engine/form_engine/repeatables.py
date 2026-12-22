@@ -779,6 +779,16 @@ class RepeatableSectionMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_click_section_add_button")
             return False
 
+    def _row_buttons(self, name: re.Pattern[str]):
+        """Buttons with this name, the ones drawn as a target-less link included.
+
+        Taleo's career section draws "Add Work History" and "Save" as
+        <a class="btn" href="">: neither was found and the City of Richmond's
+        history step was never filled (2026-12-20, 2026-12-22).
+        """
+        drawn = self.page.locator('a[class*="btn" i]:is([href=""],[href="#"],:not([href]))').filter(has_text=name)
+        return self.page.get_by_role("button", name=name).or_(drawn)
+
     #: Saved cards beside a single-row editor: each holds an Edit/Delete of
     #: its own and no control. The nearest ancestor that has such cards is the
     #: editor's own section (a heading level stops the climb).
@@ -1272,7 +1282,7 @@ class RepeatableSectionMixin(FormEngineConstants):
         # answered, commit the card with its local Save button.
         editor_open = False
         try:
-            saves = self.page.get_by_role("button", name=re.compile(r"^save$", re.I))
+            saves = self._row_buttons(re.compile(r"^\s*save\s*$", re.I))
             for i in range(min(saves.count(), 12)):
                 self._check_cancelled()
                 btn = saves.nth(i)
@@ -1423,7 +1433,7 @@ class RepeatableSectionMixin(FormEngineConstants):
             )))
         for reveal_key, rx in reveal_patterns:
             try:
-                loc = self.page.get_by_role("button", name=rx)
+                loc = self._row_buttons(rx)
                 for i in range(min(loc.count(), 6)):
                     self._check_cancelled()
                     btn = loc.nth(i)
@@ -1549,9 +1559,8 @@ class RepeatableSectionMixin(FormEngineConstants):
                 if not open_education_editor:
                     opened = False
                     try:
-                        button = self.page.get_by_role(
-                            "button",
-                            name=re.compile(
+                        button = self._row_buttons(
+                            re.compile(
                                 r"^(?:\+\s*)?add(?: another)? (?:education|education history|school|degree)$",
                                 re.I,
                             ),

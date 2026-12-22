@@ -504,6 +504,12 @@ class AccountFlowManager:
             "set up your account", "almost there", "complete your account", "finish setting up",
         )):
             return True
+        # "Create your profile / Already have an account? Sign in": a name beside
+        # ONE password is the sign-up (Welcome to the Jungle read as a login).
+        if passwords == 1 and bool(shape.get("has_first")) and not login_signs and any(
+            marker in text for marker in ("create your profile", "create profile", "create your account")
+        ):
+            return True
         if passwords == 1 and not has_retype and any(marker in text for marker in (
             "already registered", "already have an account", "already exists",
             "bereits registriert", "schon registriert", "déjà inscrit", "ya está registrad",

@@ -1288,6 +1288,15 @@ class ATSAdapter(ABC):
         empty URL and no controls, the page read as 0 fields and "Continue"
         was pressed three times. The frame's own address is the form.
         """
+        # AN EMPLOYMENT TEST IS THE APPLICANT'S TO TAKE. Marriott's "Job
+        # Qualifications Questions" lead to Aon's assessment; it was filled as
+        # a form and ended as an unclear submission (2026-12-20, 2026-12-22).
+        if re.match(r"(?i)https?://(?:[\w-]+\.)*(?:aon-assessment\.com|gate\.aon\.com|cut-e\.com)(?:[/:?]|$)",
+                    str(getattr(self.page, "url", "") or "")):
+            raise ManualCheckpoint(
+                "İşveren başvurudan önce değerlendirme testi istiyor (Aon); test adaya ait",
+                code="assessment_required", recoverable=False,
+            )
         self._open_unreadable_form_frame()
         return None
 

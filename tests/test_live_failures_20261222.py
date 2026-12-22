@@ -64,3 +64,46 @@ def test_a_refusal_or_a_talent_pool_is_not_a_sent_application(text: str, url: st
     from app.external.local_engine.submission_state import SubmissionSuccessDetector as Detector
 
     assert not Detector.assess_text(text=text, url=url, before_field_count=20, after_field_count=0, submitted=True).confirmed
+
+
+@pytest.mark.parametrize("text, href, refused", [
+    ("Apply spontaneously", "https://jobs.proximus.com/be/en/apply-spontaneously", True),
+    ("Join us", "https://jobs.msd.com/gb/en/jointalentcommunity?applyType=JTC", True),
+    ("Apply Now", "https://career5.successfactors.eu/talentcommunity/apply/123", False),
+])
+def test_a_talent_pool_is_not_the_way_in(text: str, href: str, refused: bool) -> None:
+    from app.external.local_engine.probe.starter import refuse_reason
+
+    assert bool(refuse_reason(text, href)) is refused
+
+
+def test_section_jumper_go_is_not_next() -> None:
+    from app.external.local_engine.probe.form_action import refuse_reason
+
+    assert refuse_reason("Go", typed_submit=True, tag="input")
+    assert not refuse_reason("Save & Continue", typed_submit=True, tag="input")
+
+
+def test_long_row_read_back_short_is_the_same_answer() -> None:
+    from app.external.local_engine.form_engine.core import _same_answer
+
+    row = "I consent to receive additional email communications from the company " * 5
+    assert _same_answer(row[:300], row)
+    assert not _same_answer("I consent", row)
+
+
+@pytest.mark.parametrize("line", [
+    "sorry the job you re looking for is not available",
+    "this job posting could not be found or is no longer available",
+])
+def test_closed_posting_lines(line: str) -> None:
+    from app.external.local_fallback import LocalFallbackProcessor
+
+    assert LocalFallbackProcessor._CLOSED_POSTING_RX.search(line)
+
+
+def test_five_active_applications_is_a_cap() -> None:
+    from app.external.local_fallback import LocalFallbackProcessor
+
+    assert LocalFallbackProcessor._APPLICATION_CAP_RX.search(
+        "You've reached the limit of five active applications for UAE-based jobs.")
