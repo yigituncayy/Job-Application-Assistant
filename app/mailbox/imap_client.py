@@ -301,8 +301,7 @@ class GmailReader:
         if not self.address or not self._password:
             raise MailboxError(
                 "Gmail adresi veya uygulama sifresi tanimli degil. "
-                "Kurulum icin: powershell -ExecutionPolicy Bypass "
-                "-File tools/setup_gmail.ps1"
+                "Kurulum icin: setup.bat, Gmail adimi."
             )
         try:
             self.conn = imaplib.IMAP4_SSL(self.host, self.port, timeout=self.timeout)
@@ -316,7 +315,7 @@ class GmailReader:
                 raise MailboxError(
                     "Gmail girisi reddedildi. Normal hesap sifresi calismaz; "
                     "2 adimli dogrulama acik olmali ve 16 haneli uygulama "
-                    "sifresi kullanilmali (tools/setup_gmail.ps1)."
+                    "sifresi kullanilmali (setup.bat, Gmail adimi)."
                 ) from None
             raise MailboxError(f"Gmail girisi basarisiz: {detail}") from None
         obs.event("mail.connected", account=self.address, host=self.host)

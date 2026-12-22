@@ -123,7 +123,6 @@ MEDIUM_RISK_PREFIXES: tuple[str, ...] = (
     "app/external/local_engine/cover_letter.py",
     "app/external/ats_router.py",
     "app/external/salary_policy.py",
-    "app/external/url_resolver.py",
     "tests/",
 )
 
@@ -137,7 +136,6 @@ HIGH_RISK_PATHS: frozenset[str] = frozenset(
         "app/external/local_engine/account_flow.py",
         "app/external/local_engine/config.py",
         "app/external/local_engine/database.py",
-        "app/external/external_config.json",
     }
 )
 

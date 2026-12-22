@@ -26,7 +26,7 @@ from app.external.local_engine.ai.provider import (  # noqa: E402
     OpenAICompatibleProvider,
 )
 
-CONFIG = ROOT / "app" / "external" / "external_config.json"
+CONFIG = ROOT / "external_config.json"
 
 #: The task the engine actually asks of these models, so a pass here means the
 #: model can do the real job rather than merely answer a greeting.

@@ -274,13 +274,6 @@
     "remote_debugging_port": 9331,
     "slow_mo_ms": 0
   },
-  "shortlist_search": {
-    "default_date_posted": "month",
-    "default_remote": false,
-    "default_employment_type": "",
-    "max_pages_per_search": 3,
-    "auto_prefill_after_queue": false
-  },
   "shortlist_autopilot": {
     "enabled": true,
     "continuous_until_stopped": true,

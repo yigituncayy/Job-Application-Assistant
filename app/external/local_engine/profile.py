@@ -154,9 +154,8 @@ class ProfileStore:
             if candidate.is_file():
                 return candidate
         try:
-            beside = Path(self.config.file_path("photo_resume")).with_name(
-                "Candidate_CV_TR.pdf"
-            )
+            standard = Path(self.config.file_path("photo_resume"))
+            beside = standard.with_name(f"{standard.stem}_TR{standard.suffix}")
             if beside.is_file():
                 return beside
         except Exception as _obs_exc:  # noqa: BLE001

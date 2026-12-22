@@ -154,7 +154,7 @@ def send(draft: dict) -> None:
 
     address, password = credentials()
     if not address or not password:
-        raise RuntimeError("GMAIL_ADDRESS / GMAIL_APP_PASSWORD ortam değişkenleri yok (setup_gmail.ps1)")
+        raise RuntimeError("GMAIL_ADDRESS / GMAIL_APP_PASSWORD ortam değişkenleri yok (setup.bat)")
     msg = draft["message"]
     del msg["X-Unsent"]
     msg.replace_header("From", address)

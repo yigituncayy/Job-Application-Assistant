@@ -413,8 +413,8 @@ OAuth consent screen. While that screen is in *Testing* status Google expires
 the refresh token every seven days, so a tool meant to be run each morning
 would break weekly, each time needing a browser consent round-trip. `imaplib`
 is already installed and an app password does not expire. Setup is
-`tools/setup_gmail.ps1`, which writes `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD`
-to the user environment exactly as `setup_gemini_key.ps1` does for its key.
+`setup.bat` (Gmail step), which writes `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD`
+to the user environment exactly as the AI key step does for its keys.
 
 **The mailbox is never modified.** Folders are selected `readonly=True` and
 every fetch uses `BODY.PEEK[]`, so triaging a mail does not set `\Seen` on it.
@@ -549,7 +549,7 @@ does not re-download its inbox forever.
 ### The window
 
 `python -m app.mailbox.gui`, `run_mail_gui.bat`, or *Gelen Kutusu Triyaji* on
-the dashboard. It follows `app/tech_gui.py`: the same dark palette, a worker
+the dashboard. It uses a dark palette, a worker
 thread with a queue the main thread polls, because Tk is not thread-safe.
 
 It exists for the one thing the console report cannot do. The report answers
@@ -1191,8 +1191,8 @@ exhausted. Two failure modes are invisible offline and both look exactly like
 "configured": a key pasted with a trailing space, and a model id the vendor has
 since renamed. It found the dead DeepSeek account on its first run.
 
-`tools/setup_ai_keys.ps1` installs the keys the way `setup_gemini_key.ps1`
-already did.
+`setup.bat` (AI keys step) stores the keys in the user environment and tests
+each one with a real request.
 
 ### What the two live keys taught
 

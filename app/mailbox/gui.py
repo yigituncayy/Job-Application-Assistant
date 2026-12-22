@@ -347,7 +347,7 @@ class MailWindow(tk.Toplevel):
         if not self.items:
             self._say(
                 "Kayit yok. 'Yeni postalari al' ile ilk taramayi baslat "
-                "(once tools/setup_gmail.ps1 calistirilmis olmali)."
+                "(once setup.bat ile Gmail kurulmus olmali)."
             )
         else:
             self._say(f"{len(self.items)} e-posta son {days} gunden okundu.")
@@ -706,8 +706,7 @@ class MailWindow(tk.Toplevel):
             messagebox.showwarning(
                 "Kurulum",
                 "Gmail adresi veya uygulama sifresi tanimli degil.\n\n"
-                "Once su komutu calistir:\n"
-                "powershell -ExecutionPolicy Bypass -File tools/setup_gmail.ps1\n\n"
+                "Once setup.bat dosyasini ac ve Gmail adimini sec.\n\n"
                 "Sonra bu pencereyi kapatip yeniden ac.",
                 parent=self,
             )
