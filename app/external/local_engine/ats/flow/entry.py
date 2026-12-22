@@ -26,7 +26,7 @@ import time
 from typing import Any
 
 from ..... import obs
-from ...exceptions import ManualCheckpoint
+from ...exceptions import ManualCheckpoint, SkipCurrentJob
 from ...probe.deep_dom import deep_script
 from .outcome import PhaseResult, carry_on, repeated_click, restart
 
@@ -121,6 +121,67 @@ def _direct_ats_link(adapter: Any) -> str:
     return str(links[0])
 
 
+#: The posting's own line, never a condition ("If you have already applied...").
+_ALREADY_APPLIED = re.compile(
+    r"(?im)^\s*(?:you(?:'ve|’ve| have)?(?: already)? applied (?:for|to) this (?:job|position|role|vacancy|posting)\b"
+    r"|sie haben sich (?:bereits )?(?:am .{4,20} )?(?:auf|für) diese (?:stelle|position) beworben"
+    r"|vous avez (?:déjà )?postulé (?:à|pour) (?:ce poste|cet emploi|cette offre))")
+
+
+def _stop_if_already_applied(adapter: Any) -> None:
+    """The second card of a sent job (Airbus, 2026-12-20): "You applied for this
+    job on ..." and "View Application", which was opened and filled as a form."""
+    try:
+        text = str(adapter.page.evaluate("() => String(document.body.innerText || '').slice(0, 6000)") or "")
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "entry.already_applied")
+        return
+    found = _ALREADY_APPLIED.search(text)
+    if found:
+        raise SkipCurrentJob(f"Bu ilana zaten başvurulmuş: {found.group(0).strip()}")
+
+
+def _leaves_the_open_form(adapter: Any, starter: Any) -> bool:
+    """True for a menu link ("Join us") on a page whose own form is open.
+
+    Solita's advert ends in its form (its Apply is an "#apply" link); the menu's
+    "Join us" was taken for the entry and the form was left (2026-12-22). A link
+    into an application address stays an entry.
+    """
+    try:
+        away = starter.evaluate(
+            """el => { const a = el.closest('a[href]'); if (!a) return false;
+              const u = new URL(a.href, location.href);
+              return /^https?:$/.test(u.protocol) && u.origin + u.pathname !== location.origin + location.pathname
+                && !/apply|application|bewerb|postul|candidat|solicit|job|vacan|position|\\d{5}/i.test(u.pathname + u.search); }""")
+        return bool(away) and bool(adapter.application_form_already_open())
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "entry.leaves_open_form")
+        return False
+
+
+def _board_form(adapter: Any) -> str:
+    """The Greenhouse/Ashby form behind an employer page that did not draw it."""
+    from ....board_lookup import direct_form, names_board_job
+
+    job = adapter.job
+    url = next((str(u) for u in (getattr(job, "external_url", ""), getattr(adapter.page, "url", ""))
+                if names_board_job(u)), "")
+    if not url:
+        return ""
+    try:
+        # The embedded form arrives after the shell: give it its few seconds.
+        for _ in range(8 if "_jid=" in url else 1):
+            if any(re.search(r"greenhouse\.io|ashbyhq\.com", str(f.url or "")) for f in adapter.page.frames) \
+                    or adapter.application_form_already_open():
+                return ""
+            adapter.page.wait_for_timeout(500)
+        return direct_form(url, str(getattr(job, "company", "") or ""), str(getattr(job, "title", "") or ""))
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "entry.board_form")
+        return ""
+
+
 def open_from_landing(run: Any) -> None:
     """Press a visible Apply CTA before paying for anything else.
 
@@ -147,9 +208,10 @@ def open_from_landing(run: Any) -> None:
             return
         print("      -> form açık değil; normal Apply akışı")
 
-    direct = _direct_ats_link(adapter)
+    _stop_if_already_applied(adapter)
+    direct = _direct_ats_link(adapter) or _board_form(adapter)
     if direct:
-        print(f"      [ENTRY] sohbet botu yerine işverenin kendi ATS bağlantısı açılıyor: {direct[:110]}")
+        print(f"      [ENTRY] işverenin kendi ATS formu doğrudan açılıyor: {direct[:110]}")
         obs.event("entry.direct_ats_link", url=direct[:200])
         adapter.page.goto(direct, wait_until="domcontentloaded", timeout=60_000)
         run.starter_clicked = True
@@ -179,6 +241,9 @@ def open_from_landing(run: Any) -> None:
         print("      -> form açık ve cevaplar içinde; Apply'a yeniden basılmıyor")
         return
     if layer != "covered" and adapter._starter_is_inside_active_form(starter):
+        return
+    if _leaves_the_open_form(adapter, starter):
+        print(f"      -> form bu sayfada açık; menü bağlantısına basılmıyor: {adapter._action_label(starter)[:40]}")
         return
 
     label = adapter._action_label(starter)

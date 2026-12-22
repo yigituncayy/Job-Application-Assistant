@@ -193,6 +193,40 @@ def board_rows(system: str, slug: str) -> list[tuple[str, str, str]]:
             if t and str(u or "").strip().startswith("https://")]
 
 
+#: The id as a parameter, or closing the path ("/cloud-engineer-6001473003/").
+_BOARD_ID = re.compile(r"[?&](gh|ashby)_jid=([\w-]+)|[/-](\d{7,13})(?:/apply)?/?(?:[?#]|$)", re.I)
+
+
+def names_board_job(url: str) -> bool:
+    return bool(_BOARD_ID.search(str(url or ""))) and not re.search(
+        r"//[^/]*(?:greenhouse\.io|ashbyhq\.com|smartrecruiters\.com|linkedin\.com|indeed\.com)/", str(url), re.I)
+
+
+def direct_form(url: str, company: str, title: str) -> str:
+    """The board's own form for an employer page that names the job by id.
+
+    ``?gh_jid=`` / ``?ashby_jid=`` pages embed a Greenhouse or Ashby form; when
+    the wrapper does not draw it the job was lost (28 of 173, 2026-12-22). The
+    id must exist on a board named after the company or its host, title included.
+    """
+    if not names_board_job(url):
+        return ""
+    match = _BOARD_ID.search(str(url))
+    system, job_id = (match.group(1) or "gh").casefold(), match.group(2) or match.group(3)
+    host = re.sub(r"^https?://", "", str(url)).split("/")[0].split(":")[0].split(".")
+    slugs = list(dict.fromkeys([*company_slugs(company), *([host[-2].casefold()] if len(host) >= 2 else [])]))
+    for slug in slugs:
+        if system == "gh":
+            job = _json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{job_id}")
+            if isinstance(job, dict) and same_title(str(job.get("title") or ""), title):
+                return f"https://job-boards.greenhouse.io/embed/job_app?for={slug}&token={job_id}"
+        else:
+            for name, _place, link in board_rows("ashby", slug):
+                if job_id.casefold() in link.casefold() and same_title(name, title):
+                    return link.split("?")[0].rstrip("/") + "/application"
+    return ""
+
+
 def find_link(company: str, title: str, location: str, earlier_urls: Iterable[str] = ()) -> str:
     """The employer's link for this card, or "" when no public board proves it."""
     known = known_boards(earlier_urls)

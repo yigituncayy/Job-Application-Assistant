@@ -171,6 +171,23 @@ def _wrong_currency(form: Any, row: str) -> str:
         return ""
 
 
+_COUNTRY_ROWS = frozenset("""afghanistan|aland islands|albania|algeria|american samoa|andorra|angola|anguilla|antarctica|antigua and barbuda|argentina|armenia|aruba|australia|austria|azerbaijan|bahamas|bahrain|bangladesh|barbados|belarus|belgium|belize|benin|bermuda|bhutan|bolivia|bosnia and herzegovina|botswana|brazil|brunei|brunei darussalam|bulgaria|burkina faso|burundi|cambodia|cameroon|canada|cape verde|chad|chile|china|colombia|comoros|congo|costa rica|croatia|cuba|cyprus|czech republic|czechia|denmark|djibouti|dominica|dominican republic|ecuador|egypt|el salvador|estonia|eswatini|ethiopia|fiji|finland|france|gabon|gambia|georgia|germany|deutschland|ghana|greece|greenland|grenada|guatemala|guinea|guyana|haiti|honduras|hong kong|hungary|iceland|india|indonesia|iran|iraq|ireland|israel|italy|jamaica|japan|jordan|kazakhstan|kenya|kiribati|kosovo|kuwait|kyrgyzstan|laos|latvia|lebanon|lesotho|liberia|libya|liechtenstein|lithuania|luxembourg|macao|madagascar|malawi|malaysia|maldives|mali|malta|mauritania|mauritius|mexico|moldova|monaco|mongolia|montenegro|morocco|mozambique|myanmar|namibia|nepal|netherlands|new zealand|nicaragua|niger|nigeria|north macedonia|norway|oman|pakistan|palestine|panama|paraguay|peru|philippines|poland|portugal|puerto rico|qatar|romania|russia|russian federation|rwanda|saudi arabia|senegal|serbia|singapore|slovakia|slovenia|somalia|south africa|south korea|spain|sri lanka|sudan|suriname|sweden|switzerland|syria|taiwan|tajikistan|tanzania|thailand|togo|tunisia|turkmenistan|uganda|ukraine|united arab emirates|united kingdom|great britain|united states|united states of america|usa|uruguay|uzbekistan|venezuela|vietnam|yemen|zambia|zimbabwe""".split("|"))
+
+
+def _foreign_country(row: str, asked: str) -> bool:
+    """A country row that is not the applicant's, in his own country's list.
+
+    dormakaba: the engine did not see the "Country" list; the agent opened it
+    and chose "Algeria" (2026-12-20). Where he wants to WORK is another matter.
+    """
+    from .semantic_base import normalize_text as _norm
+
+    name = _norm(str(row or "").split(" (in: ", 1)[0])
+    question = _norm(str(asked or ""))
+    return name in _COUNTRY_ROWS and bool(re.search(r"\b(?:country|land|pays|pais|paese|ulke)\b", question)) \
+        and not re.search(r"\b(?:work|job|prefer\w*|interested|apply(?:ing)?|position|vacancy|search|filter)\b", question)
+
+
 def _engine_answer_stands(form: Any, detected: Any, new: str) -> str:
     """The engine's own accepted answer the agent is about to replace, or ''.
 
@@ -430,6 +447,16 @@ class PageAgentMixin:
                     history.append({"step": str(step), "did": f"{name} {target}"[:160],
                                     "result": "refused: legal-status questions are answered only by the engine's policy"})
                     obs.event("ai.page_agent_legal_refused", target=target[:160])
+                    previous = None
+                    continue
+                chosen_row = target if name == "click" else str(raw.get("option_text") or raw.get("value") or "")
+                asked = " ".join([_scope_text.split(" (in: ", 1)[-1] if " (in: " in _scope_text or name != "click" else "",
+                                  str(history[-1].get("did") or "") if history else ""])
+                if _foreign_country(chosen_row, asked):
+                    print(f"      [PAGE-AGENT] reddedildi (başvuranın ülkesi Türkiye): {did[:120]}")
+                    history.append({"step": str(step), "did": did[:160],
+                                    "result": "refused: the applicant lives in Türkiye; choose Türkiye / Turkey"})
+                    obs.event("ai.page_agent_country_refused", target=chosen_row[:80])
                     previous = None
                     continue
                 own_money = _wrong_currency(form, target if name == "click" else str(raw.get("option_text") or raw.get("value") or ""))

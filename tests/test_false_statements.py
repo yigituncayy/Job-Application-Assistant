@@ -984,3 +984,28 @@ def test_live_labels_of_2026_12_22():
     assert _plan("What other benefits do you receive? (eg, annual bonus)", [], kind="textarea")[0] == "CURRENT_BENEFITS"
     rows = ["She/Her", "He/Him", "They/Them", "Other", "Decline to self-identify"]
     assert _plan("What is your gender?", rows, kind="radio")[1]["value"] == "He/Him"
+
+
+def test_page_agent_country_row_is_the_applicants():
+    # dormakaba, 2026-12-20: "Algeria" chosen in the applicant's own Country list.
+    from app.external.local_engine.ai.runtime_page_agent import _foreign_country
+
+    assert _foreign_country("Algeria", "click Please select (in: Country*)")
+    assert not _foreign_country("Turkey", "Country*")
+    assert not _foreign_country("Germany", "In which country do you want to work")
+
+
+def test_already_applied_line_is_not_a_condition():
+    from app.external.local_engine.ats.flow.entry import _ALREADY_APPLIED
+
+    assert _ALREADY_APPLIED.search("Airbus\nYou applied for this job on December 20, 2026.\nView Application")
+    assert not _ALREADY_APPLIED.search("If you have already applied for this position, please log in.")
+
+
+def test_board_id_is_read_from_parameter_and_path():
+    from app.external.board_lookup import names_board_job
+
+    assert names_board_job("https://www.solita.fi/positions/?gh_jid=6001473003")
+    assert names_board_job("https://www.solita.fi/positions/cloud-engineer-aws-azure-6001473003/")
+    assert not names_board_job("https://job-boards.greenhouse.io/solita/jobs/6001473003")
+    assert not names_board_job("https://www.solita.fi/join-us/")
