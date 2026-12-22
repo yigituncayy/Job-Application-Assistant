@@ -1083,6 +1083,12 @@
                     .filter(item => item.el !== node && !item.el.contains?.(node))
                     .filter(item => {
                       if (item.hasControl) return false;
+                      // AN OPEN LIST'S ROWS ARE NOT A LABEL. Rippling draws the
+                      // open menu over the next question; "Are you legally
+                      // authorized to work in the United States?" was read as
+                      // "Yes No" and the job stopped (VB Spine, 2026-12-22).
+                      if (item.el.closest?.('[role="listbox"],[role="option"]')
+                        || item.el.querySelector?.('[role="option"]')) return false;
                       // ANOTHER WIDGET'S VALUE IS NOT A LABEL. Bending Spoons'
                       // degree editor: "Country of degree" took "Bachelor" (the
                       // Degree type box's chosen row, same line) and GPA took

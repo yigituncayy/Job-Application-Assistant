@@ -91,6 +91,13 @@ def classify_intent(
             and re.search(r"(?i)\b(?:skills?|specialit?[sz]ations?|technolog(?:y|ies)|tools|competenc\w+|umiejętności|kenntnisse)\b", str(label or "")) \
             and not re.search(r"(?i)\b(?:country|nation\w*|citizen\w*|location|city|live|based|resid\w+)\b", str(label or "")):
         return _classify_intent(label, "", kind=kind, options=options)
+    # "DATA CONSENT" UNDER THE EEO BLOCK IS A CONSENT. Ashby's system field
+    # ("Do you agree to allow Runpod to contact you about job opportunities for
+    # up to 2 years?", I agree / No) took the race/veteran words beside it and
+    # stopped the job as a sensitive fact (2026-12-22).
+    if intent in {"SENSITIVE_MANUAL", "VOLUNTARY_DEMOGRAPHICS", "UNKNOWN"} and re.fullmatch(
+            r"(?i)[\s*]*(?:data|privacy|gdpr|data (?:privacy|processing|retention|protection)) consent[\s*:]*", str(label or "")):
+        return "APPLICATION_PRIVACY_CONSENT"
     # A RATE'S TYPE IS ITS PERIOD. "Rate type (hourly / daily / monthly)" went
     # to the model, which sent a monthly 16800 as "Daily" (Jit, 2026-12-19).
     if intent == "UNKNOWN" and re.match(r"(?i)[\s*]*(?:rate|salary|pay|compensation|remuneration) (?:type|period|basis|frequency)\b", str(label or "")):
@@ -1140,6 +1147,9 @@ def _classify_intent(
         "signature", "sign below", "by signing", "certify", "certification",
         "electronic signature", "equal employment", "affirmative action",
         "section 503", "name and date", "name date",
+        # Lever's CC-305 block: "Disability status", then "Name" and "Date"
+        # (SteerBridge, 2026-12-22): read as the disability itself, it stopped.
+        "disability status", "disability", "veteran status",
     )):
         return "SIGNATURE_DATE"
     # THE DAY THE APPLICATION ARRIVES IS TODAY. cezanneHR (RBK) asks a required

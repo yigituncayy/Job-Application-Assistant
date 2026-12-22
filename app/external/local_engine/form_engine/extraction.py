@@ -802,7 +802,9 @@ class FieldExtractionMixin(FormEngineConstants):
                   const root=btn.getRootNode(), host=root.host;
                   if(!host) continue;
                   const lists=root.querySelectorAll('[role="listbox"]');
-                  if(lists.length!==1 || !lists[0].querySelector('[role="option"]')) continue;
+                  // The rows may be slotted from the light page (<sdf-select-item
+                  // role=option> under the host).
+                  if(lists.length!==1 || !(lists[0].querySelector('[role="option"]') || host.querySelector('[role="option"]'))) continue;
                   if(root.querySelectorAll('[role="button"][aria-expanded],button[aria-expanded]').length!==1) continue;
                   // Its own filter box (filterable="true": JHFOSTER's "Where did
                   // you hear about this opening?") belongs to the list.
@@ -811,14 +813,23 @@ class FieldExtractionMixin(FormEngineConstants):
                   if(foreign.length) continue;
                   const outer=host.getRootNode();
                   const by=host.id && outer.querySelector ? outer.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(host.id)}"]`) : null;
+                  // "hidelabel": the form group around the host draws the name.
+                  // Softchoice (ADP) Country and Province were read as nothing,
+                  // so a Turkish postcode met Canada (2026-12-22).
+                  let drawn=null;
+                  for(let up=host.parentElement,d=0; up && d<4 && !drawn; up=up.parentElement,d++){
+                    if([...up.querySelectorAll('input:not([type=hidden]),textarea,select,'+host.localName)].filter(n=>n!==host && !host.contains(n)).length) break;
+                    const own=[...up.querySelectorAll('label')].filter(l=>clean(l.textContent));
+                    if(own.length===1) drawn=own[0];
+                  }
                   const name=clean(host.getAttribute('label') || (typeof host.label==='string' ? host.label : '')
-                    || (by && by.textContent) || host.getAttribute('aria-label'));
+                    || (by && by.textContent) || host.getAttribute('aria-label') || (drawn && drawn.textContent));
                   if(!name) continue;
                   for(const i of root.querySelectorAll('input:not([type=hidden])')) i.setAttribute('data-eaa-shadow-filter','1');
                   btn.setAttribute('role','combobox');
                   btn.setAttribute('aria-haspopup','listbox');
                   btn.setAttribute('data-eaa-shadow-select', name);
-                  if((by && /\*\s*$/.test(clean(by.textContent))) || host.required===true || /^(|true|required)$/.test(host.getAttribute('required') ?? 'no')) btn.setAttribute('aria-required','true');
+                  if([by,drawn].some(l=>l && /\*\s*$/.test(clean(l.textContent))) || host.required===true || /^(|true|required)$/.test(host.getAttribute('required') ?? 'no')) btn.setAttribute('aria-required','true');
                 }
               }
             """, default=None)
@@ -1060,11 +1071,22 @@ class FieldExtractionMixin(FormEngineConstants):
                       const options=tag==='select'
                         ? [...el.options].map(o=>clean(o.text||o.label||o.value)).filter(Boolean)
                         : el.hasAttribute('data-eaa-shadow-select')
-                          ? [...el.getRootNode().querySelectorAll('[role="option"]')].map(o=>clean(o.textContent||o.getAttribute('aria-label'))).filter(Boolean)
+                          ? [...new Set([...el.getRootNode().querySelectorAll('[role="option"]'),
+                              ...(el.getRootNode().host?.querySelectorAll?.('[role="option"]')||[])])]
+                              .map(o=>clean(o.textContent||o.getAttribute('aria-label'))).filter(Boolean)
                           : [];
                       let value=clean(el.value||el.getAttribute?.('aria-valuetext')||el.getAttribute?.('data-value')||'');
                       if(!value && el.hasAttribute('data-eaa-shadow-select'))
+                      {
                         value=clean(el.getRootNode().querySelector('[role="option"][aria-selected="true"]')?.textContent||'');
+                        // Slotted rows: the button shows the chosen one.
+                        if(!value){
+                          const rows=[...(el.getRootNode().host?.querySelectorAll?.('[role="option"]')||[])];
+                          const shown=clean(el.innerText||el.textContent||'');
+                          value=clean((rows.find(o=>o.getAttribute('aria-selected')==='true')
+                            || rows.find(o=>clean(o.textContent)===shown))?.textContent||'');
+                        }
+                      }
                       // A multiselect's search box is empty; its answer is its
                       // chips, seven hosts up (Kanz: every chosen row read "",
                       // was "restored", and the rewrite toggled it off).

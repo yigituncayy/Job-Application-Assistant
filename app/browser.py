@@ -372,6 +372,47 @@ _DRAW_RETRY_AT = 0.0
 _DRAWN_PAGE: Any = None
 
 
+def _restore_behind(title: str) -> bool:
+    """Un-minimise the browser window whose selected tab is ``title``, at the back.
+
+    A MINIMISED WINDOW DRAWS NOTHING. The user minimised the work window
+    (2026-12-22): every click waited for "stable", every list was opened twice
+    and one job ended as LOOP. The window is shown without focus and put behind
+    every other window, so nothing comes over what the user is doing.
+    """
+    if os.name != "nt" or len(title.strip()) < 3:
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [callback, wintypes.LPARAM]
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
+    wanted = " ".join(title.split())
+    found: list[int] = []
+
+    def visit(hwnd: int, _param: int) -> bool:
+        if user32.IsIconic(hwnd):
+            text = ctypes.create_unicode_buffer(512)
+            user32.GetWindowTextW(hwnd, text, 512)
+            said = " ".join(text.value.split())
+            if said.endswith("Brave") and said.startswith(wanted[:120]):
+                found.append(hwnd)
+        return True
+
+    user32.EnumWindows(callback(visit), 0)
+    if len(found) != 1:
+        return False
+    user32.ShowWindow(found[0], 4)  # SW_SHOWNOACTIVATE
+    user32.SetWindowPos(found[0], 1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)  # HWND_BOTTOM; no size/move/activate
+    obs.event("browser.window_restored_behind", title=wanted[:80])
+    return True
+
+
 def ensure_drawn(page: Any) -> bool:
     """Make the working tab the SELECTED tab of its window (mode 3).
 
@@ -400,6 +441,9 @@ def ensure_drawn(page: Any) -> bool:
         helper.close()
         helper = None
         drawn = answer == "shown" and bool(page.evaluate(_DRAWN_JS))
+        if answer == "shown" and not drawn and _restore_behind(str(page.title() or "")):
+            page.wait_for_timeout(250)
+            drawn = bool(page.evaluate(_DRAWN_JS))
         _DRAWN_PAGE = page if drawn else None
         obs.event("browser.tab_selected", result=answer, drawn=drawn, url=url[:160])
         if not drawn:  # a minimised window or no extension: asking again costs time

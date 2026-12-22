@@ -1333,7 +1333,8 @@ el => {
     const buttons = [...box.querySelectorAll('a,button,[role=button]')];
     const said = b => clean(b.innerText || b.getAttribute('aria-label') || b.getAttribute('title'));
     const cancels = buttons.filter(b => CANCEL.test(said(b)));
-    if (cancels.length === 1 && buttons.some(b => SAVE.test(said(b)))) {
+    // Oracle's editor saves with the section's own name: CANCEL / ADD LICENSE.
+    if (cancels.length === 1 && buttons.some(b => SAVE.test(said(b)) || /^add (?:licen[cs]e|certificat\w*|education|experience|language)$/i.test(said(b)))) {
       cancels[0].setAttribute('data-eaa-row-delete', '1');
       return 'marked';
     }

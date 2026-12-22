@@ -210,6 +210,16 @@ class AutocompleteMixin(FormEngineConstants):
         typed one did: ``input#location-input`` searched, but only for text
         that arrived through the keyboard.
         """
+        # A PICKER DRAWN AS A <div role=combobox> TAKES NO TEXT. Rippling's
+        # Yes/No list: the search clicked it, failed on fill() and left its menu
+        # hanging open over the next question (VB Spine, 2026-12-22).
+        try:
+            if not target.evaluate(
+                "el => el.matches('input,textarea') || el.isContentEditable || !!el.querySelector('input:not([type=hidden]),textarea,[contenteditable=true]')"
+            ):
+                return False
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_type_search_term.editable")
         try:
             self._clear_text_control(field)
         except Exception as _obs_exc:  # noqa: BLE001

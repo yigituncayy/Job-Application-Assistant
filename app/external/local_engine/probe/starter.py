@@ -192,6 +192,12 @@ def refuse_reason(text: str, href: str = "") -> str:
     # its read-only "View Applications" were pressed as Apply (2026-11-25).
     if re.search(r"(?i)\bapplications\b|\binformative entry\b", text) and not is_apply_entry(text):
         return "not_an_entry"
+    # AN IT SUBJECT IS NOT THE WAY IN. CSC's saved skill tile "Application
+    # Hosting" was pressed as Apply, 21 s lost (2026-12-22).
+    subject = re.search(r"(?i)\bapplication (?:hosting|support|servers?|security|management|engineer\w*|develop\w*"
+                 r"|deployment|monitoring|maintenance|performance|architect\w*|delivery|admin\w*|analyst|packaging)\b", text)
+    if subject and not _STEM_RE.search(text[:subject.start()] + text[subject.end():]):
+        return "not_an_entry"
     # AN APPLY THAT GOES THROUGH THE SITE'S LOGIN AND COMES BACK IS THE WAY
     # IN. ELMO's only "Apply" is /login/?redirectURL=<the form>; vetoed, the
     # nav link "Application Disclosure" was pressed three times instead.

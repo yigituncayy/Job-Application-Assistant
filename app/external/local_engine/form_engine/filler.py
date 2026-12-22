@@ -716,6 +716,15 @@ class FormFillMixin(FormEngineConstants):
                         already_ok = True
                         successful_answers[field.fingerprint] = standing
                         self._completed_operations[self._operation_key(field)] = standing
+                # Our own words, over the box's written limit: refused, not done.
+                if already_ok and field.kind in {"text", "textarea"} and str(field.error or "").strip():
+                    held = str((live_state or {}).get("value") or field.value or "")
+                    written = self._written_length_limit(field)
+                    if written and len(held) > written:
+                        already_ok = False
+                        previous_answer = None
+                        successful_answers.pop(field.fingerprint, None)
+                        self._completed_operations.pop(self._operation_key(field), None)
                 if already_ok:
                     repeat_counts[field.fingerprint] = repeat_counts.get(field.fingerprint, 0) + 1
                     if repeat_counts[field.fingerprint] == 1:
