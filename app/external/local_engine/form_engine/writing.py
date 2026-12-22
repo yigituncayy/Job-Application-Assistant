@@ -354,18 +354,21 @@ class FieldWriterMixin(FormEngineConstants):
       // "Message cannot be longer than 1000 characters." beside its host, in
       // the light DOM, and the 1,300-character letter held Absenden.
       const up = n => n.parentElement || ((n.getRootNode && n.getRootNode().host) || null);
-      let box = up(el), text = '';
+      let box = up(el), text = '', drawn = '';
       for (let d = 0; box && d < 4; d += 1, box = up(box)) {
         const hosted = [...box.querySelectorAll('*')].filter(n => n.shadowRoot
           && n.shadowRoot.querySelector('input,textarea,select')).length;
         if (box.querySelectorAll('input,textarea,select').length + hosted > 1) break;
         text = box.innerText || text;
+        drawn = box.textContent || drawn;
       }
       // Laravel's stock message: "must not be greater than 1000 characters"
       // (Net-Connect: three refused submits, 2026-12-22).
       const m = [...text.matchAll(/(?:longer than|greater than|not exceed|exceeds?|more than|maximum(?: of)?|max\.?|at most|up to|no more than|höchstens|maximal|en fazla)\s*(\d{2,5})\s*(?:characters|chars|zeichen|karakter|caractères|caracteres|tekens)/gi)];
       // A counter under the box says it too: "116/50 znak\u016f" (RENOMIA).
-      const counter = [...text.matchAll(/\b\d{1,5}\s*\/\s*(\d{2,5})\s*(?:characters|chars|zeichen|znak\u016f|znaku|znak\u00f3w|caratteri|caracteres|caract\u00e8res|tekens|karakter|tecken|tegn|merkki\u00e4)/gi)];
+      // Oracle hides "53 out of 30 characters" until the box has focus, so the
+      // counter is read from the markup too (CSC, 2026-12-22).
+      const counter = [...(text + ' \n ' + drawn).matchAll(/\b\d{1,5}\s*(?:\/|out of|of)\s*(\d{2,5})\s*(?:characters|chars|zeichen|znak\u016f|znaku|znak\u00f3w|caratteri|caracteres|caract\u00e8res|tekens|karakter|tecken|tegn|merkki\u00e4)/gi)];
       // Synmatch: "Keep this under 200 characters." under the Headline.
       const under = [...text.matchAll(/(?:under|less than|fewer than|below)\s*(\d{2,5})\s*(?:characters|chars|zeichen|karakter|caractères|caracteres|tekens)/gi)]
         .map(x => [x[0], String(Number(x[1]) - 1)]);
@@ -390,6 +393,13 @@ class FieldWriterMixin(FormEngineConstants):
             limit = int(target.evaluate(self._WRITTEN_LIMIT_JS) or 0) if target.count() else 0
         except Exception:  # noqa: BLE001
             limit = 0
+        # The extractor already read the box's own error: Oracle keeps "Enter a
+        # maximum of 30 characters." outside the four levels climbed above, so
+        # CSC's salary stood and the job circled its pages (2026-12-22).
+        said = re.search(r"(?i)\b(?:maximum(?: of)?|max\.?|longer than|greater than|not exceed|at most|up to|no more than)"
+                         r"\s*(\d{2,5})\s*char", str(getattr(field, "error", "") or ""))
+        if said and (not limit or int(said.group(1)) < limit):
+            limit = int(said.group(1))
         if not limit:
             # THE PAGE'S ERROR LIST NAMES THE BOX. Taleo: 'The value in the
             # field "Job Title" exceeds the maximum length allowed (25).'

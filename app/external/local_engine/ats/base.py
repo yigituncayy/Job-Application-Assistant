@@ -573,6 +573,12 @@ class ATSAdapter(ABC):
             # sees them, and refuses third-party channels and site furniture by
             # the same vocabulary this exclude list uses.
             deep_candidate, deep_label, _scan = probe_application_starter(self.page)
+            if deep_candidate is not None and self._apply_names_another_job(deep_label):
+                # ADP draws its "similar jobs" cards ("Apply for Administrator,
+                # Public Sector Programs") before the job's own Apply; pressed,
+                # the run moved to another posting (Softchoice, 2026-12-22).
+                obs.event("action.other_job_apply_refused", label=str(deep_label)[:120])
+                deep_candidate = None
             if deep_candidate is not None:
                 print(f"      [ENTRY] shadow DOM giriş aksiyonu: {deep_label[:60]}")
                 candidate = deep_candidate
@@ -585,6 +591,17 @@ class ATSAdapter(ABC):
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "find_application_starter")
         return candidate
+
+    def _apply_names_another_job(self, label: str) -> bool:
+        """ "Apply for <title>" whose title is not this job's."""
+        named = re.match(r"(?i)\s*apply\s*(?:now\s*)?for\s*(.{6,})", str(label or ""))
+        if not named or re.match(r"(?i)\s*(?:this|the|a|an|our)\b", named.group(1)):
+            return False
+        def words(text: str) -> set[str]:
+            return set(re.findall(r"[a-zà-ÿ0-9]{3,}", str(text or "").casefold())) - {"the", "and", "for", "with", "job", "contract"}
+        mine = words(getattr(getattr(self, "job", None), "title", ""))
+        theirs = words(named.group(1))
+        return bool(mine and theirs) and len(mine & theirs) / min(len(mine), len(theirs)) < 0.5
 
     def _listing_card_starter(self):
         """On a page listing several jobs, this job's own card's Apply."""

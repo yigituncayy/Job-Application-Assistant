@@ -673,6 +673,18 @@ class FormEngineCore(FormEngineConstants):
         # One language written into a language list matches its own receipt.
         if self._multi_select_short_of_record(field):
             return False
+        # A BOX THE PAGE CALLS TOO LONG IS NOT ACCEPTED, even holding our words.
+        # CSC (Oracle) says "Enter a maximum of 30 characters. (1 issue)" only
+        # after Next; the 53-character salary stood and the job went round its
+        # four pages until the loop breaker (2026-12-22).
+        if (
+            field.kind in {"text", "textarea"}
+            and (not field.valid or str(field.error or "").strip())
+            and str(field.value or "").strip()
+        ):
+            limit = self._written_length_limit(field)
+            if limit and len(str(field.value)) > limit:
+                return False
         # THE READING JUST TAKEN ALREADY SHOWS THE ANSWER. Every answered field
         # was read live again after every single answer (124 reads for 20
         # questions, 2026-12-20); the page is asked only when the fresh

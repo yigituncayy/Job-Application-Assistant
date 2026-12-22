@@ -4427,8 +4427,11 @@ class LocalFallbackProcessor:
                                 .length;
                               if (fields > 2) return '';
                               // A mailto link whose own block speaks of an application.
-                              const privacyAddr = addr => /^(gdpr|privacy|datenschutz|data\.?protection|dataprotection|dpo|dsb|dsgvo|no-?reply|unsubscribe|legal|compliance)\b/i.test(String(addr).split('@')[0]);
-                              const privacyText = /datenschutz|privacy|gdpr|dsgvo|data protection|protection des donn|protezione dei dati|protecci[oó]n de datos|gegevensbescherming|avg\b/i;
+                              const privacyAddr = addr => /^(gdpr|privacy|datenschutz|data\.?protection|dataprotection|dpo|dsb|dsgvo|no-?reply|unsubscribe|legal|compliance)\b/i.test(String(addr).split('@')[0])
+                                // Oracle's "accommodation-request_mb@oracle.com" is for disabled
+                                // applicants, not the way in (2026-12-22).
+                                || /accommodat|accessib|disabilit|barrierefrei/i.test(String(addr));
+                              const privacyText = /accessibility (?:assistance|accommodation|needs)|(?:reasonable|workplace) (?:accommodation|adjustment)|accommodation (?:for|due|request)|datenschutz|privacy|gdpr|dsgvo|data protection|protection des donn|protezione dei dati|protecci[oó]n de datos|gegevensbescherming|avg\b/i;
                               const apply = /\b(cv|resume|résumé|lebenslauf|curriculum|apply|application|applications|candidat\w*|bewerb\w*|sollicit\w*|aplikac\w*|ba[sş]vur\w*|candidatura|postuler|candidature)\b/i;
                               for (const a of document.querySelectorAll('a[href^="mailto:"]')) {
                                 const r = a.getBoundingClientRect();

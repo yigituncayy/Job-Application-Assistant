@@ -320,6 +320,12 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     # in Sweden?"; "required ... work permit" was read as PERMIT_NEEDED and
     # the applicant claimed a Swedish permit he does not hold.
     question = _UI_REQUIRED_MARK_RX.sub(" ", str(question or ""))
+    # THE DOT OF "e.g." ENDS NO SENTENCE. "...require sponsorship for employment
+    # visa status (e.g. H-1B visa, work permit) to work for Overland AI in the
+    # United States?" was cut after "e.g."; the rest read as holding a permit
+    # and the true Yes was refused (3 jobs, 2026-12-22).
+    question = re.sub(r"\b(?:e\.\s?g|i\.\s?e|z\.\s?b|p\.\s?ex|incl|etc|ex)\.(?=[\s,)])",
+                      lambda m: re.sub(r"[.\s]", "", m.group(0)), question, flags=re.I)
     # AN AGE QUESTION IS NOT A STATUS QUESTION, even led by "If you require a
     # work permit, ...": ASML asks "under 30 years or above 30 years old" (the
     # Dutch HSM age threshold); the gate refused the true "Under 30" (2026-11-28).

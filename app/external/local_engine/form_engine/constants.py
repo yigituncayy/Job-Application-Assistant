@@ -272,7 +272,7 @@ class FormEngineConstants:
         "languages": (
             r"language|proficiency|sprachen|sprachkenntnisse|talen|idiomas|langues"
             r"|lingue|diller",
-            r"work experience|employment|education|school|degree|(?<!language )skill|certification",
+            r"work experience|employment|education|school|degree|(?<!language )skill|certificat|licen[cs]e",
         ),
     }
 
@@ -318,6 +318,10 @@ class FormEngineConstants:
               button.setAttribute('data-eaa-repeat-add',section);
               return true;
             }
+            // "ADD LICENSE" NAMES ANOTHER SECTION. Oracle's one-page form (Citco)
+            // had it pressed for Languages, the section below; its empty
+            // required editor then stopped the job (2026-12-22).
+            if(forbiddenRx.test(ownNorm) || /\b(?:licen[cs]es?|certificates?|certifications?)\b/.test(ownNorm)) continue;
             let node=button.parentElement;
             for(let depth=0;node&&depth<8;depth++,node=node.parentElement){
               // THE HEADING CAN BE THE BOX'S PREVIOUS SIBLING. Bizneo draws

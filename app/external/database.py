@@ -485,6 +485,8 @@ class ExternalDatabase:
         "CAPTCHA_PENDING", "LINK_QUEUED", "EASY_APPLY_SKIPPED", "LANGUAGE_SKIPPED",
     )
 
+    REGION_CLOSED_MIN = 5
+
     def settled_twin(self, company: str, title: str, linkedin_job_id: str, days: int = 30) -> tuple[str, str]:
         """(id, status) of the same company + title already settled, else ("", "").
 
@@ -517,6 +519,17 @@ class ExternalDatabase:
         ):
             if key(row[1]) == title_key:
                 return str(row[0]), "ACCOUNT_IMPOSSIBLE"
+        # A POSTER CLOSED TO THE APPLICANT'S REGION. Jobster's adverts said "not
+        # available in your region" 67 times out of 67, Hired 36 of 36: each
+        # card still cost a LinkedIn view and its 45-90 s (2026-12-22).
+        blocked, sent, one = self.conn.execute(
+            "SELECT SUM(status='LOCAL_LOCATION_BLOCKED'), SUM(status IN ('LOCAL_SUBMITTED','CAPTCHA_PENDING',"
+            "'LOCAL_UNCONFIRMED','ALREADY_APPLIED')), MAX(CASE WHEN status='LOCAL_LOCATION_BLOCKED' THEN linkedin_job_id END) "
+            "FROM external_jobs WHERE company=? COLLATE NOCASE AND linkedin_job_id<>?",
+            (str(company).strip(), str(linkedin_job_id)),
+        ).fetchone()
+        if int(blocked or 0) >= self.REGION_CLOSED_MIN and not int(sent or 0):
+            return str(one), "REGION_CLOSED"
         return "", ""
 
     def resting_same_link(self, row: Any) -> str:
