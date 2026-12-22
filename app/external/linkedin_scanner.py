@@ -16,7 +16,7 @@ from playwright.sync_api import BrowserContext, Page
 
 from .ats_router import ATSRouter
 from .database import ExternalDatabase
-from .job_filters import blocked_title_word
+from .job_filters import blocked_title_word, off_field_advert
 from .language_gate import non_english, required_language, text_language
 from .local_engine.exceptions import HotSkip
 from .local_engine.location_block import LOCATION_BLOCK_STATUS
@@ -2569,6 +2569,15 @@ class ExternalLinkedInScanner:
                     self.db.set_status(job_id,"LANGUAGE_SKIPPED",f"Advert language: {advert_language}")
                     stats.processed+=1
                     print(f"Sonuç: LANGUAGE_SKIPPED — ilan dili {advert_language}")
+                    continue
+
+                # A "Systems Engineer" title says nothing about the field; the
+                # advert does (aircraft, rail, wafer machines: 44 sent in a month).
+                off_field = off_field_advert(job.title, advert)
+                if off_field:
+                    self.db.set_status(job_id,"TITLE_SKIPPED",off_field)
+                    stats.processed+=1
+                    print(f"[SKIP-TITLE] {off_field} — {job.title}")
                     continue
 
                 # External/Easy classification is based ONLY on the selected

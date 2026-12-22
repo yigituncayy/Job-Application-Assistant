@@ -75,3 +75,37 @@ def blocked_title_word(title: str, config: dict[str, Any] | None) -> str:
         return _OFF_PROFILE
     return ""
 
+
+
+#: "SYSTEMS ENGINEER" IS ALSO AN AIRCRAFT'S, A TRAIN'S AND A WAFER MACHINE'S.
+#: The title alone cannot tell; the advert can. Measured on the 120 sent jobs
+#: whose title has no IT word (2026-12-22): every real IT job names at least as
+#: many IT terms as engineering ones, 44 of the others at least two fewer
+#: (Alstom, Honeywell, Airbus, Lam Research, Hitachi Rail).
+_IT_TITLE = re.compile(
+    r"\b(?:it|ict|network\w*|cloud\w*|devops|linux|windows|support|help ?desk|service ?desk|infrastructure|administrat\w*|"
+    r"azure|aws|data ?cent\w+|desktop|workplace|platform|kubernetes|microsoft|noc|telecom\w*|m365|server|end user|endpoint)\b", re.I)
+_IT_TERMS = re.compile(
+    r"\b(?:active directory|windows server|linux|vmware|hyper-?v|azure|aws|gcp|kubernetes|docker|terraform|ansible|"
+    r"(?:office|microsoft) 365|m365|intune|exchange|dns|dhcp|vpn|firewalls?|cisco|fortinet|routing|switching|lan|wan|tcp/ip|"
+    r"ticketing|servicenow|help ?desk|service ?desk|itil|sccm|powershell|bash|virtuali[sz]ation|backup|servers?|ci/cd|"
+    r"monitoring|end[- ]?users?|troubleshoot\w*|cloud|sysadmin|system administration|saas|sql|network\w*|python|devops|"
+    r"it (?:support|infrastructure|systems|operations|services))\b", re.I)
+_ENGINEERING_TERMS = re.compile(
+    r"\b(?:aircraft|aerospace|avionics?|flight|spacecraft|satellites?|payload|missile|radar|sonar|weapons?|combat|defen[cs]e|"
+    r"military|naval|uav|drones?|rail(?:way)?|rolling stock|signal?ling|etcs|ertms|automotive|vehicles?|mechanical|"
+    r"hydraulic\w*|pneumatic\w*|electrical engineering|mechatronic\w*|semiconductor|wafer|fpga|pcb|firmware|embedded|matlab|"
+    r"simulink|doors|sysml|mbse|v-model|requirements (?:engineering|management|specification)|verification and validation|v&v|"
+    r"do-178\w?|arp4754\w?|iso 26262|en ?5012\d|rf|antenna|thermal|cad|solidworks|catia|robot\w*|plc|scada|hvac|"
+    r"medical device|clinical)\b", re.I)
+
+
+def off_field_advert(title: str, advert: str) -> str:
+    """Why this advert is another engineering field's, or "" (also when unsure)."""
+    if len(str(advert or "")) < 400 or _IT_TITLE.search(str(title or "")):
+        return ""
+    ours = {m.lower() for m in _IT_TERMS.findall(advert)}
+    other = {m.lower() for m in _ENGINEERING_TERMS.findall(advert)}
+    if len(other) - len(ours) < 2:
+        return ""
+    return "off-field advert: " + ", ".join(sorted(other)[:5])
