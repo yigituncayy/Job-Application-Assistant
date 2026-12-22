@@ -1336,6 +1336,15 @@ class ATSAdapter(ABC):
                         readable = bool(frame.evaluate("() => document.querySelectorAll('input,select,textarea').length"))
                     except Exception:  # noqa: BLE001
                         readable = False
+                # A SHELL AROUND ANOTHER FRAME IS NOT THE FORM'S OWN PAGE. HR-ON
+                # nests its form one level down and draws nothing on its own
+                # address (Evosep: a blank page, 2026-12-22).
+                try:
+                    if not readable and frame is not None and (
+                            frame.child_frames or frame.locator("iframe").count()):
+                        readable = True
+                except Exception:  # noqa: BLE001
+                    pass
                 if readable:
                     continue
                 current = str(getattr(frame, "url", "") or "") if frame is not None else ""

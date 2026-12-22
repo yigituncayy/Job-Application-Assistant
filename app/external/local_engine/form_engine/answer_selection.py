@@ -3109,11 +3109,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             # writes an answer that fits.
             asked_field = field
             if field.kind in {"text", "textarea"}:
-                try:
-                    target = engine._scope.locator(f'[data-eaa-field="{field.key}"]').first
-                    limit = int(target.evaluate("n => n.maxLength") or 0) if target.count() else 0
-                except Exception:  # noqa: BLE001
-                    limit = 0
+                limit = engine._text_length_limit(field)  # the attribute or the printed one
                 if 0 < limit <= 1500 and "characters" not in str(field.label or "").casefold():
                     asked_field = replace(
                         field, label=f"{field.label} (answer in at most {limit - 10} characters)",
@@ -3356,6 +3352,13 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         print(f"      [TRUTH-GUARD] {str(selected_field.label or '')[:60]}: referans kaydı yok, uydurulmaz")
         return None
     answer = _date_for_part(selected_field, str(answer))
+    # A PARAGRAPH BOX GETS A SENTENCE, NOT A BARE COUNT. PartnerRe: "Do you have
+    # at least five years of experience as ...?" (textarea) got "3".
+    if (selected_field.kind == "textarea" and re.fullmatch(r"\s*\d{1,2}\s*", str(answer))
+            and re.match(r"(?i)\W*(?:do|did|have|are)\s+you\b", str(selected_field.label or ""))
+            and re.search(r"(?i)\byears?\b", str(selected_field.label or ""))):
+        answer = (f"I have about {str(answer).strip()} years of relevant experience in IT support, "
+                  "infrastructure and operations.")
     honest_languages = _held_languages_only(engine, selected_field, str(answer))
     if honest_languages is not None and honest_languages != str(answer):
         print(f"      [TRUTH-GUARD] {str(selected_field.label or '')[:60]}: konuşulmayan dil işaretlenmez "
@@ -3392,10 +3395,15 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         )
         answer = _truthful_replacement(engine, selected_field)
         if not answer:
+            # EVERY ROW CLAIMS A STATUS HE LACKS (DHL Hungary: citizen, residence
+            # permit, permanent residency): no second pass can answer it.
+            rows = [str(o) for o in (selected_field.options or []) if len(str(o).split()) > 1]
+            print(f"      [TRUTH-GUARD] satırlar: {' | '.join(r[:60] for r in rows[:12])}")
+            hopeless = len(rows) >= 2 and all(_false_legal_claim(engine, selected_field, r) for r in rows)
             raise ManualCheckpoint(
                 "Dogru cevap secilemedi, yanlis beyan engellendi: "
                 f"{selected_field.label}",
-                code="false_legal_claim",
+                code="sensitive_fact_manual" if hopeless else "false_legal_claim",
                 recoverable=True,
             )
         chosen_meta = dict(chosen_meta)
