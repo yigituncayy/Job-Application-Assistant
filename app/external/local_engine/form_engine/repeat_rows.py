@@ -882,6 +882,12 @@ class RepeatRowsMixin(FormEngineConstants):
                 outside += " " + str((getattr(self, "_pre_editor_text", None) or {}).get(
                     str(getattr(self.page, "url", "") or "").split("#")[0], ""))
             stamp = str(info.get("stamp") or "")
+            # "ADD" MOVED THE RECORD INTO THE LIST AND EMPTIED THE EDITOR. The
+            # box keeps its stamp, so it took the same language again
+            # (Elevato: English twice, then "unanswered" for ever).
+            if (kind == "language" and stamp.isdigit() and info.get("empty")
+                    and any(self._record_shown(kind, r, outside) for r in records)):
+                stamp = ""
             used = self._editor_records_used.setdefault(
                 (str(getattr(self.page, "url", "") or "").split("#")[0], kind), set()
             )
@@ -925,7 +931,8 @@ class RepeatRowsMixin(FormEngineConstants):
             else:
                 row = next(
                     (i for i, record in enumerate(records)
-                     if i not in used and self._record_name(kind, record)
+                     if (i not in used or (kind == "language" and info.get("empty")))
+                     and self._record_name(kind, record)
                      and not self._record_shown(kind, record, outside)),
                     len(records),
                 )
@@ -940,6 +947,12 @@ class RepeatRowsMixin(FormEngineConstants):
         else:
             row = int(info.get("row") or 0)
         if row >= len(records):
+            if editor and kind == "language" and records and info.get("empty"):
+                # Every language is listed: the emptied editor asks nothing.
+                listed = getattr(self, "_listed_editor_operations", None)
+                if not isinstance(listed, set):
+                    listed = self._listed_editor_operations = set()
+                listed.add(self._operation_key(field))
             # Past the last record: a sibling row is surplus (the caller may
             # delete it); an open editor simply has nothing left to enter.
             return ("surplus", "")  # an open editor is closed by its own Cancel (SmartRecruiters), else left blank
@@ -1067,7 +1080,13 @@ class RepeatRowsMixin(FormEngineConstants):
                 # A native <select> is always read whole, however short: Slalom
                 # offers nine languages, no Turkish, and Turkish's "Native" went
                 # onto an English row (English twice, German never).
-                if choice is None and (len(options) >= 30 or (field.kind == "select" and len(options) >= 3)):
+                # A list that drops the languages already picked still offers
+                # them: TalentGlade's second row lacks Turkish because the
+                # first row holds it.
+                held = normalize_text(" | ".join([str(field.value or "")] + [str(v) for v in ((self._editor_info(field) or {}).get("values") or [])])) \
+                    if choice is None else ""
+                if choice is None and normalize_text(language) not in held and (
+                        len(options) >= 30 or (field.kind == "select" and len(options) >= 3)):
                     # The whole list was read and does not name this language.
                     url = str(getattr(self.page, "url", "") or "").split("?")[0]
                     if not hasattr(self, "_languages_not_offered") or self._languages_not_offered is None:
@@ -1445,6 +1464,8 @@ _EDITOR_JS = r"""
       values: [...document.querySelectorAll('[data-eaa-field]')].filter(c => !box.contains(c))
         .map(c => c.tagName === 'SELECT' ? (c.selectedIndex > 0 ? clean(c.options[c.selectedIndex]?.text) : '') : clean(c.value || '')).filter(Boolean).slice(0, 400),
       stamp: box.getAttribute('data-eaa-editor-row') || '',
+      empty: controls.every(c => c.tagName === 'SELECT' ? c.selectedIndex <= 0
+        : (c.matches('input,textarea') ? (/^(checkbox|radio)$/.test(c.type) || !clean(c.value || '')) : false)),
       // Saved cards can sit INSIDE the editor's box (Oracle's timeline): the
       // page's text without what the editor's own controls display.
       cards: (() => {

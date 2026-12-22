@@ -20,6 +20,21 @@ from .constants import FormEngineConstants
 class ValidationMixin(FormEngineConstants):
     """What the form still refuses to accept, and why."""
 
+    def _emptied_editor_done(self, field: DetectedField) -> bool:
+        """An "Add" editor left empty because every record is already listed."""
+        if str(field.error or "").strip() or field.kind not in {"select", "combobox", "text"}:
+            return False
+        shown = str(field.value or "").strip()
+        if shown and not self._looks_like_placeholder(shown) and not re.match(r"(?i)(?:please )?(?:select|choose)\b", shown):
+            return False
+        # The last "Add" empties the editor after the filler is done with it.
+        if field.required and self._completed_operations.get(self._operation_key(field)):
+            try:
+                self._repeat_row_answer(field, observe_only=True)
+            except Exception as _obs_exc:  # noqa: BLE001 - advisory
+                obs.swallowed(_obs_exc, "_emptied_editor_done")
+        return self._operation_key(field) in (getattr(self, "_listed_editor_operations", None) or ())
+
     def required_unanswered(self) -> list[DetectedField]:
         """Read-only required-field audit over the current live form map."""
         unresolved: list[DetectedField] = []
@@ -53,7 +68,7 @@ class ValidationMixin(FormEngineConstants):
                 continue
             from .answer_selection import answered_by_twin
 
-            if answered_by_twin(field, fields):
+            if self._emptied_editor_done(field) or answered_by_twin(field, fields):
                 continue
             if field.kind == "file":
                 try:
@@ -203,7 +218,7 @@ class ValidationMixin(FormEngineConstants):
                 continue
             from .answer_selection import answered_by_twin
 
-            if answered_by_twin(field, fields):
+            if self._emptied_editor_done(field) or answered_by_twin(field, fields):
                 unresolved_ops.discard(self._operation_key(field))
                 continue
             # A LIST'S FILTER BOX IS NOT A QUESTION. COMSOL's "Filter by
