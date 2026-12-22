@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" role="img" aria-label="Job Application Assistant: one profile, every application form">
+<rect width="1200" height="360" rx="18" fill="#0d1b2a"/>
+<g font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<text x="64" y="142" font-size="50" font-weight="700" fill="#f4f7fb">Job Application</text>
+<text x="64" y="202" font-size="50" font-weight="700" fill="#f4f7fb">Assistant</text>
+<text x="64" y="252" font-size="23" fill="#a9bdd3">One profile. Every application form.</text>
+<text x="64" y="300" font-size="17" fill="#6f8aa6">Python · Playwright · LLM cascade · SQLite</text>
+<g fill="none" stroke="#3d5a78" stroke-width="2.5">
+<path d="M710 180 C760 180 760 84 812 84"/><path d="M710 180 H812"/><path d="M710 180 C760 180 760 276 812 276"/>
+</g>
+<rect x="540" y="128" width="170" height="104" rx="12" fill="#f2a541"/>
+<text x="625" y="174" font-size="21" font-weight="700" text-anchor="middle" fill="#0d1b2a">Your profile</text>
+<text x="625" y="202" font-size="16" text-anchor="middle" fill="#0d1b2a">facts + evidence</text>
+<g font-size="17">
+<g><rect x="812" y="44" width="326" height="80" rx="12" fill="#16293d" stroke="#3d5a78"/><text x="834" y="78" font-weight="600" fill="#f4f7fb">Radio buttons and lists</text><text x="834" y="104" font-size="15" fill="#a9bdd3">read every option, then choose</text><circle cx="1108" cy="84" r="11" fill="#4fb286"/><path d="M1103 84l4 4 7-8" stroke="#0d1b2a" stroke-width="2.5" fill="none"/></g>
+<g><rect x="812" y="140" width="326" height="80" rx="12" fill="#16293d" stroke="#3d5a78"/><text x="834" y="174" font-weight="600" fill="#f4f7fb">Free-text questions</text><text x="834" y="200" font-size="15" fill="#a9bdd3">written from documented evidence</text><circle cx="1108" cy="180" r="11" fill="#4fb286"/><path d="M1103 180l4 4 7-8" stroke="#0d1b2a" stroke-width="2.5" fill="none"/></g>
+<g><rect x="812" y="236" width="326" height="80" rx="12" fill="#16293d" stroke="#3d5a78"/><text x="834" y="270" font-weight="600" fill="#f4f7fb">Uploads, dates, phones</text><text x="834" y="296" font-size="15" fill="#a9bdd3">read back after every write</text><circle cx="1108" cy="276" r="11" fill="#4fb286"/><path d="M1103 276l4 4 7-8" stroke="#0d1b2a" stroke-width="2.5" fill="none"/></g>
+</g></g></svg>

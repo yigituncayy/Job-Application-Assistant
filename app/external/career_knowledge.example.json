@@ -1,0 +1,142 @@
+{
+  "version": 8,
+  "purpose": "EXAMPLE. Source-grounded applicant knowledge for free-text answers. Replace every record with your own, true ones.",
+  "answering_rules": [
+    "Start with the work actually done: context, personal action, tool, documented result.",
+    "Pick one or two relevant examples.",
+    "Attribute work to the correct employer and never extend a fact."
+  ],
+  "evidence": [
+    {
+      "id": "northwind_linux_recovery",
+      "type": "project",
+      "status": "documented",
+      "source": "example_cv",
+      "topics": [
+        "Linux",
+        "Ubuntu",
+        "boot",
+        "recovery",
+        "troubleshooting"
+      ],
+      "facts": [
+        "Recovered an Ubuntu server that no longer booted by repairing its boot loader and mount configuration."
+      ],
+      "company": "Northwind",
+      "role": "System & Network Specialist",
+      "claim_limits": "One server; no cluster.",
+      "classification": {
+        "context": "professional",
+        "activity": "implementation",
+        "domains": [
+          "Linux",
+          "Ubuntu",
+          "boot"
+        ]
+      }
+    },
+    {
+      "id": "northwind_m365",
+      "type": "responsibility",
+      "status": "documented",
+      "source": "example_cv",
+      "topics": [
+        "Microsoft 365",
+        "Azure",
+        "Active Directory",
+        "users"
+      ],
+      "facts": [
+        "Administered Microsoft 365 and Active Directory accounts, groups and mailboxes."
+      ],
+      "company": "Northwind",
+      "role": "System & Network Specialist",
+      "claim_limits": "No tenant migration.",
+      "classification": {
+        "context": "professional",
+        "activity": "implementation",
+        "domains": [
+          "Microsoft 365",
+          "Azure",
+          "Active Directory"
+        ]
+      }
+    },
+    {
+      "id": "contoso_iac",
+      "type": "project",
+      "status": "documented",
+      "source": "example_cv",
+      "topics": [
+        "Terraform",
+        "Ansible",
+        "VMware",
+        "Proxmox"
+      ],
+      "facts": [
+        "Provisioned virtual machines with Terraform and configured them with Ansible."
+      ],
+      "company": "Contoso",
+      "role": "System Engineering Intern",
+      "claim_limits": "Internship scope.",
+      "classification": {
+        "context": "professional",
+        "activity": "implementation",
+        "domains": [
+          "Terraform",
+          "Ansible",
+          "VMware"
+        ]
+      }
+    },
+    {
+      "id": "containers",
+      "type": "skill",
+      "status": "documented",
+      "source": "example_cv",
+      "topics": [
+        "Docker",
+        "Docker Compose",
+        "Kubernetes",
+        "containers"
+      ],
+      "facts": [
+        "Ran internal services with Docker and Docker Compose and worked with a small Kubernetes cluster."
+      ],
+      "company": "Contoso",
+      "role": "System Engineering Intern",
+      "claim_limits": "No large production cluster.",
+      "classification": {
+        "context": "professional",
+        "activity": "implementation",
+        "domains": [
+          "Docker",
+          "Docker Compose",
+          "Kubernetes"
+        ]
+      }
+    }
+  ],
+  "updated_at": "2026-01-01",
+  "sources": {
+    "example_cv": {
+      "scope": "Example CV"
+    }
+  },
+  "open_questions": [],
+  "source_conflicts": [],
+  "behavioral": {
+    "version": 1,
+    "rule": "Built only from these stories. Shorten a story, never extend it.",
+    "competencies": {
+      "problem_solving": "diagnosing and fixing a difficult technical problem"
+    },
+    "stories": [],
+    "gaps": {},
+    "self_assessment": {
+      "strengths": [
+        "Hands-on troubleshooter who isolates the layer before changing anything."
+      ]
+    }
+  }
+}

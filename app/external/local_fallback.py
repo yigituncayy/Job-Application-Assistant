@@ -5709,9 +5709,9 @@ class LocalFallbackProcessor:
         fallback = {
             "personal": {
                 "title": "Mr",
-                "first_name": "Yigit",
-                "last_name": "Tuncay",
-                "full_name": "Yigit Tuncay",
+                "first_name": "",
+                "last_name": "",
+                "full_name": "",
                 "email": "candidate@example.com",
                 "phone": "5301234566",
                 "phone_country_code": "+90",
@@ -5726,7 +5726,7 @@ class LocalFallbackProcessor:
                 "postal_code": "34000",
                 "current_position_title": "System & Network Assistant Specialist",
                 "gender": "Male",
-                "ats_password": "REDACTED",
+                "ats_password": "",
                 "photo_file": "assets/profile_photo.jpg",
                 "reference_file": "assets/documents/Candidate_Arbeitszeugnis_Hinweis.pdf",
             },
