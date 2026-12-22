@@ -121,7 +121,8 @@ def _close_date_popup(adapter: Any) -> None:
                   }
                   // Taleo floats an INLINE calendar of its own under the box.
                   for (const box of document.querySelectorAll('div.hasDatepicker')) {
-                    if (shown(box) && getComputedStyle(box).position === 'absolute') { box.style.display = 'none'; n += 1; }
+                    const own = box.parentElement && box.parentElement.querySelector('input');
+                    if (shown(box) && own && own.value) { box.style.display = 'none'; n += 1; }
                   }
                   for (const box of document.querySelectorAll('.flatpickr-calendar.open')) {
                     const input = [...document.querySelectorAll('input')].find(i => i._flatpickr && i._flatpickr.calendarContainer === box);
