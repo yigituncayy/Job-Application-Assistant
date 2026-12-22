@@ -4277,6 +4277,16 @@
                 if (error && genericRequiredRx.test(error) && currentValue && nativeValid && !ariaInvalid) {
                   error = '';
                 }
+                // A LENGTH ERROR THE TEXT NOW SATISFIES IS OLD. SIXT's server keeps
+                // "must not be greater than 1000 characters" beside the box until
+                // the next Submit; 981 characters read as refused, and Submit was
+                // never pressed (2026-12-22).
+                const tooLong = /(?:greater|longer|more) than\s*(\d{2,5})\s*char|(?:maximum(?: of)?|at most|not exceed|up to)\s*(\d{2,5})\s*char/i.exec(String(error || ''));
+                if (tooLong && /^(TEXTAREA|INPUT)$/.test(node.tagName) && clean(node.value)
+                  && String(node.value).length <= Number(tooLong[1] || tooLong[2]) && nativeValid) {
+                  error = '';
+                  valid = true;
+                }
                 if (error) valid = false;
                 // A flag button (intl-tel-input) has no text: its choice is the
                 // title "Türkiye: +90". Read as empty, the answered prefix was
