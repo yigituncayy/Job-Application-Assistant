@@ -39,6 +39,9 @@ echo Installing Playwright Chromium...
 ".venv\Scripts\python.exe" -m playwright install chromium
 if errorlevel 1 goto :error
 
+if not exist "app\external\profile.json" copy "app\external\profile.example.json" "app\external\profile.json" >nul
+if not exist "app\external\career_knowledge.json" copy "app\external\career_knowledge.example.json" "app\external\career_knowledge.json" >nul
+
 echo.
 echo Setup completed successfully.
 echo You can now run start.bat or run.bat.

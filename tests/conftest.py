@@ -17,6 +17,12 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# A fresh clone has no applicant yet: the tests run on the example one.
+for _name in ("profile", "career_knowledge"):
+    _real = ROOT / "app" / "external" / f"{_name}.json"
+    if not _real.exists():
+        _real.write_bytes(_real.with_name(f"{_name}.example.json").read_bytes())
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 

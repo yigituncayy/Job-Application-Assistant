@@ -6,6 +6,14 @@
 # maintaining an allowlist that a new subdirectory can silently escape.
 data/
 
+# The applicant: identity, passwords, record, CVs. Copy the *.example.json files.
+app/external/profile.json
+app/external/career_knowledge.json
+assets/
+output/
+tmp/
+.claude/
+
 # Environments and caches
 .venv/
 __pycache__/
