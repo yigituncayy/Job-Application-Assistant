@@ -31,6 +31,7 @@ from ...action_words import is_non_application
 from ...exceptions import ManualCheckpoint
 from ...models import SubmissionResult
 from ...probe.form_action import find_form_action
+from ...probe.vendor_frames import app_frames
 from .outcome import PhaseResult, carry_on, restart
 
 NAME = "action"
@@ -98,10 +99,45 @@ def _refuse_captcha_guarded_sign_in(adapter: Any) -> None:
     )
 
 
+def _close_date_popup(adapter: Any) -> None:
+    """An open calendar over the button swallows its click.
+
+    City of Richmond's (Taleo) signature date is the last box; jQuery UI left
+    its calendar open across Submit, and three presses landed on the calendar
+    (2026-12-22). Closed the widget's own way, the value untouched.
+    """
+    for frame in app_frames(adapter.page):
+        try:
+            closed = frame.evaluate(
+                """() => {
+                  const shown = e => e && e.getBoundingClientRect().height > 40 && getComputedStyle(e).visibility !== 'hidden';
+                  let n = 0;
+                  const ui = document.querySelector('#ui-datepicker-div');
+                  if (shown(ui)) {
+                    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+                    try { window.jQuery.datepicker._hideDatepicker(); } catch (e) {}
+                    if (shown(ui)) ui.style.display = 'none';
+                    n += 1;
+                  }
+                  for (const box of document.querySelectorAll('.flatpickr-calendar.open')) {
+                    const input = [...document.querySelectorAll('input')].find(i => i._flatpickr && i._flatpickr.calendarContainer === box);
+                    if (input) { input._flatpickr.close(); n += 1; }
+                  }
+                  return n;
+                }"""
+            )
+        except Exception:  # noqa: BLE001
+            continue
+        if closed:
+            print("      [ACTION] açık takvim kapatıldı; düğmenin üstündeydi")
+            obs.event("action.calendar_closed", url=str(adapter.page.url)[:200])
+
+
 def execute(run: Any) -> PhaseResult | SubmissionResult:
     adapter = run.adapter
 
     adapter.check_cancelled()
+    _close_date_popup(adapter)
     _close_chat_widget(adapter)
     action_t0 = time.perf_counter()
     action = adapter._fast_post_form_action()

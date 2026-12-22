@@ -430,9 +430,20 @@ class FieldWriterMixin(FormEngineConstants):
                     if named.endswith(own):
                         limit = int(number)
                         break
+            # AN ALERT MAY CALL THE BOX BY ANOTHER NAME. SIXT: "The Message to
+            # hiring manager field must not be greater than 1000 characters"
+            # over a box titled "Let the company know about your interest".
+            # The wizard goes back a page, so the number is kept for the run
+            # and applies to paragraph boxes only (2026-12-22).
+            for number in re.findall(
+                r"(?i)\bfield (?:must|may|should) not be (?:greater|longer|more) than\s*(\d{3,5})\s*char", body
+            ):
+                memory["*alert"] = min(int(number), int(memory.get("*alert", 0) or 0) or int(number))
         if limit:
             memory[name] = limit
             return limit
+        if field.kind == "textarea" and name not in memory and memory.get("*alert"):
+            return int(memory["*alert"])
         return int(memory.get(name, 0) or 0)
 
     def fill_field(self, field: DetectedField, answer: str) -> None:

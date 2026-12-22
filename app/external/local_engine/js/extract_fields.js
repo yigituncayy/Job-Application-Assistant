@@ -4218,6 +4218,13 @@
                     value = chosen ? rowText(chosen) : '';
                   } else {
                     value = selectedValueFor(node, container) || committedChipsFor(node);
+                    // THE WIDGET SAYS ITS TEXT IS A PLACEHOLDER. onboard.org
+                    // (PrimeVue) paints "None" in a span of class p-placeholder;
+                    // read as the answer, "How did you hear about this position?"
+                    // stayed empty and Send was refused (Alpitronic, 2026-12-22).
+                    const hint = node.tagName === 'INPUT' ? null
+                      : [...node.querySelectorAll('[class*="placeholder" i]')].find(el => clean(el.textContent) === value);
+                    if (value && hint && visible(hint)) value = '';
                   }
                   const ui5 = !options.length ? ui5Select(node) : null;
                   if (ui5) {
