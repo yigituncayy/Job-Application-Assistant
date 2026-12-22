@@ -851,7 +851,8 @@ _SAID_NO_JS = r"""() => {
   const seen = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e);
     return r.width > 4 && r.height > 4 && s.visibility !== 'hidden' && s.display !== 'none'; };
   const rx = /(?:field|answer|question) is (?:mandatory|required)|must not be (?:greater|longer|more) than|\(and \d+ more errors?\)|cannot be (?:left )?(?:blank|empty)|please (?:select|choose) (?:an?|one) (?:option|answer)|pflichtfeld|darf nicht leer|champ (?:est )?obligatoire|campo (?:es )?obligatorio/i;
-  if (![...document.querySelectorAll('input:not([type=hidden]),select,textarea,[role=combobox]')].some(seen)) return '';
+  // Mounted, not visible: SIXT answers with every section folded.
+  if (document.querySelectorAll('input:not([type=hidden]),select,textarea,[role=combobox]').length < 3) return '';
   for (const e of document.querySelectorAll('[role=alert],[aria-live=assertive],[class*="error" i],[class*="invalid-feedback" i]')) {
     if (!seen(e)) continue;
     const t = (e.innerText || '').replace(/\s+/g, ' ').trim();
@@ -859,6 +860,35 @@ _SAID_NO_JS = r"""() => {
   }
   return '';
 }"""
+
+
+def _open_refused_sections(page: Any) -> None:
+    """Unfold the cards that hold a refused box, so the step reader sees it.
+
+    SIXT folds "Experience 1" and "Education 1" (red) over the two boxes it
+    refused; no field was visible and the step was left again (2026-12-22).
+    """
+    try:
+        opened = int(page.evaluate(
+            r"""() => {
+              const seen = e => e.getBoundingClientRect().height > 4;
+              const done = new Set();
+              for (const el of document.querySelectorAll('.is-invalid,[aria-invalid="true"]')) {
+                if (seen(el)) continue;
+                const card = el.closest('.accordion-item');
+                if (!card || done.has(card) || !seen(card)) continue;
+                const toggle = card.querySelector('.accordion-button');
+                if (toggle && seen(toggle)) { done.add(card); toggle.click(); }
+              }
+              return done.size;
+            }"""
+        ) or 0)
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "submit.open_refused_sections")
+        return
+    if opened:
+        print(f"      [SUBMIT] hatalı {opened} kapalı bölüm açıldı")
+        page.wait_for_timeout(600)
 
 
 def _site_said_no(page: Any) -> str:
@@ -916,6 +946,7 @@ def _hold_while_submit_in_flight(adapter: Any, action: Any, submit_before: Any):
         if refusal:
             print(f"      [SUBMIT] site hata verdi, gönderilmedi: {refusal[:120]}")
             obs.event("apply.submit_refused", text=refusal)
+            _open_refused_sections(adapter.page)
             return None
     if waited:
         # Still spinning after 45 s, or it stopped with no answer: pressing
