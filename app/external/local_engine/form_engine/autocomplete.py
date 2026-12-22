@@ -632,6 +632,18 @@ class AutocompleteMixin(FormEngineConstants):
         # EVERY SPELLING GOT AN ANSWER, NONE HELD THE ROW. The recovery loop
         # reads this and does not run the same ladder again (Greenhouse
         # School: three identical 8 s rounds for a school the list lacks).
+        # WHAT THE WIDGET LOOKED LIKE when no spelling found the row: without
+        # it Thermo Fisher's Nationality ("Turquie" left in the box) could not
+        # be read back from the log.
+        try:
+            obs.event("autocomplete.exhausted", label=str(field.label or "")[:80], answer=str(answer)[:60],
+                      terms=list(terms)[:6], tried=tried_terms, answered=searched_terms,
+                      rows=[str(o)[:50] for o in (locals().get("options") or [])][:8],
+                      html=str(target.evaluate(
+                          "el => { let n = el; for (let i = 0; i < 4 && n.parentElement; i++) n = n.parentElement;"
+                          " return n.outerHTML.slice(0, 5000); }", timeout=1500) or ""))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "autocomplete.exhausted")
         if tried_terms and searched_terms >= tried_terms:
             self._search_verdict_keys.add(str(field.key or ""))
         return False
