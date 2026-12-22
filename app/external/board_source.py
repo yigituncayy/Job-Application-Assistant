@@ -49,7 +49,7 @@ _ROLE = re.compile(
     r"it (?:services?|storage|platforms?) (?:engineer|technician|specialist)|it systemadministrator|"
     r"(?:first|second|1st|2nd) (?:line|level) (?:it )?(?:support|engineer|technician)\w*)\b")
 _NOT_ROLE = re.compile(
-    r"\b(?:sales|presales|pre sales|account|marketing|recruit\w*|student|intern|internship|thesis|co op|working student|werkstudent|"
+    r"\b(?:svp|evp|avp|vp|vice president|chief|sales|presales|pre sales|account|marketing|recruit\w*|student|intern|internship|thesis|co op|working student|werkstudent|"
     r"professor|teacher|buyer|procurement|mechanical|electrical|avionics|clearance|cleared|"
     r"ausbildung|apprentic\w*|java|photovoltaic|pv|solar|automocion|federal|government|public sector|army|navy|defen[cs]e|"
     r"quadrilingue|trilingue|bilingue|veiersproochegen|submissions|test infrastructure|gtm|data infrastructure|"

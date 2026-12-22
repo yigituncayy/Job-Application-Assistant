@@ -78,6 +78,25 @@ def _new_questions(adapter: Any, before: set[tuple[str, str]] | None) -> list[st
 REVIEW_FILE = Path("data/external_runtime/submit_review.txt")
 
 
+def _form_was_reset(adapter: Any) -> bool:
+    """Every typed box is blank again and the page complains about nothing.
+
+    A refused form keeps what was typed (and says why); a form that was taken
+    is cleared for the next applicant.
+    """
+    try:
+        from .outcome import _complaint
+
+        text = adapter.form._TEXT_LIKE_KINDS
+        now = [f for f in adapter.form.extract_fields() if f.kind in text]
+        named = [f for f in now if re.search(r"(?i)name|mail|phone|tel", str(f.label or ""))]
+        return (len(named) >= 3 and not any(str(f.value or "").strip() for f in now)
+                and not _complaint(adapter.page))
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "submit.form_was_reset")
+        return False
+
+
 def _sign_in_if_account_exists(adapter: Any) -> bool:
     """The form says this e-mail already has an account: sign in instead.
 
@@ -485,6 +504,15 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 )
             if _sign_in_if_account_exists(adapter):
                 return restart("hesap zaten vardı; giriş yapıldı, form yeniden okunacak")
+            if _form_was_reset(adapter):
+                # Swim Recruiting: Submit emptied the whole form without a word;
+                # read as "required boxes blank" it was sent a second time.
+                print("      [SUBMIT] gönderimden sonra form tamamen boşaldı, hata yok; yeniden gönderilmiyor")
+                obs.event("apply.form_reset_after_submit", label=str(run.action_label or "")[:80])
+                return SubmissionResult(
+                    "UNCONFIRMED",
+                    "Gönderimden sonra form hata vermeden sıfırlandı; ikinci kez gönderilmedi.",
+                )
             print(
                 "      [VALIDATION-INTERRUPT] server rejected submit: "
                 + ", ".join(post_click_issues[:12])

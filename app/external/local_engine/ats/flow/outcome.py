@@ -38,6 +38,9 @@ def _complaint(page: Any) -> str:
       return E.deepQueryAll('[role="alert"],[class*="error" i],[class*="invalid-feedback" i]')
         .filter(el => E.live(el, 0, 0, S))
         .map(el => String(el.innerText || '').replace(/\s+/g, ' ').trim()).filter(t => t.length > 3)
+        // A status line is no complaint: Oracle's "The form Address form
+        // loaded" | "Saved" refused the Submit of a finished form (Stantec).
+        .filter(t => !/^(?:the form .{0,60} loaded|.{0,40}\b(?:saved|loaded|uploaded|success(?:ful(?:ly)?)?))\.?$/i.test(t))
         .join('|').slice(0, 800);
     }""", default="")
     return str(said or "")
