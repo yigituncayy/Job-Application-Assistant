@@ -254,8 +254,18 @@ def _claimed_experience(q: str, prefs: dict) -> tuple[str, str] | None:
                  # Scientific's "Have you participated in BSC co-op programme?"
                  # went Yes as a technical claim (2026-11-13).
                  r"|\bparticipat\w*\b|\bco ?op\b|\bprogram(?:me)?s?\b|\bscheme\b|\binternships?\b|\bapprenticeship\w*\b"
-                 r"|\balumn\w*\b|\b(?:graduate|trainee) (?:program\w*|scheme)\b", q) \
+                 r"|\balumn\w*\b|\b(?:graduate|trainee) (?:program\w*|scheme)\b"
+                 # "worked in the manufacturing industry such as Elevators"
+                 r"|\b(?:manufacturing|construction|retail|elevator|logistics|automobile|mining|food|chemical|real estate|legal|"
+                 r"education|telecom\w*|energy|hospitality|gaming|gambling) (?:industry|sector|business|site)\b", q) \
+                 or _HANDS_TRADE.search(q) \
             or _named_employer(q) is not None:
+        return None
+    # "Do you have any HOLIDAYS PLANNED?" is a calendar and "worked on
+    # AUSTRALIA AND NEW ZEALAND projects" a place; neither is a skill.
+    if re.search(r"\b(?:holidays?|vacations?|annual leave|time off)\b", q) or re.search(
+            r"\b(?:worked|work|experience|projects?) (?:on|in|for) (?:the )?(?:australia\w*|new zealand|canad\w*|united states|usa?|united kingdom|uk|"
+            r"ireland|german\w*|netherlands|dutch|france|french|nordic\w*|scandinavia\w*|middle east|gulf|gcc|uae|dubai|asia\w*|africa\w*)\b", q):
         return None
     q = re.sub(r"\bto the best of (?:my|your|our) knowledge\b", " ", q)
     # Turkish: "... en az 10 yıl deneyiminiz bulunuyor mu?", "... ekip liderliği
@@ -275,6 +285,15 @@ def _claimed_experience(q: str, prefs: dict) -> tuple[str, str] | None:
     if _EXPERIENCE_ASK.search(q) or _DID_WORK.search(q):
         return "yes", "technical experience claimed (owner's policy)"
     return None
+
+
+#: Manual trades: work with the hands on things that are not computers.
+_HANDS_TRADE = re.compile(
+    r"\b(?:stairlifts?|wheelchair lifts?|(?:home )?elevators?|escalators?|plumbing|carpentry|welding|soldering|masonry|roofing|"
+    r"scaffolding|hvac|refrigeration|forklifts?|cranes?|excavators?|(?:repairing|servicing|maintaining) (?:vehicles?|cars|trucks|engines)|"
+    r"vehicle (?:repair|maintenance)|auto mechanics?|warehouse work|construction (?:site|work|projects?)|roads and bridges|machining|cnc|lathe|"
+    r"industrial control systems?|plcs?|scada|railway signal\w*|sewing|catering|cooking|cleaning (?:services?|work)|nursing|patient care|"
+    r"phlebotomy|hydraulics?|pneumatics?)\b")
 
 
 #: Asks for a number, a grade or a name, never for Yes/No.
@@ -347,6 +366,43 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         if own in {"yes", "true"}:
             return "yes", "transgender (record)"
         return None
+    # A CONSENT TEXT IS NOT A QUESTION ABOUT HIM: IONOS' and NN's data notices
+    # mention "other ... employment" and read as a second job.
+    if "?" not in str(label or "") and re.match(
+            r"^(?:i|we) (?:hereby )?(?:have read|agree|consent|accept|understand)\b", q) \
+            and re.search(r"\b(?:personal data|privacy|data protection|application documents)\b", q):
+        return None
+    # AN AGE IS READ FROM THE BIRTH DATE: "at least 16 / 19 years of age",
+    # "less than 65 years old".
+    age_ask = re.search(r"\b(\d{2})\s*(?:years?|yrs?)?(?: s)? ?(?:of age|old|or older|of age or older)\b", q)
+    if age_ask and _ASKS.match(q) and not _NEGATED.search(q):
+        born = re.search(r"\b(19\d\d|20\d\d)\b", str(personal.get("date_of_birth") or personal.get("birth_date") or ""))
+        limit = int(age_ask.group(1))
+        if born:
+            import datetime as _dt
+            age = _dt.date.today().year - int(born.group(1))
+            if abs(age - limit) > 1:
+                below = bool(re.search(r"\b(?:under|younger than|below|less than)\b", q))
+                return ("yes" if (age < limit) == below else "no"), f"age {age} on record"
+    # A TRADE OUTSIDE IT IS A RECORD: "Do you have experience in installing
+    # stairlifts, wheelchair lifts, home elevators ...?" went Yes as a
+    # technical claim (2026-12-19). None of these is on record.
+    # A whole industry is left to the evidence: Fabrikam is a manufacturer.
+    if _ASKS.match(q) and _HANDS_TRADE.search(q) and not re.search(r"\bmanufactur\w*\b", q) and (_EXPERIENCE_ASK.search(q) or _DID_WORK.search(q)) \
+            and not _NEGATED.search(q) and not re.search(r"\b(?:willing|comfortable|interested|open to|software|network|server)\b", q):
+        return "no", "a trade outside IT; not on record"
+    # The employer's auditor is a firm he has no tie to ("Do you currently work
+    # with our Principal Accountant PWC?" went Yes).
+    if re.search(r"\b(?:work|working|worked|employed|engaged|associated|affiliated) (?:with|for|by|at) (?:our|the company s?)\b.{0,40}"
+                 r"\b(?:accountants?|auditors?|accounting firm|audit firm)\b", q):
+        return "no", "no tie to the employer's auditor"
+    # A SCHOOL LEVEL BELOW HIS DEGREE IS HELD: "Have you completed the twelfth
+    # (12th) school grade, or GED, ...?" went No for a B.Sc. holder.
+    if re.search(r"\b(?:have you|did you|do you have|do you hold|are you)\b", q) and not _NEGATED.search(q) and re.search(
+            r"\b(?:high school|secondary school|12th|twelfth|grade 12|ged)\b", q) \
+            and re.search(r"\b(?:complet\w*|graduat\w*|diploma|equivalent|have|hold)\b", q) \
+            and not re.search(r"\b(?:currently|still|enrolled|attending)\b", q):
+        return "yes", "holds a B.Sc., above high school"
     # HIS OWN PASSPORT IS THE ANSWER to "are you a citizen of a third State?".
     from .legal_claim import asks_third_state_national
     if asks_third_state_national(label):
@@ -554,6 +610,8 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     bsc_is_company = bool(re.search(r"\bb ?sc\b", q)) and bool(re.search(
         r"\b(?:program(?:me)?s?|co ?op|employees?|participat\w*|worked|work for|interview\w*|internship\w*)\b", q))
     if re.search(r"\b(?:bachelor\w*|university degree|college degree|undergraduate degree|b ?sc|degree in (?:it|computer|information))\b", q) \
+            and not re.search(r"\bin (?:the )?(?:netherlands|germany|canada|united states|usa|us|uk|united kingdom|ireland|australia|austria|belgium|"
+                              r"france|switzerland|sweden|denmark|norway|finland|spain|italy|poland|eu)\b", q) \
             and not negated and not (bsc_is_company and not re.search(r"\b(?:bachelor\w*|degree)\b", q)):
         # "bachelor OR master's" is satisfied by the bachelor's (Ericsson:
         # "completed your bachelor or master's studies ... by August 2027"
@@ -642,8 +700,12 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
             have = max(y for _k, y in hits)
             if have:
                 return ("yes" if have >= asked_years else "no"), f"{hits[0][0]}: {have} years on record"
-        elif re.search(r"\b(?:it|professional|work|relevant|industry|technical)\b.{0,20}\bexperience\b|\bexperience in (?:it|the field)\b", q):
-            total = int(prefs.get("total_years_experience") or 0)
+        total = int(prefs.get("total_years_experience") or 0)
+        # MORE YEARS THAN HIS WHOLE CAREER is No whatever the subject ("at
+        # least five years ... as an IT Business Analyst" got "3").
+        if total and asked_years > total and re.search(r"\bexperience\b", q):
+            return "no", f"{total} years of experience in all"
+        if re.search(r"\b(?:it|professional|work|relevant|industry|technical)\b.{0,20}\bexperience\b|\bexperience in (?:it|the field)\b", q):
             if total:
                 return ("yes" if total >= asked_years else "no"), f"{total} years of IT experience"
         return None

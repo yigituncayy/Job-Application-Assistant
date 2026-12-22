@@ -87,7 +87,10 @@ def resolve(
     # 50,000 EUR. Is this aligned with your salary expectation?" is a Yes, not
     # an amount; 29,000 went into the box twice (2026-10-28).
     if intent == "SALARY_EXPECTATION" and not options and re.search(
-        r"\b(band|range|bracket|posted|advertised|published|between)\b", normalize_text(question)
+        # "The starting salary for this role is 45,000 EUR. Is this aligned
+        # ...?" got "39,000 EUR gross per year" (FIMBank, 2026-12-19).
+        r"\b(band|range|bracket|posted|advertised|published|between|(?:starting |base |offered )?(?:salary|compensation|pay)\b[^?]{0,40}\bis)\b",
+        normalize_text(question)
     ) and re.search(
         r"\b(?:is|does|would|will|are) (?:this|that|it|you)\b[^?]{0,40}\b(meet|match|fit|within|okay|ok|acceptable|align|comfortable|agree)\w*",
         normalize_text(question),
