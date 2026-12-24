@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app import applicant
+
 import re
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -211,11 +213,11 @@ class QuestionFormRunner:
             )
 
             obs.set_current(field=field.key or field.signature)
-            if _is_location_city_label(field.label):
+            if applicant.city() and _is_location_city_label(field.label):
                 # Location(city) is an autocomplete, not a free-text/boolean question.
                 # Always bypass stale learned DB values such as "skip"/"No".
-                answer = "Istanbul, Türkiye"
-                answer_source = "hardcoded_location"
+                answer = f"{applicant.city()}, {applicant.home().name}".strip(", ")
+                answer_source = "profile_location"
             elif field.kind == "checkbox" and self.consent_detector(field.label):
                 answer = "Yes"
                 answer_source = "consent_detector"
@@ -418,7 +420,7 @@ class QuestionFormRunner:
         if not target.count():
             raise RuntimeError(f"Form alanı bulunamadı: {field.label}")
 
-        if _is_location_city_label(field.label):
+        if applicant.city() and _is_location_city_label(field.label):
             self._fill_location_city(target)
             return
 
@@ -741,18 +743,18 @@ class QuestionFormRunner:
         alone therefore fails with "Please enter a valid answer".
 
         Strategy:
-        1) type Istanbul and wait for suggestions;
-        2) click the best visible Istanbul/Türkiye or Istanbul/Turkey option;
+        1) type the applicant's city and wait for suggestions;
+        2) click the best visible city + country option;
         3) fall back to keyboard ArrowDown+Enter for portal-based typeaheads;
         4) retry with alternate query spellings;
-        5) verify the field contains Istanbul and is not aria-invalid.
+        5) verify the field contains the city and is not aria-invalid.
         """
-        queries = (
-            "Istanbul",
-            "İstanbul",
-            "Istanbul, Turkey",
-            "Istanbul, Türkiye",
-        )
+        own_city = normalize_text(applicant.city())
+        queries = tuple(dict.fromkeys((
+            *applicant.city_spellings(),
+            applicant.home_place(),
+            f"{applicant.city()}, {applicant.home().name}".strip(", "),
+        )))
 
         try:
             target.scroll_into_view_if_needed(timeout=2_500)
@@ -776,21 +778,17 @@ class QuestionFormRunner:
                 selected = False
                 for locator, text in rows:
                     normalized = normalize_text(text)
-                    if "istanbul" not in normalized:
+                    if own_city not in normalized:
                         continue
-                    # Prefer a country-qualified Istanbul option when possible.
-                    if (
-                        "turkey" in normalized
-                        or "turkiye" in normalized
-                        or "türkiye" in text.casefold()
-                    ):
+                    # Prefer a country-qualified city option when possible.
+                    if applicant.home().named_in(text):
                         locator.click(force=True, timeout=3_000)
                         selected = True
                         break
 
                 if not selected:
                     for locator, text in rows:
-                        if "istanbul" in normalize_text(text):
+                        if own_city in normalize_text(text):
                             locator.click(force=True, timeout=3_000)
                             selected = True
                             break
@@ -819,7 +817,7 @@ class QuestionFormRunner:
                 last_value = value
 
                 aria_invalid = str(target.get_attribute("aria-invalid") or "").casefold()
-                if "istanbul" in normalize_text(value) and aria_invalid != "true":
+                if own_city in normalize_text(value) and aria_invalid != "true":
                     return
 
                 # Some widgets update validation only after blur.
@@ -834,7 +832,7 @@ class QuestionFormRunner:
                 except Exception as _obs_exc:
                     obs.swallowed(_obs_exc, "_fill_location_city")
                 last_value = value
-                if "istanbul" in normalize_text(value) and aria_invalid != "true":
+                if own_city in normalize_text(value) and aria_invalid != "true":
                     return
             except Exception as exc:  # noqa: BLE001
                 last_error = str(exc)
@@ -876,7 +874,7 @@ class QuestionFormRunner:
                     not text
                     or normalized in seen
                     or _is_placeholder(text)
-                    or "istanbul" not in normalized
+                    or normalize_text(applicant.city()) not in normalized
                 ):
                     continue
                 seen.add(normalized)
@@ -888,10 +886,7 @@ class QuestionFormRunner:
         rows.sort(
             key=lambda row: (
                 0
-                if any(
-                    token in normalize_text(row[1])
-                    for token in ("turkey", "turkiye")
-                )
+                if applicant.home().named_in(row[1])
                 else 1,
                 len(row[1]),
             )

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app import applicant
+
 import re
 from pathlib import Path
 import threading
@@ -10,7 +12,7 @@ from playwright.sync_api import Page
 
 from urllib.parse import urlsplit
 
-from .country_names import turkiye_js
+from .country_names import home_country_js
 from .account_registry import AccountRegistry
 from .credential_vault import CredentialVault
 from .email_code import fetch_verification_code, fetch_verification_link, remember_opened
@@ -787,7 +789,7 @@ class AccountFlowManager:
         """Set registration country/dial/residence selects to Türkiye in one DOM pass."""
         try:
             return int(self.page.evaluate(
-                deep_script("() => {" + turkiye_js() + r"""
+                deep_script("() => {" + home_country_js() + r"""
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD')
                     .replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -809,9 +811,9 @@ class AccountFlowManager:
                     ].filter(Boolean).join(' ')).slice(0,1000);
                     if(!/country|region|residence|calling|dial|phone code/.test(label)) continue;
                     const opts=[...(sel.options||[])];
-                    let wanted=opts.find(o=>isTurkiye(o.text,o.value));
+                    let wanted=opts.find(o=>isHomeCountry(o.text,o.value));
                     if(!wanted && /calling|dial|phone code|country.?region code/.test(label)){
-                      wanted=opts.find(o=>/(^|\D)\+?\s*90(\D|$)/.test(clean(o.text)));
+                      wanted=opts.find(o=>dialAnywhere(o.text));
                     }
                     if(!wanted) continue;
                     const current=sel.options?.[sel.selectedIndex];
@@ -1134,13 +1136,9 @@ class AccountFlowManager:
         email = str(credentials.get("email") or "").strip()
         password = str(credentials.get("password") or "")
         phone_digits = re.sub(r"\D", "", str(personal.get("phone") or ""))
-        dial_digits = re.sub(r"\D", "", str(personal.get("phone_country_code") or "+90")) or "90"
-        if phone_digits.startswith(dial_digits) and len(phone_digits) > 10:
-            full_phone = "+" + phone_digits
-        else:
-            local = phone_digits[1:] if len(phone_digits) == 11 and phone_digits.startswith("0") else phone_digits
-            local = local[-10:] if len(local) >= 10 else local
-            full_phone = f"+{dial_digits}{local}" if local else ""
+        dial_digits = re.sub(r"\D", "", str(personal.get("phone_country_code") or applicant.dial()))
+        local = applicant.strip_dial(phone_digits)
+        full_phone = f"+{dial_digits}{local}" if local and dial_digits else local
         values = {
             "email": email,
             "confirm_email": email,
@@ -1397,7 +1395,7 @@ class AccountFlowManager:
                     if(!/(make my profile visible|profile visib|visibility of my profile|visible to|considered for (?:similar|other) (?:positions|jobs|roles)|consider my (?:candidate )?profile for|make my data (?:only )?accessible|profile being made available|made available (?:only )?to relevant)/.test(context)) continue;
                     // Siemens Energy (Avature): "Make my data accessible to all relevant
                     // group companies worldwide to consider me for open positions" is the
-                    // future-opportunities consent he gives (2026-11-22).
+                    // future-opportunities consent the applicant gives (2026-11-22).
                     if(/make my data (?:only )?accessible/.test(context)){
                       const wide=els.find(el=>/all relevant|worldwide|consider me for open positions/.test(norm(textFor(el))));
                       if(wide){ try{wide.click();}catch(_){} if(wide.checked||wide.getAttribute('aria-checked')==='true') changed++; continue; }
@@ -4014,7 +4012,7 @@ class AccountFlowManager:
                          r"|password errata|credenziali non valide|falsches passwort|contrase\u00f1a incorrecta|mot de passe incorrect", said, re.I):
                 # Both of the applicant's passwords failed: the portal's own
                 # "Forgot password" mail resets it to the stored one (the
-                # applicant's instruction, 2026-11-10), then he signs in.
+                # applicant's instruction, 2026-11-10), then the applicant signs in.
                 # Registration said the account exists: the database knows it.
                 self.registry.record(str(self.page.url or ""), str(credentials.get("email") or ""), "exists")
                 if self._reset_password(credentials):

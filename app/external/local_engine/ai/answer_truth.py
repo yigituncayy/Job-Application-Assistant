@@ -20,6 +20,8 @@ does not name; negated or compound questions) returns None: no verdict.
 """
 from __future__ import annotations
 
+from app import applicant
+
 import json
 import re
 from functools import lru_cache
@@ -112,7 +114,7 @@ _CHECKS = re.compile(
 def _knowledge_terms() -> frozenset[str]:
     terms: set[str] = set()
     try:
-        knowledge = json.loads((_ROOT / "career_knowledge.json").read_text(encoding="utf-8"))
+        knowledge = applicant.knowledge()
         for record in knowledge.get("evidence") or []:
             for topic in record.get("topics") or []:
                 topic = normalize_text(str(topic))
@@ -244,7 +246,7 @@ def _claimed_experience(q: str, prefs: dict) -> tuple[str, str] | None:
     # capacity?" names the company, not a tool (Yes went out, 2026-11-11).
     if re.search(r"\bemploy\w*\b|\bconflict\w*\b|\b(?:other|outside|secondary|side) (?:business|employment|job|jobs|work|occupation|activit\w*)\b"
                  r"|\baffiliat\w*\b|\bsubsidiar\w*\b|\b(?:in|under) any capacity\b|\b(?:intern|contractor|consultant|agency worker)s? (?:at|for|with)\b"
-                 # AN INDUSTRY IS A RECORD: his employers were IT services,
+                 # AN INDUSTRY IS A RECORD: their employers were IT services,
                  # e-commerce and glass manufacturing. Hikma's "Do you have
                  # pharmaceutical experience?" went out Yes (2026-11-11).
                  r"|\b(?:pharma\w*|biotech\w*|life sciences?|medical devices?|clinical|gxp|gmp|hospital|healthcare|banking|bank|"
@@ -340,7 +342,7 @@ def language_rating(label: str, options: list[str], profile_data: Any) -> str | 
     cefr = str(dict(_profile(profile_data).get("preferences") or {}).get(f"{name}_cefr") or "").upper()
     rung = {"A1": 1, "A2": 2, "B1": 3, "B2": 4, "C1": 5, "C2": 6}.get(cefr)
     if rung is None:
-        return None if name in {"english", "turkish"} else str(min(numbers))
+        return None if name == "english" or applicant.held_language(name) else str(min(numbers))
     return str(max(min(numbers), int(rung * max(numbers) / 6)))
 
 
@@ -402,7 +404,7 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     if _ASKS.match(q) and _HANDS_TRADE.search(q) and not re.search(r"\bmanufactur\w*\b", q) and (_EXPERIENCE_ASK.search(q) or _DID_WORK.search(q)) \
             and not _NEGATED.search(q) and not re.search(r"\b(?:willing|comfortable|interested|open to|software|network|server)\b", q):
         return "no", "a trade outside IT; not on record"
-    # The employer's auditor is a firm he has no tie to ("Do you currently work
+    # The employer's auditor is a firm the applicant has no tie to ("Do you currently work
     # with our Principal Accountant PWC?" went Yes).
     if re.search(r"\b(?:work|working|worked|employed|engaged|associated|affiliated) (?:with|for|by|at) (?:our|the company s?)\b.{0,40}"
                  r"\b(?:accountants?|auditors?|accounting firm|audit firm)\b", q):
@@ -413,16 +415,19 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
             r"\b(?:high school|secondary school|12th|twelfth|grade 12|ged)\b", q) \
             and re.search(r"\b(?:complet\w*|graduat\w*|diploma|equivalent|have|hold)\b", q) \
             and not re.search(r"\b(?:currently|still|enrolled|attending)\b", q):
-        return "yes", "holds a B.Sc., above high school"
+        if applicant.degree_level() or applicant.fact("high_school_diploma"):
+            return "yes", "holds at least a high-school diploma"
+        return None
     # HIS OWN PASSPORT IS THE ANSWER to "are you a citizen of a third State?".
     from .legal_claim import asks_third_state_national
     if asks_third_state_national(label):
-        own = normalize_text(str(personal.get("country_citizenship") or personal.get("citizenship") or ""))
-        if re.search(r"turk", own):
-            return "yes", "Turkish citizen: outside the EU/EEA (record)"
+        held = applicant.citizenships()
+        if held:
+            outside = not any(item.bloc for item in held)
+            return ("yes" if outside else "no"), f"{held[0].demonym} citizen (record)"
     # BEING THE EMPLOYER'S CUSTOMER IS A RECORD: "Have you used a Kraken product
     # in the last six months?" went Yes as a technical claim, and the next box
-    # praised a platform he never used (2026-12-18).
+    # praised a platform the applicant never used (2026-12-18).
     if re.search(r"\bhave you (?:ever |already |recently )?(?:used|bought|purchased|tried|owned) (?:a|an|any|one of|our|the)\b.{0,40}"
                  r"\b(?:products?|apps?|platform|services?)\b.{0,30}\b(?:last|past) (?:\w+ )?(?:days?|weeks?|months?|years?)\b"
                  r"|\bhave you (?:ever |already )?(?:used|bought|tried) our (?:products?|apps?|platform|services?)\b"
@@ -434,7 +439,7 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
                  r".{0,60}\b(?:degree|bachelor\w*|master\w*|diploma|university|college|studies)\b", q) \
             and not re.search(r"\b(?:completed|hold|or have|or recently)\b", q):
         return "no", "graduated; not studying now"
-    # Drug use / clearance misconduct: nothing of the kind on record, and he
+    # Drug use / clearance misconduct: nothing of the kind on record, and the applicant
     # has never held a clearance (Amazon AGSVA question was answered Yes).
     if re.search(r"\b(?:illegal|illicit|recreational)\s+drugs?\b|\bdrug (?:use|abuse)\b|\bbreach\w*\b.{0,60}\bcode of conduct\b", q) \
             and not re.search(r"\b(?:willing|consent|agree|undergo|test(?:ing)?)\b", q):
@@ -470,10 +475,10 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
             return "no", "not a government employee"
         # Amazon export control: "Since obtaining your most recent citizenship,
         # did you afterwards become a permanent resident in any other
-        # country/region?" -- a model said Yes. He is a Turkish citizen with
+        # country/region?" -- a model said Yes. The applicant is a citizen of one country with
         # no other residency.
         if re.search(r"\bpermanent resident\w*\b.{0,40}\b(?:any |an )?other countr|\bbecome a permanent resident\b", q):
-            return "no", "no permanent residency outside Türkiye"
+            return "no", "no permanent residency abroad on record"
     if re.search(r"\bcurrent employer\b.{0,120}\b(?:relationship|contract|partner\w*|vendor|supplier)\b", q) \
             and personal.get("currently_employed") is False:
         return "no", "not currently employed"
@@ -487,7 +492,7 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         return "no", "not currently employed"
     # A NAMED EMPLOYER HE NEVER WORKED FOR. Saxo Bank's "Have you previously
     # been employed at Saxo Bank?" waited all night for a rate-limited model
-    # (2026-10-29). The record lists every employer he had.
+    # (2026-10-29). The record lists every employer the applicant had.
     named = re.match(
         r"^(?:have|were|are|did) you (?:ever |previously |formerly |before )?(?:been )?(?:previously |ever )?"
         r"(?:employed|worked|work) (?:at|for|by) (?:the )?(.{2,60}?)(?: before| previously| in the past)?$", q)
@@ -497,7 +502,7 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         if employer and not any(h and (h.split()[0] in employer or employer.split()[0] in h) for h in held):
             return "no", "never worked for this employer"
     # "Are you an EY alumni?" asks the same thing; a university's own alumni
-    # question is his education, not his employment.
+    # question is their education, not their employment.
     alum = re.match(r"^are you (?:an? |part of the )?(.{2,40}?) (?:alumni|alumnus|alumna|alum)\b", q)
     if alum and not re.search(r"universit|school|college|academy|program", q):
         employer = normalize_text(alum.group(1))
@@ -535,7 +540,7 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         return "yes", "consents to provide a criminal record certificate"
     # Marsh: "Are you currently (or previously within the last 12 months)
     # employed by a government agency or state-owned entity?" went Yes from
-    # the answer bank. He never worked for a government body.
+    # the answer bank. The applicant never worked for a government body.
     if re.search(r"\b(?:employed|work\w*) (?:by|for|at) (?:a |any )?(?:government|state owned|public sector|federal|municipal)\b", q) \
             and not re.search(r"\b(?:family|relative|spouse|willing|able|agree)\b", q):
         return "no", "not a government employee"
@@ -576,23 +581,25 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
 
     # -- record facts ------------------------------------------------------
     if re.search(r"\b(?:under|younger than|below) (?:the age of )?(?:18|eighteen)\b", q) and _ASKS.match(q) and not negated:
-        return "no", "applicant is over 18"
+        return ("no" if applicant.is_adult() else "yes"), "age from the date of birth on record"
     if re.search(r"\b(?:18|eighteen)\b.{0,25}\b(?:years|older|age)\b|\bof legal age\b|\bover the age of\b", q) and not negated:
-        return "yes", "applicant is over 18"
+        return ("yes" if applicant.is_adult() else "no"), "age from the date of birth on record"
     if re.search(r"\b(?:currently|presently)\s+(?:a\s+)?(?:student|enrolled)\b|\bare you (?:a )?student\b", q) and not negated:
-        return "no", "graduated in 2025; not a student"
+        return ("yes" if applicant.is_student() else "no"), "education record"
     if re.search(r"\b(?:convicted|conviction|felony|criminal (?:record|offen\w+))\b", q) and not negated and not _CHECKS.search(q):
         record = normalize_text(str(personal.get("criminal_record") or ""))
         if record in {"no", "false", "none"}:
             return "no", "no criminal record"
     if re.search(r"\b(?:driv\w*(?: s)? licen[cs]e|fuhrerschein|rijbewijs|permis de conduire)\b", q) and not negated:
-        # A licence of a named country is not his Turkish one.
-        if re.search(r"\b(?:canadian|american|us|u s|uk|british|eu|european|german|dutch|french|swiss|irish|australian|ontario|quebec|state)\b[^?]{0,25}\bdriv", q):
-            return "no", "the licence on record is Turkish"
+        # A licence of another named country is not the one on record.
+        named = re.search(r"\b(canadian|american|us|u s|uk|british|eu|european|german|dutch|french|swiss|irish|australian|ontario|quebec|state)\b[^?]{0,25}\bdriv", q)
+        if named and not applicant.home().mentioned_in(named.group(1)) and not (
+                applicant.home().bloc == "EU" and named.group(1) in {"eu", "european"}):
+            return "no", f"the licence on record is {applicant.home().demonym}"
         # A provincial class is a licence of that province: Alberta/BC "Class
         # 5", Ontario "G/G2", "AZ/DZ" (Calgary job answered Yes, 2026-12-21).
-        if re.search(r"\bclass [1-7]\b|\b(?:g|g1|g2|az|dz)\b(?: class)? (?:driv\w*(?: s)? )?licen[cs]e", q):
-            return "no", "the licence on record is Turkish (A2, B), not a provincial class"
+        if re.search(r"\bclass [1-7]\b|\b(?:g|g1|g2|az|dz)\b(?: class)? (?:driv\w*(?: s)? )?licen[cs]e", q) and applicant.home().iso2 != "CA":
+            return "no", "the licence on record is not a provincial class"
         if prefs.get("driving_license") is True and not re.search(r"\b(?:c|ce|d|cdl|commercial|truck|forklift)\b", q):
             return "yes", "driving licence " + str(prefs.get("driving_license_classes") or "")
     # "Is there anything that may affect your ability to obtain these checks?"
@@ -608,12 +615,14 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         if own in {"no", "false"}:
             return "no", "not Aboriginal or Torres Strait Islander (record)"
     if re.search(r"\b(?:valid )?passport\b", q) and not negated and facts.get("has_valid_passport") is True:
-        # A passport of a named country/union is a citizenship claim, not his
+        # A passport of a named country/union is a citizenship claim, not their
         # Turkish one ("Do you hold an Irish or EU Passport?" went out Yes,
         # Ministry Brands 2026-11-11).
         if re.search(r"\b(?:eu|e u|european|eea|schengen|irish|uk|british|us|u s|american|canadian|australian|german|dutch|french|swiss|italian|spanish|portuguese|polish|austrian|belgian|swedish|danish|finnish|norwegian|czech|romanian|hungarian|greek|maltese|luxembourg\w*|member state)\b[^?]{0,30}\bpassport", q) \
-                and not re.search(r"\bturk\w*[^?]{0,15}passport", q):
-            return "no", "the passport on record is Turkish"
+                and not any(item.mentioned_in(q) for item in applicant.citizenships()) \
+                and not (any(item.bloc for item in applicant.citizenships())
+                         and re.search(r"\b(?:eu|e u|european|eea|schengen|member state)\b", q)):
+            return "no", "the passport on record is another country's"
         return "yes", "valid passport"
     # "BSC" can be a company (Boston Scientific's "Have you participated in BSC
     # co-op programme?" got Yes as the B.Sc., 2026-11-13): an abbreviation
@@ -632,10 +641,12 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         # master's asked alone is beyond the record.
         if re.search(r"\b(?:master|msc|mba|phd|doctor)\w*\b", q) and not re.search(
                 r"\b(?:bachelor\w*|b ?sc|undergraduate)\b\s*(?:\w+\s+){0,2}(?:or|and/or|/)\s+(?:a\s+)?(?:master|msc|mba|phd|doctor)", q):
-            return "no", "highest degree is a bachelor's"
-        return "yes", "B.Sc. Computer Engineering, Anadolu University (2025)"
+            return ("yes" if applicant.degree_level() >= (4 if re.search(r"\b(?:phd|doctor)\w*\b", q) and not re.search(
+                r"\b(?:master|msc|mba)\w*\b", q) else 3) else "no"), "highest degree on record"
+        return ("yes" if applicant.degree_level() >= 2 else "no"), applicant.degree_line() or "no degree on record"
     if re.search(r"\b(?:master\w*|msc|mba|ph ?d|doctorate)\b.{0,20}\bdegree\b|\bdo you have an? (?:master|msc|mba|phd)", q) and not negated:
-        return "no", "highest degree is a bachelor's"
+        wants = 4 if re.search(r"\b(?:ph ?d|doctorate)\b", q) and not re.search(r"\b(?:master\w*|msc|mba)\b", q) else 3
+        return ("yes" if applicant.degree_level() >= wants else "no"), "highest degree on record"
     if re.search(r"^(?:are|r) you (?:currently |presently )(?:employed|working)\b(?! (?:with|for|on|in|at|as|from) )|^are you (?:employed|working)$", q) and not negated:
         employed = personal.get("currently_employed")
         if isinstance(employed, bool):
@@ -665,7 +676,7 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         return "no", "not referred"
 
     # -- languages ---------------------------------------------------------
-    # EVERY LANGUAGE NAME, not only the ones he holds: "Do you speak both
+    # EVERY LANGUAGE NAME, not only the ones the applicant holds: "Do you speak both
     # Russian and English?" knew only English and went Yes; "communicate
     # FLUENTLY in French" missed "fluent" and the willing-stance rule said Yes
     # (Fundraise Up, Toast, 2026-11-19/20).
@@ -686,11 +697,11 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
             cefr = str(prefs.get(f"{name}_cefr") or "").upper()
             rung = {"A1": 1, "A2": 2, "B1": 3, "B2": 4, "C1": 5, "C2": 6}.get(cefr)
             if rung is None:
-                if name in {"english", "turkish"}:
+                if name == "english" or applicant.held_language(name):
                     return None
                 verdicts.append(("no", f"no {name} on record"))
             elif native:
-                verdicts.append((("yes" if name == "turkish" else "no"), f"{name} {cefr}"))
+                verdicts.append((("yes" if (applicant.held_language(name) or applicant.Language("")).native else "no"), f"{name} {cefr}"))
             else:
                 verdicts.append((("yes" if rung >= need else "no"), f"{name} {cefr}"))
         if verdicts:
@@ -832,9 +843,11 @@ def honest_trade_answer(terms: list[str], profile_data: Any) -> str:
     """What is true instead, from the record."""
     years = int(dict(_profile(profile_data).get("preferences") or {}).get("total_years_experience") or 0)
     worked = f"{years} years of" if years else "my"
+    ranked = dict(_profile(profile_data).get("skills_years") or {})
+    skills = [str(k).replace("_", " ") for k in sorted(ranked, key=lambda k: -float(ranked.get(k) or 0))[:4]]
     return (
-        f"My background is in IT systems and network administration rather than {', '.join(terms[:3])}. "
-        f"I bring {worked} hands-on work with Windows Server, Linux, networking, monitoring and structured troubleshooting, "
+        f"My background is in {applicant.field_words() or 'a different field'} rather than {', '.join(terms[:3])}. "
+        f"I bring {worked} hands-on work" + (f" with {applicant.joined(skills, 'and')}" if skills else "") + " and structured troubleshooting, "
         "and I would learn this equipment quickly on the same methodical basis: reading the documentation, "
         "isolating the fault and verifying the fix."
     )

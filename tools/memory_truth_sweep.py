@@ -23,6 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from app import applicant  # noqa: E402
 from app.external.local_engine.ai.answer_truth import _skill_hits, contradiction  # noqa: E402
 from app.external.local_engine.utils import normalize_text  # noqa: E402
 from app.external.local_engine.ai.career_evidence import unrecorded_products  # noqa: E402
@@ -51,7 +52,7 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true")
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
-    profile = json.loads((ROOT / "app/external/profile.json").read_text(encoding="utf-8"))
+    profile = applicant.profile()
     knowledge = json.loads((ROOT / "app/external/career_knowledge.json").read_text(encoding="utf-8"))
     github = str(profile.get("personal", {}).get("github_url") or "").strip()
     conn = sqlite3.connect(str(DB))

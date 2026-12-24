@@ -6,6 +6,8 @@ unchanged; only their address is new.
 
 from __future__ import annotations
 
+from app import applicant
+
 from .... import obs
 from ..ai.form_agent_v2 import STRUCTURED_KINDS
 from ..ai.intent_classification import asks_for_detail
@@ -456,10 +458,13 @@ class FieldAgentMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_reveal_salutation_row")
         return [*merged, *found[:1]]
 
-    #: Distinct three-letter heads of the applicant country's names in the
-    #: languages these lists use: "Tur" finds Turkey/Turquía/Turquie/Turchia,
-    #: "Tür" finds Türkiye/Türkei. A filter matches the letters as typed.
-    _COUNTRY_SEARCH_STEMS = ("Tur", "Tür", "Tyr")
+    @property
+    def _COUNTRY_SEARCH_STEMS(self) -> tuple[str, ...]:
+        """Distinct three-letter heads of the applicant country's names in the
+        languages these lists use: "Tur" finds Turkey/Turquía/Turquie/Turchia,
+        "Tür" finds Türkiye/Türkei. A filter matches the letters as typed."""
+        heads = [s for item in (applicant.home(), applicant.citizenship()) for s in applicant.country_search_stems(item)]
+        return tuple(dict.fromkeys(heads))
 
     def _reveal_applicant_country_rows(
         self, field: DetectedField, target: Any, merged: list[str],
@@ -473,7 +478,7 @@ class FieldAgentMixin(FormEngineConstants):
         was searched as "Türkiye" and given up. The rows that answer are one
         search away: ask the list itself, then decide.
         """
-        from ..utils import canonical_country_option, is_turkish_demonym
+        from ..utils import canonical_country_option, is_home_demonym
 
         if field.kind != "combobox":
             return merged
@@ -500,9 +505,9 @@ class FieldAgentMixin(FormEngineConstants):
         if len(merged) < 50 and not (countries >= 4 and countries >= 0.8 * len(merged)):
             return merged
 
-        if any(canonical_country_option(item) == "turkiye" for item in merged):
+        if any(canonical_country_option(item) for item in merged):
             return merged
-        if canonical_country_option(str(field.value or "")) == "turkiye":
+        if canonical_country_option(str(field.value or "")):
             return merged
         intent = classify_intent(
             field.label, field.context_text, kind=field.kind, options=list(merged),
@@ -526,14 +531,14 @@ class FieldAgentMixin(FormEngineConstants):
             return self._reveal_country_via_popup_search(field, target, merged)
         def applicant_row(row: str) -> str:
             # The filter bolds what was typed: <b>Tur</b>key reads "Tur key".
-            if canonical_country_option(row) == "turkiye":
+            if canonical_country_option(row):
                 return row
             joined = row.replace(" ", "")
-            if canonical_country_option(joined) == "turkiye":
+            if canonical_country_option(joined):
                 return joined
             # A nationality list names people: "Turkish" was found by the
             # search and thrown away, "Asia/Pacific Other" sent (H-FARM).
-            return joined if intent != "RESIDENCE_COUNTRY" and is_turkish_demonym(joined) else ""
+            return joined if intent != "RESIDENCE_COUNTRY" and is_home_demonym(joined) else ""
 
         found: list[str] = []
         for stem in self._COUNTRY_SEARCH_STEMS:
@@ -596,8 +601,8 @@ class FieldAgentMixin(FormEngineConstants):
                 break
             found = [
                 row for row in rows
-                if canonical_country_option(row) == "turkiye"
-                or canonical_country_option(row.replace(" ", "")) == "turkiye"
+                if canonical_country_option(row)
+                or canonical_country_option(row.replace(" ", ""))
             ]
             if found:
                 break
@@ -1032,7 +1037,7 @@ class FieldAgentMixin(FormEngineConstants):
         if re.search(r"countryphonecode|phonecountrycode|dialcode|phone_?code", str(getattr(field, "dom_id", "") or ""), re.I):
             shown = str(field.value or "")
             return {"status": "planned", "intent": "PHONE_COUNTRY_CODE", "action": "select_option",
-                    "value": shown if re.search(r"\+\s?90|t[uü]rk", shown, re.I) else "Türkiye (+90)",
+                    "value": shown if applicant.phone_country().is_row(shown) else applicant.phone_country().dial_label,
                     "confidence": 0.99, "grounding_keys": ["phone_country_code"],
                     "short_reason": "dial code of the applicant's number"}
         profile_kind = self._semantic_profile_kind(field)
@@ -1099,18 +1104,18 @@ class FieldAgentMixin(FormEngineConstants):
         # A SANCTIONS SCREEN LISTS PLACES HE IS NOT FROM. Databricks: "Citizen
         # or permanent resident of Cuba, Iran, North Korea, or Syria / resident
         # of Crimea... / resident of Russia or Belarus / None of the above".
-        # Every row but the last is a status he does not hold.
+        # Every row but the last is a status the applicant does not hold.
         if policy_options:
             none_row = next((o for o in policy_options if re.match(r"(?i)^\s*none of the above\b", str(o))), None)
             others = [str(o) for o in policy_options if str(o) != str(none_row or "") and str(o).strip()]
             sanctioned = r"\b(cuba|iran|north korea|syria|crimea|donetsk|luhansk|zaporizhzhia|kherson|russia|belarus|venezuela|sudan|myanmar)\b"
             if none_row and others and all(re.search(sanctioned, o, re.I) for o in others) \
-                    and not any(re.search(r"t[uü]rk", o, re.I) for o in others):
+                    and not any(item.mentioned_in(o) for item in applicant.own_countries() for o in others):
                 return {
                     "status": "planned", "intent": "SANCTIONS_SCREEN",
                     "action": "select_option", "value": str(none_row),
                     "confidence": 0.99, "grounding_keys": ["citizenship", "residence"],
-                    "short_reason": "Turkish citizen resident in Türkiye; no listed status applies",
+                    "short_reason": "no listed status applies to the applicant's citizenship or residence",
                 }
         experience_yes = experience_question_yes(
             str(policy_field.label or ""), policy_options, policy_field.kind,
@@ -1190,7 +1195,7 @@ class FieldAgentMixin(FormEngineConstants):
             # semantic answer into it corrupts the widget and leaves the real
             # question unanswered.
             calendar_part = self._is_calendar_part(policy_options)
-            # ...unless the box is named after a year of his life: "Year
+            # ...unless the box is named after a year of their life: "Year
             # Completed" of the degree became this year (H-FARM, 2026-12-12).
             if calendar_part and re.search(
                 r"(?i)\b(?:complet\w*|graduat\w*|finish\w*|attend\w*|obtained|awarded|birth|start year|end year|year of)\b",
@@ -1486,11 +1491,11 @@ class FieldAgentMixin(FormEngineConstants):
             if claim is not None and claim.topic in {PERMIT_NEEDED, RIGHT_TO_WORK}:
                 country = str(claim.country or "").strip()
                 place = country.replace("_", " ").title() if country else "the country of this role"
-                if country in {"turkiye", "turkey"}:
-                    value = "I am a Turkish citizen and fully authorized to work in Türkiye; no work permit is needed."
+                if applicant.work_authorized_in(country):
+                    value = (f"I am {applicant.citizen_phrase()} and fully authorized to work in {place}; "
+                             "no work permit is needed.")
                 else:
-                    value = (f"I would need a work permit to work in {place}. I am a Turkish citizen based in "
-                             "Istanbul and would require employer visa sponsorship; I am ready to relocate.")
+                    value = applicant.permit_need_sentence(place)
                 plan["value"] = value
                 print(f"      [LEGAL-PROSE] {field.label[:44]}: durum cümleyle yazılıyor")
         if (

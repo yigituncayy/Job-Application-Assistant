@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import shutil
 import sys
 from pathlib import Path
@@ -11,7 +10,7 @@ from app.answer_engine import AnswerEngine
 from app.browser import launch_browser
 from app.database import Database
 from app.linkedin import LinkedInApplyBot
-from app import obs
+from app import obs, settings
 
 
 ROOT = Path(__file__).resolve().parent
@@ -43,7 +42,7 @@ def main() -> int:
     version = (ROOT / "VERSION.txt").read_text(encoding="utf-8").strip()
     print(f"LinkedIn Apply Assistant v{version}")
     print(f"Çalışan klasör: {ROOT}")
-    config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    config = settings.load(CONFIG_PATH)
     migrate_previous_database()
     db = Database(DB_PATH)
     session = None

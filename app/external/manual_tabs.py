@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app import applicant
+
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -62,18 +64,18 @@ _TRACKING_QUERY_KEYS = {
     "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term",
 }
 
-_TURKEY_COUNTRY_RX = re.compile(
-    r"\b(?:türkiye|turkiye|turkey|turkei|turquie|turchia|turquia)\b", re.I,
-)
-_TURKEY_CITY_RX = re.compile(
-    r"\b(?:istanbul|İstanbul|ankara|izmir|İzmir|bursa|kocaeli|gebze|"
-    r"tekirdağ|tekirdag|eskişehir|eskisehir|antalya|adana|konya|kayseri)\b",
-    re.I,
-)
-_TURKISH_APPLICATION_RX = re.compile(
-    r"başvur|özgeçmiş|kişisel ver|aydınlatma metni|kvkk|iş ilanı|pozisyon|"
-    r"çalışma|maaş beklent", re.I,
-)
+#: ``ManualTabTarget.region`` of a tab whose job is in the applicant's country.
+HOME_REGION = "HOME"
+
+
+def _names_home(text: str) -> bool:
+    """The applicant's country, one of its cities or their own city is written."""
+    from app.country_pay import COUNTRY_ALIASES
+
+    home = applicant.home()
+    words = {applicant.fold(w) for w in (*COUNTRY_ALIASES.get(home.key, ()), applicant.city()) if w}
+    folded = applicant.fold(text)
+    return home.named_in(folded) or any(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", folded) for w in words)
 
 
 @dataclass(slots=True)
@@ -127,22 +129,26 @@ def linkedin_job_id(url: str) -> str:
 
 
 def detect_region(url: str, title: str = "", body: str = "") -> str:
-    """Return TURKIYE only on positive evidence; otherwise leave region UNKNOWN.
+    """Return HOME only on positive evidence; otherwise leave region UNKNOWN.
 
-    `.tr` alone is intentionally not sufficient. A Turkish domain must also expose
-    Turkish application/job language, while explicit country/city evidence is enough.
+    The country's own domain (".tr", ".de") is not sufficient by itself: the
+    page must also be written in that country's language.
     """
     text = " ".join((str(title or ""), str(body or "")))
-    if _TURKEY_COUNTRY_RX.search(text):
-        return "TURKIYE"
-    if _TURKEY_CITY_RX.search(text):
-        return "TURKIYE"
+    if _names_home(text):
+        return HOME_REGION
     try:
         host = (urlsplit(str(url or "")).hostname or "").casefold()
     except Exception:
         host = ""
-    if host.endswith(".tr") and _TURKISH_APPLICATION_RX.search(text):
-        return "TURKIYE"
+    home = applicant.home()
+    if home and host.endswith("." + home.iso2.lower()):
+        from .language_gate import text_language
+
+        if home.iso2 == "TR" and re.search(r"başvur|özgeçmiş|kvkk|iş ilanı|maaş beklent", text, re.I):
+            return HOME_REGION
+        if text_language(text)[0] == applicant.language_code(home.language) != "":
+            return HOME_REGION
     return "UNKNOWN"
 
 

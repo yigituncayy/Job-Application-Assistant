@@ -18,6 +18,8 @@ Findings are facts about the TEXT, never guesses about intent:
 """
 from __future__ import annotations
 
+from app import applicant
+
 import re
 from typing import Any
 
@@ -47,7 +49,7 @@ _DEGREE_TITLE = re.compile(
 _YEARS = re.compile(r"\b(\d{1,2})\s?\+?\s?(?:years?|yrs?)\b(?:\s+of)?\s+(?:\w+\s+){0,3}?(?:experience|expertise|working)")
 _LEAK = re.compile(
     r"\[[^\]\n]{3,}\]|\{\{?[^}]{3,}\}|(?<![\w])[a-z]+(?:_[a-z0-9]+)+\s*[:=]\s*\d|\bmanual_required\b|\bskip_optional\b|"
-    r"\bunknown_intent\b|(?:https?://|www\.)(?!(?:[a-z]{2,3}\.|www\.)?linkedin\.com|(?:www\.)?github\.com/candidate-handle\b)\S+",
+    r"\bunknown_intent\b|(?:https?://|www\.)(?!" + applicant.own_link_pattern() + r")\S+",
     re.I,
 )
 _CLICHE = re.compile(r"\bstrong candidate\b|\bfrom day one\b|\bperfect fit\b|\bideal candidate\b|\bhit the ground running\b")
@@ -60,28 +62,29 @@ _CLAIM = re.compile(
     r"\b(?:responsible for|in charge of|tasked with|including (?:configuring|managing|deploying|setting up))\b|"
     r"\b(?:my |hands on |practical |professional )?experience (?:with|in|using|managing|administering)\b"
 )
-_LANGS = r"(?:english|german|turkish|dutch|french|spanish|italian|swedish|polish)"
+_LANGS = "(?:" + "|".join(dict.fromkeys((
+    "english", "german", "turkish", "dutch", "french", "spanish", "italian", "swedish", "polish", "portuguese",
+    *(re.escape(n.casefold()) for n in applicant.language_names())))) + ")"
 # A level belongs to the nearest language before it, with no other language between.
-_CEFR_RX = re.compile(r"\b(english|german|turkish|dutch|french|spanish|italian|swedish|polish)\b((?:(?!"+_LANGS+r")[^.]){0,40}?)\b([abc][12])\b")
+_CEFR_RX = re.compile(r"\b(" + _LANGS[3:-1] + r")\b((?:(?!"+_LANGS+r")[^.]){0,40}?)\b([abc][12])\b")
 
 
 def _knowledge() -> Any:
-    from .answer_truth import _ROOT
-    import json
-    try:
-        return json.loads((_ROOT / "career_knowledge.json").read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
-        return {}
+    return applicant.knowledge()
 
 
 _KNOWLEDGE: Any = None
 #: Capitalised words that are not products: languages, role words, the applicant.
 _NOT_PRODUCT_WORDS = {
     "english", "german", "turkish", "dutch", "french", "spanish", "italian", "swedish", "polish",
-    "yigit", "tuncay", "engineer", "administrator", "specialist", "technician", "analyst", "junior",
+    "engineer", "administrator", "specialist", "technician", "analyst", "junior",
     "senior", "system", "systems", "network", "integration", "support", "manager", "consultant",
     "benelux", "europe", "european", "emea", "dach", "nordics",
 }
+
+
+def _own_name_words() -> set[str]:
+    return set(normalize_text(" ".join(str(applicant.personal(k)) for k in ("first_name", "last_name", "full_name"))).split())
 
 
 def _unrecorded(sentence: str, company: str) -> list[str]:
@@ -89,7 +92,7 @@ def _unrecorded(sentence: str, company: str) -> list[str]:
     if _KNOWLEDGE is None:
         _KNOWLEDGE = _knowledge()
     from .career_evidence import unrecorded_products
-    skip = {w for w in normalize_text(company).split() if len(w) >= 3} | _NOT_PRODUCT_WORDS
+    skip = {w for w in normalize_text(company).split() if len(w) >= 3} | _NOT_PRODUCT_WORDS | _own_name_words()
     return [n for n in unrecorded_products(_KNOWLEDGE, sentence)
             if not (set(normalize_text(n).split()) & skip)]
 
@@ -144,7 +147,7 @@ def findings(answer: str, question: str, profile_data: Any, *, company: str = ""
                 # "Turkish (Native), German (A2)": a language with its own level is the level check's.
                 + r"(?!\s*(?:[abc][12]|basic|elementary|beginner)\b)", s)]
             for lang in dict.fromkeys(re.findall(r"\b(" + _LANGS[3:-1] + r")\b", " ".join(spans))):
-                if lang in {"english", "turkish"}:
+                if lang == "english" or (applicant.held_language(lang) or applicant.Language("")).native:
                     continue
                 rung = {"A1": 1, "A2": 2, "B1": 3, "B2": 4, "C1": 5, "C2": 6}.get(
                     str(dict(profile.get("preferences") or {}).get(f"{lang}_cefr") or "").upper(), 0)
@@ -196,9 +199,9 @@ def rejection(answer: str, question: str, profile_data: Any, *, company: str = "
     import re as _re
     from .legal_claim import answer_asserts_standing
 
-    if not _re.search(r"(?i)\b(?:t[uü]rk\w*|turkey|istanbul)\b", str(company or "")):
+    if not applicant.names_own_place(company):
         for sentence in _re.split(r"(?<=[.!?;])\s+", str(answer or "")):
-            if answer_asserts_standing(sentence) and not _re.search(r"(?i)\b(?:t[uü]rk\w*|turkey|istanbul)\b", sentence):
+            if answer_asserts_standing(sentence) and not applicant.names_own_place(sentence):
                 return f"legal_standing: {sentence.strip()[:100]}"
     for kind, evidence in findings(answer, question, profile_data, company=company):
         if kind in REJECT:
@@ -206,20 +209,9 @@ def rejection(answer: str, question: str, profile_data: Any, *, company: str = "
     return ""
 
 
-_PROFILE: Any = None
-
-
 def untrue_prose(answer: str, question: str, job: Any = None) -> str:
     """rejection() with the stored profile and the job's own names (company, title)."""
-    global _PROFILE
-    if _PROFILE is None:
-        from .answer_truth import _ROOT
-        import json
-        try:
-            _PROFILE = json.loads((_ROOT / "profile.json").read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
-            _PROFILE = {}
     names = ""
     if isinstance(job, dict):
         names = " ".join(str(job.get(k) or "") for k in ("company", "title", "location"))
-    return rejection(answer, question, _PROFILE, company=names)
+    return rejection(answer, question, applicant.profile(), company=names)

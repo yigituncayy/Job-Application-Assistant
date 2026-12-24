@@ -1,6 +1,8 @@
 """Deterministic demographics answers. None declines an answer; UNHANDLED delegates to the next policy."""
 from __future__ import annotations
 
+from app import applicant as person
+
 import re
 
 from .option_matching import (
@@ -51,7 +53,7 @@ def _stated_answer_plan(intent, question, facts, applicant, options, *, reason):
     # "Do you identify as a member of the LGBTQ2SIA+ community?" and lists
     # Not Specified / Straight / Heterosexual / Gay or Lesbian / ...; no Yes/No
     # row exists, and the job stopped as "sensitive" (2026-12-21). The
-    # recorded orientation is the truthful row; only when he is not a member.
+    # recorded orientation is the truthful row; only when the applicant is not a member.
     if key == "lgbtq" and not (choice and re.match(r"(?i)\s*(?:yes|no)\b", str(choice))) \
             and _stated_polarity(stated) is False:
         orientation = str(_fact(facts, applicant, "sexual_orientation") or "")
@@ -88,7 +90,7 @@ def _narrowest_group_row(stated, options, facts, applicant):
     The record says "White"; the UK list offers "White - English, Welsh,
     Scottish, Northern Irish or British", "White - Irish", ... and "White -
     Any other White background". The first row was taken, a British identity
-    for a Turkish applicant. A row naming his own nationality wins, then the
+    for an applicant of another nationality. A row naming their own nationality wins, then the
     group's "any other" row.
     """
     said = normalize_text(stated)
@@ -97,11 +99,9 @@ def _narrowest_group_row(stated, options, facts, applicant):
     rows = [o for o in options if re.match(rf"{re.escape(said)}\b", normalize_text(o))]
     if len(rows) < 2:
         return None
-    nationality = normalize_text(str(_fact(facts, applicant, "nationality", "citizenship") or "turkish"))
-    own = {nationality, "turkish", "turkey", "turkiye", "turk"} if nationality.startswith("turk") else {nationality}
+    held = [person.country(str(_fact(facts, applicant, "nationality", "citizenship") or "")), *person.citizenships()]
     for row in rows:
-        words = set(normalize_text(row).split())
-        if words & own:
+        if any(item and item.mentioned_in(row) for item in held):
             return row
     return next((row for row in rows if re.search(r"\b(any other|other)\b", normalize_text(row))), None)
 
@@ -162,15 +162,15 @@ def _sensitive_data_consent_plan(intent, question, facts, applicant, options):
     "How do you identify?". The recorded "No, I do not have a disability" was
     read as the consent's answer, both consents became No, and both questions
     below them stayed "No Selection". Where the applicant has recorded the
-    attribute, he has already chosen to give it: consent Yes, so the question
-    can take his answer. Where he has not, No.
+    attribute, the applicant has already chosen to give it: consent Yes, so the question
+    can take their answer. Where the applicant has not, No.
     """
     q = normalize_text(question)
     if not (_CONSENT_WORDS.search(q) and _PROCESSING_WORDS.search(q)):
         return None
     stated = _explicit_sensitive_answer(question, facts, applicant, None)
     # "...my responses to the demographic data surveys above" names no single
-    # attribute: it covers the survey, and the applicant recorded his answers.
+    # attribute: it covers the survey, and the applicant recorded their answers.
     if not stated and re.search(
         r"demographic|diversity|survey|self[\s-]*identif|equal\s+opportunit|\beeo", q
     ):
@@ -277,8 +277,8 @@ def resolve(
 
     if intent == "SENSITIVE_MANUAL":
         # The applicant's own recorded answer comes first. Still never inferred
-        # -- but where he has stated it himself, writing "Decline" over it is
-        # not privacy, it is a wrong answer he has to fix by hand.
+        # -- but where the applicant has stated it themselves, writing "Decline" over it is
+        # not privacy, it is a wrong answer the applicant has to fix by hand.
         stated_plan = _stated_answer_plan(
             intent, question, facts, applicant, options,
             reason="sensitive attribute stated by the applicant",
@@ -306,7 +306,7 @@ def resolve(
     if intent == "VOLUNTARY_DEMOGRAPHICS":
         # V108: the same rule as SENSITIVE_MANUAL above -- race, veteran status
         # and the rest are answered when the applicant recorded them, and left
-        # alone when he did not.
+        # alone when the applicant did not.
         stated_plan = _stated_answer_plan(
             intent, question, facts, applicant, options,
             reason="demographic attribute stated by the applicant",
@@ -319,7 +319,7 @@ def resolve(
         q = normalize_text(question)
         explicit_gender = str(_fact(facts, applicant, "gender", "sex") or "").strip()
         # "How do you identify?" names no topic; its rows are Man / Woman.
-        # Three Ireland asks "What is your gender?" over He/Him, She/Her rows.
+        # Three Ireland asks "What is your gender?" over The applicant/Him, She/Her rows.
         said = str(_fact(facts, applicant, "pronouns") or "").strip()
         if said and "gender" in q and sum(
                 bool(re.match(r"(?i)\s*(?:he|she|they)\s*/\s*(?:him|her|them)\b", str(o))) for o in options or []) >= 2:

@@ -6,18 +6,18 @@ Madrid role and a Prague role were both offered 34800 EUR.  The table lives
 here now and both engines read it, so editing a country's figure reaches both
 paths instead of only the one that was edited.
 
-These are APPLICANT POLICY values, not inferred market medians: deliberately
-low, above a plausible full-time wage floor, in the local currency so a
+These are defaults, not market medians; ``salary_policy`` in my_settings.json
+replaces any of them (see ``_own_figures``). They are deliberately low, above a plausible full-time wage floor, in the local currency so a
 numeric-only ATS field stays executable.
 
 Not to be confused with ``app/external/salary_policy.py``, which is the
-Shortlist prefill policy (Turkiye vs a flat Europe default, driven by
+Shortlist prefill policy (home vs a flat Europe default, driven by
 ``external_config.json``) and is a separate path.
 
 ``app/external/local_engine/ai/form_agent_v2.py`` keeps its own
 ``_LOW_SALARY_ANNUAL`` / ``_EUROPE_COUNTRY_ALIASES`` names bound to these, so
-nothing in the external path changes.  Deliberately stdlib-only, so importing
-it pulls neither engine into the other.
+nothing in the external path changes.  Importing it pulls neither engine into
+the other.
 """
 
 from __future__ import annotations
@@ -38,12 +38,11 @@ _MEDIUM_MONTHLY = {"CZK", "DKK", "NOK", "SEK", "PLN", "RON", "BGN", "MDL", "AED"
                    "GEL", "AZN", "BYN"}
 
 
-# THE FLOOR IS THE WORK PERMIT (user, 2026-11-16). The applicant needs a work
-# permit everywhere outside Türkiye, and each permit has a statutory minimum
-# salary; an expectation below it asks the employer for a hire it cannot
+# THE FLOOR IS THE WORK PERMIT. An applicant from abroad needs a work permit,
+# and each permit has a statutory minimum salary; an expectation below it asks the employer for a hire it cannot
 # sponsor. Germany: the EU Blue Card needs EUR 50,700 in 2026, the table said
-# 44,000. Each figure below is the 2026 standard minimum of the permit he
-# would use (EU Blue Card unless a national skilled route is the usual one),
+# 44,000. Each figure below is the 2026 standard minimum of the permit
+# they would use (EU Blue Card unless a national skilled route is the usual one),
 # rounded up a little; where the old figure was already above it, it stays.
 # Sources (checked 2026-11-16): arbeitsagentur.de (DE), IND via Grant Thornton
 # (NL HSM under 30: EUR 4,357/month), DETE/citizensinformation.ie (IE CSEP),
@@ -67,7 +66,7 @@ COUNTRY_ANNUAL_SALARY: dict[str, tuple[int, str]] = {
     "finland": (47_500, "EUR"),        # specialist / Blue Card EUR 3,937/month
     "france": (59_500, "EUR"),         # Blue Card 59,373 (Talent salarie qualifie needs a French master's)
     "georgia": (47_000, "GEL"),
-    "germany": (51_000, "EUR"),        # Blue Card 50,700 (user: "I need the Blue Card")
+    "germany": (51_000, "EUR"),        # Blue Card 50,700
     "greece": (32_500, "EUR"),         # Blue Card 31,919 (last published)
     "hungary": (12_100_000, "HUF"),    # Blue Card HUF 12,012,576
     "iceland": (8_600_000, "ISK"),
@@ -97,7 +96,7 @@ COUNTRY_ANNUAL_SALARY: dict[str, tuple[int, str]] = {
     "spain": (41_500, "EUR"),          # Blue Card 41,356 (June 2026)
     "sweden": (430_000, "SEK"),        # work permit SEK 34,470/month (already above)
     "switzerland": (78_000, "CHF"),
-    "turkiye": (1_140_000, "TRY"),  # 95.000 TL/ay (kullanıcı, 2026-10-25)
+    "turkiye": (1_100_000, "TRY"),
     # Dubai / UAE (user, 2026-11-16). No statutory minimum for an employment
     # visa (the employer sponsors it); adverts quote AED per month, tax free.
     # 14,000 AED/month: low for a systems/network role there, above entry level.
@@ -352,7 +351,7 @@ def resolve_country(*candidates: str) -> str:
 # American adverts already captured in data/linkedin_apply.db (36 of them with
 # a published band). Figures are APPLICANT POLICY, not medians: the lower part
 # of the market band for someone with the applicant's ~3 years, so the ask
-# never prices him out and never reads as underselling.
+# never prices them out and never reads as underselling.
 ROLE_ANNUAL_SALARY: dict[str, dict[str, tuple[int, int]]] = {
     # role -> (junior, mid) annual gross, in the country's own currency
     "canada": {
@@ -402,7 +401,7 @@ _ROLE_PATTERNS: tuple[tuple[str, str], ...] = (
 )
 
 #: Titles that say the POST is entry level. Anything else is answered at the
-#: applicant's own level - he does not ask senior money for a senior title he
+#: applicant's own level - the applicant does not ask senior money for a senior title the applicant
 #: has not held.
 _JUNIOR_TITLE_RE = re.compile(
     r"\b(junior|jr|entry[ -]level|graduate|trainee|apprentice|intern|"
@@ -554,6 +553,35 @@ _REGIONAL_FLOORS: dict[str, tuple[tuple[str, int], ...]] = {
 }
 
 
+@functools.lru_cache(maxsize=1)
+def _own_figures() -> dict[str, tuple[int, str]]:
+    """The pay the applicant set for themselves, per country.
+
+    ``salary_policy.by_country`` in my_settings.json, e.g.
+    ``{"germany": 60000}`` or ``{"poland": {"annual": 180000, "currency":
+    "PLN"}}``, and ``salary_policy.home`` for the country they live in. Such a
+    figure replaces the table, the role and the region.
+    """
+    from app import applicant, settings
+
+    try:
+        policy = dict(settings.load(settings.ROOT / "external_config.json").get("salary_policy") or {})
+    except OSError:
+        return {}
+    said = {str(k): v for k, v in dict(policy.get("by_country") or {}).items()}
+    if applicant.home() and policy.get("home"):
+        said.setdefault(applicant.home().key, policy["home"])
+    out: dict[str, tuple[int, str]] = {}
+    for name, value in said.items():
+        key = applicant.country(name).key or name.casefold()
+        row = value if isinstance(value, dict) else {"annual": value}
+        annual = int(row.get("annual") or int(row.get("monthly") or 0) * 12 or 0)
+        currency = str(row.get("currency") or COUNTRY_ANNUAL_SALARY.get(key, DEFAULT_ANNUAL_SALARY)[1]).upper()
+        if annual > 0:
+            out[key] = (annual, currency)
+    return out
+
+
 def annual_for(
     country: str,
     *,
@@ -567,6 +595,9 @@ def annual_for(
     Canada and the United States the role, its level and the metro decide the
     figure; every other country keeps its single national number.
     """
+    own = _own_figures().get(country)
+    if own:
+        return own
     flat = COUNTRY_ANNUAL_SALARY.get(country, DEFAULT_ANNUAL_SALARY)
     # A permit whose minimum depends on the region (Belgium).
     for pattern, amount in _REGIONAL_FLOORS.get(country, ()):

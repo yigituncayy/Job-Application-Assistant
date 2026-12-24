@@ -7,28 +7,18 @@ from typing import Any
 
 from app.external import unattended
 from app.external.runner import ExternalRunner
-from app import obs
+from app import obs, settings
 
 
 ROOT = Path(__file__).resolve().parent
 
 
-def _deep_merge(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
-    out = dict(base)
-    for key, value in extra.items():
-        if isinstance(value, dict) and isinstance(out.get(key), dict):
-            out[key] = _deep_merge(dict(out[key]), value)
-        else:
-            out[key] = value
-    return out
+_deep_merge = settings.merge
 
 
 def main() -> int:
     obs.setup("external")
-    base = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
-    external_path = ROOT / "external_config.json"
-    external = json.loads(external_path.read_text(encoding="utf-8")) if external_path.exists() else {}
-    config = _deep_merge(base, external)
+    config = settings.load_all(ROOT)
     # Non-interactive start: --mode 1|2|3 answers the menu, --search-url
     # replaces the "set the filters and press ENTER" step.
     cli: dict[str, str] = {}

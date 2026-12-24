@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app import settings
+
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,7 +18,7 @@ class AppConfig:
     @classmethod
     def load(cls, project_root: Path) -> "AppConfig":
         path = project_root / "config.json"
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = settings.load(path)
         config = cls(project_root=project_root, raw=raw)
         config.validate()
         return config

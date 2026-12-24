@@ -292,7 +292,7 @@ def resolve(
             currency_requested = False
             formatted = str(amount)
         # A VARIABLE/BONUS COMPONENT IS NOT THE SALARY AGAIN: the same 23500
-        # went into "Desired salary (variable) per year". He asks no bonus.
+        # went into "Desired salary (variable) per year". The applicant asks no bonus.
         # "...salary INCL. holiday allowances, 13th month AND variable pay" is
         # the whole package, not the variable part: ASML (Workday, Ireland,
         # 2026-11-28) got "0" as its minimum expected salary.

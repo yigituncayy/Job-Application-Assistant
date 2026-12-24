@@ -553,7 +553,7 @@ def _await_person_past_check(port: int, start_url: str) -> None:
     """Indeed's human check is the person's, and it is done BEFORE we connect.
 
     The user's tick passes in the plain browser and fails while the program is
-    attached (2026-11-29). So the program attaches only after he is through:
+    attached (2026-11-29). So the program attaches only after the applicant is through:
     the tab list is read from the DevTools HTTP endpoint (/json/list), which
     opens no session in any page; the program connects when an Indeed tab
     shows a real page title. It never touches the check.

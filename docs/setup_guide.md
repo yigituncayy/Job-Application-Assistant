@@ -17,10 +17,10 @@ How the window works:
 
 ## The seven steps
 
-**1. Your details.** Name, contact, address, citizenship, work permits and languages. Forms receive them exactly as typed.
-Example: country code `+90`, phone `5301234567`, date of birth `1998-04-23`, English `C1`.
+**1. Your details.** Name, contact, address, citizenship, the countries where you may work without a permit, and languages. Forms receive them exactly as typed.
+Example: country code `+44`, phone `7700900123`, date of birth `1998-04-23`, languages `English native, German B1`.
 
-**2. CV and documents.** Drag in your CV (PDF). A Turkish CV, a photo (JPG or PNG) and a cover letter (DOCX) are optional.
+**2. CV and documents.** Drag in your CV (PDF). A photo (JPG or PNG) and a cover letter (DOCX) are optional.
 
 **3. AI keys.** An AI service writes the answers that are not simple facts. A key is your personal code for that service. One free key is enough to start; Groq is the easiest. More keys help when one reaches its daily limit.
 
@@ -43,7 +43,7 @@ The author uses all of these except Mistral. Setup tests each key with one real 
 
 **6. Gmail (optional).** Lets the program read confirmation codes and employers' replies. It never changes your mail. Turn on 2-Step Verification, then create an app password at https://myaccount.google.com/apppasswords. It looks like `abcd efgh ijkl mnop`. Your normal Gmail password does not work here.
 
-**7. Job search.** Type roles separated by commas, for example `system administrator, network engineer`, and pick regions by number, for example `1,3`. Keep "wait for your approval" on at first, so nothing is sent until you have looked at it.
+**7. Job search.** Type roles separated by commas, for example `system administrator, network engineer`, and pick regions by number, for example `1,3`. Then list words you do not want in a job title, and the yearly pay to ask for in your country. Keep "wait for your approval" on at first, so nothing is sent until you have looked at it.
 
 ## First run
 
@@ -56,7 +56,7 @@ Running `setup.bat` again does not reset anything. It opens a menu, and nothing 
 | File | Put it back in |
 |---|---|
 | `profile.json`, `career_knowledge.json` | `app\external\` |
-| `config.json`, `external_config.json` | the main folder |
+| `my_settings.json` | the main folder |
 | CV, photo | `assets\` |
 | Cover letter | `assets\cover_letters\` |
 

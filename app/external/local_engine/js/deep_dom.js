@@ -832,6 +832,20 @@
     return (text || el.tagName.toLowerCase()).slice(0, 90);
   };
 
+  /* "SEND THIS TO MY FRIEND" IS NOT THE APPLICATION. Amentum's job page puts a
+   * referral form (Your First Name ... Your friend's information) beside the
+   * real one (First Name, Last Name, Email, APPLY -> Workday). The friend form
+   * was filled, its button pressed, and four jobs were filed "form complete"
+   * without an application (2026-12-24). */
+  NS.friendForm = (el) => {
+    const form = el && el.closest && el.closest('form,[role="form"]');
+    if (!form || form.querySelector('input[type="file"]')) return false;
+    if (form.querySelector('[name*="referral" i][name*="email" i],[name*="friend" i],[id*="friend" i]')
+        && /\bfriend/i.test(form.innerText || '')) return true;
+    return [...form.querySelectorAll('button,input[type="submit"],[role="button"]')].some(b =>
+      /\b(?:send|share|e-?mail|tell|refer)\b.{0,24}\bfriends?\b/i.test(clean(b.innerText || b.value || '')));
+  };
+
   /* A LIST LABELLED LIKE ITS CONTROL IS THAT CONTROL'S LIST.
    *
    * Hibob's select is div[role=button][aria-haspopup] named by its <label>;

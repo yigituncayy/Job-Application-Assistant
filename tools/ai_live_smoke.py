@@ -133,14 +133,14 @@ def live_ai_config():
 
     The file is named in the output rather than guessed at by the reader.
     """
-    import json
+    from app import settings
 
     candidates = (
         ROOT / "external_config.json",
     )
     for path in candidates:
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = settings.load(path)
         except (OSError, ValueError):
             continue
         section = raw.get("ai")

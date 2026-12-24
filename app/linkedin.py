@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app import applicant
+
 import json
 import re
 import unicodedata
@@ -165,7 +167,7 @@ DONE_RE = re.compile(
     re.I,
 )
 
-# True when a visible radio's own card names a document ("Yigit_CV.pdf").
+# True when a visible radio's own card names a document ("Zoe_CV.pdf").
 # The card is the largest ancestor holding no other radio, so a Yes/No row
 # never borrows a consent link's text; a file name inside a URL is not a CV.
 _RESUME_CARD_JS = r"""
@@ -1463,7 +1465,10 @@ class LinkedInApplyBot:
         root: Locator,
     ) -> None:
         """Contact ekranındaki Location (city) alanını doldurup öneriyi seçer."""
-        desired = "Istanbul, Türkiye"
+        own_city = normalize_text(applicant.city())
+        if not own_city:
+            return
+        desired = f"{applicant.city()}, {applicant.home().name}".strip(", ")
 
         try:
             root.evaluate(
@@ -1605,9 +1610,9 @@ class LinkedInApplyBot:
             current = ""
 
         # Alan zaten yazılmış olsa bile açık autocomplete listesindeki gerçek
-        # Istanbul seçeneğini tıklamak gerekir; yalnızca metin yazmak LinkedIn'de
+        # şehir seçeneğini tıklamak gerekir; yalnızca metin yazmak LinkedIn'de
         # her zaman geçerli bir Location seçimi sayılmıyor.
-        if "istanbul" not in normalize_text(current):
+        if own_city not in normalize_text(current):
             try:
                 target.click(force=True)
                 target.fill(desired)
@@ -1646,15 +1651,15 @@ class LinkedInApplyBot:
                         option.inner_text(),
                     ).strip()
                     normalized = normalize_text(text)
-                    if "istanbul" not in normalized:
+                    if own_city not in normalized:
                         continue
 
                     score = 0
                     if normalized == normalize_text(desired):
                         score += 100
-                    if "türkiye" in text.casefold() or "turkiye" in normalized:
+                    if applicant.home().named_in(text):
                         score += 50
-                    if normalized.startswith("istanbul"):
+                    if normalized.startswith(own_city):
                         score += 25
                     matches.append((score, option))
                 except Exception:  # noqa: BLE001
@@ -1690,12 +1695,12 @@ class LinkedInApplyBot:
         except Exception:  # noqa: BLE001
             final_value = desired
 
-        if "istanbul" in normalize_text(final_value):
+        if own_city in normalize_text(final_value):
             self._mark_activity(
                 "Contact location seçildi"
             )
             print(
-                "    Location: Istanbul, Türkiye"
+                f"    Location: {desired}"
             )
 
     def _first_step_has_resume(

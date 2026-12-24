@@ -13,11 +13,14 @@ Where things go:
     profile, portal password   app/external/profile.json      (ignored by git)
     experience records         app/external/career_knowledge.json   (ignored)
     CV, photo, letters         assets/                                (ignored)
+    roles, regions, file names my_settings.json                       (ignored)
     API keys, Gmail password   Windows user environment, never a file
     copies of replaced files   data/setup_backups/<date and time>/    (ignored)
 """
 
 from __future__ import annotations
+
+from app import applicant, settings
 
 import argparse
 import ctypes
@@ -39,6 +42,7 @@ PROFILE = ROOT / "app" / "external" / "profile.json"
 KNOWLEDGE = ROOT / "app" / "external" / "career_knowledge.json"
 CONFIG = ROOT / "config.json"
 EXTERNAL = ROOT / "external_config.json"
+SETTINGS = ROOT / settings.FILE_NAME
 ASSETS = ROOT / "assets"
 
 #: Free accounts first; one is enough to start, two or more keep a run going
@@ -164,6 +168,12 @@ def write_json(path: Path, data: dict[str, Any]) -> None:
     os.replace(temporary, path)
 
 
+def remember(path: Path, changes: dict[str, Any]) -> None:
+    """Keep a choice in my_settings.json; the shipped config stays as it is."""
+    keep_copy(SETTINGS)
+    settings.remember(path.name, changes, ROOT)
+
+
 def ask_file(label: str, suffixes: tuple[str, ...]) -> Path | None:
     print(_paint("90", "  Tip: drag the file into this window, then press ENTER. ENTER alone skips."))
     while True:
@@ -212,7 +222,7 @@ def is_example(profile: dict[str, Any]) -> bool:
 
 
 def cv_path(config: dict[str, Any] | None = None) -> Path:
-    resumes = ((config or read_json(CONFIG)).get("linkedin") or {}).get("resumes") or {}
+    resumes = ((config or settings.load(CONFIG)).get("linkedin") or {}).get("resumes") or {}
     return ASSETS / str(resumes.get("default_filename") or "CV.pdf")
 
 
@@ -224,7 +234,7 @@ def find_brave() -> Path | None:
     try:
         from app.browser import _find_brave
 
-        configured = (read_json(CONFIG).get("browser") or {}).get("executable_path")
+        configured = (settings.load(CONFIG).get("browser") or {}).get("executable_path")
         return _find_brave(configured or None)
     except (FileNotFoundError, ImportError):
         return None
@@ -238,8 +248,8 @@ def status() -> list[tuple[str, bool, str, bool]]:
     keys = keys_present()
     records = len(read_json(KNOWLEDGE).get("evidence") or []) if KNOWLEDGE.exists() else 0
     real = PROFILE.exists() and not is_example(profile)
-    review = bool((read_json(EXTERNAL).get("local_fallback") or {}).get("review_before_submit"))
-    words = ((read_json(EXTERNAL).get("external") or {}).get("search_rotation") or {}).get("keywords") or []
+    review = bool((settings.load(EXTERNAL).get("local_fallback") or {}).get("review_before_submit"))
+    words = ((settings.load(EXTERNAL).get("external") or {}).get("search_rotation") or {}).get("keywords") or []
     example_records = "example" in str(read_json(KNOWLEDGE).get("purpose") or "").casefold()
     return [
         ("Brave browser", brave is not None, str(brave or "not installed"), True),
@@ -288,17 +298,20 @@ def _digits(value: str) -> str:
 
 
 def _dial(value: str) -> str:
-    return "" if re.fullmatch(r"\+\d{1,4}", value) else "Write it like +90."
+    return "" if re.fullmatch(r"\+\d{1,4}", value) else "Write it like +44."
 
 
 _NEEDED = {"first_name", "last_name", "email", "phone_country_code", "phone", "city",
            "country_residence", "country_citizenship"}
 
 
+_ODD_HOURS = ("shift_work", "night_shift", "weekend_work", "on_call_rotation")
+
+
 def step_you() -> None:
     title("Your details", "Name, contact, work permits and languages. Forms get them exactly as you type them,\n"
                           "so write your name as it is in your passport.\n"
-                          "Example: phone country code +90, phone number 5301234567, date of birth 1998-04-23.")
+                          "Example: phone country code +44, phone number 7700900123, date of birth 1998-04-23.")
     first_time = is_example(read_json(PROFILE)) or not PROFILE.exists()
     profile = read_json(PROFILE)
     personal = profile.setdefault("personal", {})
@@ -311,8 +324,8 @@ def step_you() -> None:
         ("email", "E-mail", _email), ("phone_country_code", "Phone country code", _dial),
         ("phone", "Phone number", _digits), ("date_of_birth", "Date of birth (YYYY-MM-DD)", _date),
         ("city", "City", None), ("district", "District", None), ("street_address", "Street address", None),
-        ("postal_code", "Postal code", None), ("country_residence", "Country you live in", None),
-        ("country_citizenship", "Country of citizenship", None),
+        ("postal_code", "Postal code", None), ("country_residence", "Country you live in", _country_name),
+        ("country_citizenship", "Country of citizenship", _country_name),
         ("gender", "Gender (optional)", None),
         ("linkedin_url", "LinkedIn profile link (optional)", None),
         ("github_url", "GitHub link (optional)", None),
@@ -330,56 +343,107 @@ def step_you() -> None:
             personal[key] = ""
         profile["facts"] = {"application_privacy_consent": True, "marketing_opt_in": False,
                             "referred_by_employee": False}
-        for key in ("driving_license_classes", "remote_work_experience", "remote_work_experience_years",
-                    "turkish_level", "turkish_cefr"):
-            profile.setdefault("preferences", {}).pop(key, None)
+        kept = profile.setdefault("preferences", {})
+        for key in [k for k in kept if k.startswith(("salary_", "driving_license", "remote_work_experience"))
+                    or re.fullmatch(r"[a-z_]+_(?:level|cefr)", k)
+                    or k in {"answer_languages", "minimum_reported_experience_years"}]:
+            del kept[key]
         profile["work_experience"], profile["education"] = [], []
         profile["skills_years"], profile["certifications"] = {}, []
 
     print()
     facts = profile.setdefault("facts", {})
     preferences = profile.setdefault("preferences", {})
-    facts["eu_work_authorized"] = yes(
-        "Can you already work in the EU without a permit?", not first_time and bool(facts.get("eu_work_authorized")))
-    facts["requires_visa_sponsorship"] = not facts["eu_work_authorized"]
-    if facts["eu_work_authorized"]:
-        warn("The program uses this answer for every country except Türkiye. Search only in countries\n"
-             "      where you may work, and check work-permit answers before you send an application.")
-    facts["turkiye_work_authorized"] = yes(
-        "Can you work in Türkiye without a permit?", bool(facts.get("turkiye_work_authorized")) and not first_time)
+    _work_permits(personal, facts, first_time)
     facts["has_valid_passport"] = yes(
         "Do you have a valid passport?", not first_time and bool(facts.get("has_valid_passport")))
     facts["highest_education"] = ask(
         "Highest finished education (for example Bachelor's degree)", facts.get("highest_education"))
     preferences["willing_to_relocate"] = yes(
         "Would you move for a job?", bool(preferences.get("willing_to_relocate", True)))
+    preferences["willing_to_travel"] = yes(
+        "Would you travel for work?", bool(preferences.get("willing_to_travel", True)))
+    odd_hours = yes("Would you work shifts, nights, weekends or on call?",
+                    not first_time and all(bool(preferences.get(key)) for key in _ODD_HOURS))
+    if first_time or odd_hours != all(bool(preferences.get(key)) for key in _ODD_HOURS):
+        preferences.update(dict.fromkeys(_ODD_HOURS, odd_hours))
+    days = ask("Notice period in days (0 when you can start now)", preferences.get("notice_period_days", 0),
+               check=lambda value: "" if value.isdigit() else "A whole number of days.")
+    if first_time or int(days or 0) != int(preferences.get("notice_period_days") or 0):
+        preferences["notice_period_days"] = int(days or 0)
+        preferences["start_availability"] = "Immediately" if int(days or 0) == 0 else f"After {int(days)} days"
     preferences["driving_license"] = yes(
         "Do you have a driving licence?", not first_time and bool(preferences.get("driving_license")))
-    preferences["english_cefr"] = ask("English level (A1 to C2)", "" if first_time else preferences.get("english_cefr"),
-                                      check=_cefr).upper()
-    preferences["turkish_cefr"] = ask("Turkish level (A1 to C2, ENTER for none)",
-                                      preferences.get("turkish_cefr"), check=_cefr).upper()
-    preferences["german_cefr"] = ask("German level (A1 to C2, ENTER for none)",
-                                     "" if first_time else preferences.get("german_cefr"), check=_cefr).upper()
+    known = ", ".join(f"{name} {level}" for name, level in _languages_on(preferences, first_time))
+    typed = ask("Languages with levels (native or A1 to C2), for example: English native, German B1", known,
+                check=_languages_check, required=True)
+    if typed != known:
+        for key in [k for k in preferences if re.fullmatch(r"[a-z_]+_(?:level|cefr)", k)]:
+            del preferences[key]
+        for name, level in _parse_languages(typed):
+            key = name.casefold().replace(" ", "_")
+            preferences[f"{key}_cefr"] = "C2" if level == "native" else level
+            preferences[f"{key}_level"] = "Native" if level == "native" else _level_name(level)
     if first_time:
-        for name in ("english", "german", "turkish"):
-            preferences[f"{name}_level"] = _level_name(preferences[f"{name}_cefr"])
-        years = ask("Years of IT work experience", "", check=lambda v: "" if v.isdigit() else "A whole number.")
+        facts["professional_field"] = ask("Your field of work, for example IT infrastructure or accounting", "", required=True)
+        years = ask("Years of work experience in it", "", check=lambda v: "" if v.isdigit() else "A whole number.")
         preferences["total_years_experience"] = int(years or 0)
     write_json(PROFILE, profile)
-    # Easy Apply reads the same facts from config.json.
-    config = read_json(CONFIG)
-    config.setdefault("profile", {}).update(
-        english_level=preferences.get("english_level"), english_cefr_level=preferences["english_cefr"],
-        german_level=preferences.get("german_level"), german_cefr_level=preferences["german_cefr"],
-        driving_license=preferences["driving_license"], willing_to_relocate=preferences["willing_to_relocate"],
-        eu_work_authorization=facts["eu_work_authorized"], eu_sponsorship_required=facts["requires_visa_sponsorship"])
-    write_json(CONFIG, config)
     good(f"Saved for {personal['full_name']}.")
 
 
-def _cefr(value: str) -> str:
-    return "" if value.upper() in {"A1", "A2", "B1", "B2", "C1", "C2"} else "Use A1, A2, B1, B2, C1 or C2."
+def _country_name(value: str) -> str:
+    return "" if applicant.country(value) else "That country is not known. Write its English name."
+
+
+def _work_permits(personal: dict[str, Any], facts: dict[str, Any], first_time: bool) -> None:
+    """Where a permit is not needed. The rest of the world is answered "I need one"."""
+    home = applicant.country(personal["country_residence"])
+    held = applicant.country(personal["country_citizenship"])
+    if home == held:
+        facts["home_work_authorized"] = True
+    else:
+        facts["home_work_authorized"] = yes(
+            f"Can you work in {home.english} without a new permit?",
+            not first_time and bool(facts.get("home_work_authorized", facts.get("local_work_authorized"))))
+    if held.bloc:
+        facts["eu_work_authorized"] = True
+    else:
+        facts["eu_work_authorized"] = yes(
+            "Can you already work in every EU country without a permit?",
+            not first_time and bool(facts.get("eu_work_authorized")))
+    before = "" if first_time else ", ".join(str(c) for c in facts.get("work_authorized_countries") or [])
+    typed = ask("Other countries where you may work without a permit (names with commas, ENTER for none)", before,
+                check=lambda value: next((p for p in (_country_name(c.strip()) for c in value.split(",") if c.strip()) if p), ""))
+    facts["work_authorized_countries"] = [c.strip() for c in typed.split(",") if c.strip()]
+    facts["requires_visa_sponsorship"] = not facts["eu_work_authorized"]
+
+
+def _parse_languages(value: str) -> list[tuple[str, str]]:
+    found = []
+    for part in filter(None, (p.strip() for p in value.split(","))):
+        match = re.fullmatch(r"([^\W\d_][\w ]*?)\s+(native|[A-Ca-c][12])", part, re.I)
+        if not match:
+            return []
+        level = match.group(2)
+        found.append((match.group(1).strip().title(), "native" if level.casefold() == "native" else level.upper()))
+    return found
+
+
+def _languages_check(value: str) -> str:
+    return "" if _parse_languages(value) else "Write each language with native or A1 to C2, separated by commas."
+
+
+def _languages_on(preferences: dict[str, Any], first_time: bool) -> list[tuple[str, str]]:
+    if first_time:
+        return []
+    out = []
+    for key, level in preferences.items():
+        match = re.fullmatch(r"([a-z_]+)_cefr", key)
+        if match and level:
+            native = str(preferences.get(f"{match.group(1)}_level") or "").casefold() == "native"
+            out.append((match.group(1).replace("_", " ").title(), "native" if native else str(level)))
+    return out
 
 
 def _level_name(cefr: str) -> str:
@@ -389,8 +453,8 @@ def _level_name(cefr: str) -> str:
 def step_cv() -> None:
     title("CV and documents", "Files are copied into the assets folder. The originals stay where they are.\n"
                                "Only the CV is needed. ENTER keeps the file you already have.")
-    config = read_json(CONFIG)
-    resumes = config.setdefault("linkedin", {}).setdefault("resumes", {})
+    config = settings.load(CONFIG)
+    resumes = dict((config.get("linkedin") or {}).get("resumes") or {})
     personal = read_json(PROFILE).get("personal") or {}
     current = cv_path(config)
     if current.is_file():
@@ -404,15 +468,14 @@ def step_cv() -> None:
         # Easy Apply wants different names for its two standard files.
         resumes["international_filename"] = f"{name}_CV_International.pdf"
         copy_into(source, ASSETS / resumes["international_filename"])
-        resumes["turkish_filename"] = f"{name}_CV_TR.pdf"
-        if not (ASSETS / resumes["turkish_filename"]).exists():
-            copy_into(source, ASSETS / resumes["turkish_filename"])
-        write_json(CONFIG, config)
+        if str(applicant.preference("turkish_cefr") or ""):
+            turkish = ask_file("Turkish CV for Turkish adverts (optional, PDF)", (".pdf",))
+            if turkish:
+                resumes["turkish_filename"] = f"{name}_CV_TR.pdf"
+                copy_into(turkish, ASSETS / resumes["turkish_filename"])
+                good("Turkish CV saved.")
+        remember(CONFIG, {"linkedin": {"resumes": resumes}})
         good(f"CV saved as {target.name}")
-        turkish = ask_file("Turkish CV for Turkish adverts (optional, PDF)", (".pdf",))
-        if turkish:
-            copy_into(turkish, ASSETS / resumes["turkish_filename"])
-            good("Turkish CV saved.")
     photo = ask_file("Photo (optional, JPG or PNG)", (".jpg", ".jpeg", ".png"))
     if photo:
         target = ASSETS / f"profile_photo{photo.suffix.casefold()}"
@@ -423,12 +486,9 @@ def step_cv() -> None:
         good("Photo saved.")
     letter = ask_file("Cover letter (optional, DOCX)", (".docx",))
     if letter:
-        external = read_json(EXTERNAL)
-        files = external.setdefault("local_fallback", {}).setdefault("cover_letter_files", {})
-        for category in ("cloud_devops", "it_support", "systems_infrastructure"):
-            files[category] = "Cover_Letter.docx"
         copy_into(letter, ASSETS / "cover_letters" / "Cover_Letter.docx")
-        write_json(EXTERNAL, external)
+        remember(EXTERNAL, {"local_fallback": {"cover_letter_files": {
+            category: "Cover_Letter.docx" for category in ("cloud_devops", "it_support", "systems_infrastructure")}}})
         good("Cover letter saved for every kind of job.")
 
 
@@ -446,7 +506,7 @@ def _models_for_setup() -> list[Any]:
     """Routes of the program's own AI configuration whose key is installed."""
     from app.external.local_engine.ai.config import load_ai_config
 
-    config = load_ai_config(read_json(EXTERNAL).get("ai"))
+    config = load_ai_config(settings.load(EXTERNAL).get("ai"))
     return [m for m in config.models.values()
             if m.api_key_env and m.api_key and str(m.base_url).startswith("http")]
 
@@ -681,17 +741,35 @@ def step_gmail() -> None:
     good("Gmail is connected.")
 
 
+def _expected_pay(external: dict[str, Any], changes: dict[str, Any]) -> None:
+    """The pay asked at home; other countries use the table in country_pay.py."""
+    from app.country_pay import annual_for
+
+    home = applicant.home()
+    if not home:
+        return
+    own = dict((external.get("salary_policy") or {}).get("home") or {})
+    amount, currency = annual_for(home.key)
+    before = str(own.get("annual") or amount)
+    typed = ask(f"Yearly gross pay to ask for in {home.english} ({own.get('currency') or currency})", before,
+                check=lambda value: "" if re.fullmatch(r"\d{3,10}", value) else "Digits only.")
+    if typed and typed != str(amount):
+        changes["salary_policy"] = {"home": {"annual": int(typed), "monthly": round(int(typed) / 12),
+                                             "currency": own.get("currency") or currency}}
+
+
 def step_search() -> None:
     title("Job search", "What to search for and where. LinkedIn goes through every role in one region, then the next.")
-    external = read_json(EXTERNAL)
-    rotation = external.setdefault("external", {}).setdefault("search_rotation", {})
+    external = settings.load(EXTERNAL)
+    changes: dict[str, Any] = {}
+    rotation = dict((external.get("external") or {}).get("search_rotation") or {})
     roles = [str(w) for w in rotation.get("keywords") or []]
-    print("  Now: " + ", ".join(roles))
+    print("  Now: " + (", ".join(roles) or "the job titles on your profile"))
     typed = ask("Roles, separated by commas (ENTER keeps them)")
     if typed:
         roles = [w.strip() for w in typed.split(",") if w.strip()]
-        rotation["keywords"] = roles
-        external.setdefault("indeed", {})["keywords"] = list(roles)
+        changes["external"] = {"search_rotation": {"keywords": roles}}
+        changes["indeed"] = {"keywords": list(roles)}
     print()
     current = [str(r[0]) for r in rotation.get("regions") or []]
     for number, (name, _geo) in enumerate(REGIONS, 1):
@@ -702,15 +780,22 @@ def step_search() -> None:
             break
         picked = [int(n) for n in re.findall(r"\d+", typed)]
         if picked and all(1 <= n <= len(REGIONS) for n in picked):
-            rotation["regions"] = [list(REGIONS[n - 1]) for n in dict.fromkeys(picked)]
+            changes = settings.merge(changes, {"external": {"search_rotation": {
+                "regions": [list(REGIONS[n - 1]) for n in dict.fromkeys(picked)]}}})
             break
         warn(f"Use numbers from 1 to {len(REGIONS)}.")
     print()
-    local = external.setdefault("local_fallback", {})
-    local["review_before_submit"] = yes(
+    local = dict(external.get("local_fallback") or {})
+    skipped = ", ".join(str(w) for w in local.get("skip_title_words") or [])
+    typed = ask("Words in a job title you do not want, separated by commas (- for none)", skipped)
+    chosen: dict[str, Any] = {}
+    if typed != skipped:
+        chosen["skip_title_words"] = [] if typed == "-" else [w.strip() for w in typed.split(",") if w.strip()]
+    _expected_pay(external, changes)
+    chosen["review_before_submit"] = yes(
         "Wait for your approval before each application is sent? (recommended at first)",
         bool(local.get("review_before_submit", True)))
-    write_json(EXTERNAL, external)
+    remember(EXTERNAL, settings.merge(changes, {"local_fallback": chosen}))
     good("Saved.")
 
 

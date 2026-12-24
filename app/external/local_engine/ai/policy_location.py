@@ -1,5 +1,7 @@
 """Deterministic location answers. None declines an answer; UNHANDLED delegates to the next policy."""
 from __future__ import annotations
+
+from app import applicant as person
 import re
 
 from .option_matching import (
@@ -54,7 +56,7 @@ def resolve(
     residence, citizenship,
 ):
     if intent == "APPLYING_COUNTRY":
-        # THE COUNTRY HE APPLIES TO IS THE JOB'S, not his own. Acronis' "What
+        # THE COUNTRY HE APPLIES TO IS THE JOB'S, not their own. Acronis' "What
         # country are you applying to?" got "Türkiye" for a Spain role
         # (2026-11-12).
         from app.country_pay import country_of
@@ -101,7 +103,7 @@ def resolve(
     # THE SHAPE-BASED FALLBACK ONLY SPEAKS WHEN NOBODY ELSE OWNS THE FIELD.
     # "Possedez-vous une autorisation de travail en France ?" names a country
     # and has options, so this branch answered the work-permit question with
-    # "Oui" -- the applicant declaring himself allowed to work in France.
+    # "Oui" -- the applicant declaring themselves allowed to work in France.
     if intent == "JOB_LOCATION_PREFERENCE" or (
         options
         and intent in {"UNKNOWN", ""}
@@ -304,24 +306,24 @@ def resolve(
             # names nationalities, not countries; its first 100 rows stop
             # before T and "Turkey" matched nothing twice. Its row is Turkish.
             if intent != "RESIDENCE_COUNTRY":
-                from ..utils import is_turkish_demonym
+                from ..utils import is_home_demonym
 
-                named = next((str(o) for o in options if is_turkish_demonym(str(o))), "")
-                if named and "turk" in normalize_text(str(value)).replace("ü", "u"):
+                named = next((str(o) for o in options if is_home_demonym(str(o))), "")
+                if named and person.home().named_in(value):
                     return {
                         "status": "planned", "intent": intent, "action": "select_option",
                         "value": named, "confidence": 0.99, "grounding_keys": ["country_citizenship"],
-                        "short_reason": "nationality row for Türkiye",
+                        "short_reason": "nationality row for the applicant's country",
                     }
             if intent != "RESIDENCE_COUNTRY" and len(options) >= 20:
                 heads = [str(o).strip().split(" ")[0] for o in options if str(o).strip()]
                 demonyms = sum(1 for h in heads if re.search(r"(?:an|ese|ish|ian|ic|i|ch)$", h, re.I))
-                if demonyms >= 0.6 * len(heads) and "turk" in normalize_text(str(value)).replace("ü", "u"):
+                if demonyms >= 0.6 * len(heads) and person.country(str(value)).demonym:
                     return {
                         "status": "planned", "intent": intent, "action": "select_option",
-                        "value": "Turkish", "confidence": 0.97,
+                        "value": person.country(str(value)).demonym, "confidence": 0.97,
                         "grounding_keys": ["country_citizenship"],
-                        "short_reason": "nationality list of demonyms; Türkiye is 'Turkish'",
+                        "short_reason": "nationality list of demonyms",
                     }
             fallback = other_option(options)
             if fallback:
@@ -364,14 +366,14 @@ def resolve(
         if not value:
             return None
         if options:
-            # Where he lives is never the role's place: KBR's "current location"
+            # Where the applicant lives is never the role's place: KBR's "current location"
             # list got "South Australia" from the advert.
             candidates = [value, city] + ([role_location] if intent != "CURRENT_LOCATION" else [])
             # A country list answers with the role's country ("Lisbon, Portugal" -> "Portugal").
             if intent == "PREFERRED_LOCATION" and role_location and "," in role_location:
                 candidates.insert(1, role_location.split(",")[-1].strip())
             if city:
-                candidates.extend((f"{city}, Turkey", f"{city}, Türkiye"))
+                candidates.extend(f"{city}, {name}" for name in dict.fromkeys((person.home().english, person.home().name)) if name)
             direct = _match_any(options, tuple(x for x in candidates if x))
             if direct:
                 return {"status": "planned", "intent": intent, "action": "select_option", "value": direct,
@@ -392,7 +394,7 @@ def resolve(
                     r"other (?:country|location)|not (?:in|listed)|elsewhere|^\s*other\s*$", str(o))), None)
                 if abroad:
                     return {"status": "planned", "intent": intent, "action": "select_option", "value": abroad,
-                            "confidence": 0.95, "grounding_keys": ["city"], "short_reason": "lives abroad (Istanbul)"}
+                            "confidence": 0.95, "grounding_keys": ["city"], "short_reason": "lives abroad"}
                 regions = [o for o in options if _re.fullmatch(
                     r"(?i)\s*(?:new south wales|nsw|victoria|vic|queensland|qld|western australia|wa|south australia|sa|"
                     r"tasmania|tas|northern territory|nt|australian capital territory|act|alabama|alaska|arizona|"
@@ -414,9 +416,9 @@ def resolve(
                 "short_reason": "location autocomplete"}
 
     if intent == "PHONE_COUNTRY_CODE":
-        code = str(_fact(facts, applicant, "phone_country_code") or "+90").strip()
+        code = str(_fact(facts, applicant, "phone_country_code") or person.dial_code()).strip()
         if options:
-            match = _match_any(options, (code, "Turkey +90", "Türkiye +90", "Turkey", "Türkiye", "90"))
+            match = _match_any(options, (code, person.dial_row(), f"{person.phone_country().name} {person.dial_code()}", *person.phone_country().spellings[:3], person.dial()))
             if match:
                 return {"status": "planned", "intent": intent, "action": "select_option", "value": match,
                         "confidence": 0.995, "grounding_keys": ["phone_country_code"], "short_reason": "phone dial code"}

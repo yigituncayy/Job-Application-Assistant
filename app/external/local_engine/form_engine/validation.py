@@ -5,6 +5,8 @@ unchanged; only their address is new.
 """
 
 from __future__ import annotations
+
+from app import applicant
 from ..probe.vendor_frames import app_frames
 
 from .... import obs
@@ -55,7 +57,7 @@ class ValidationMixin(FormEngineConstants):
                 "phone", "mobile", "telephone", "telefon", "telefono", "teléfono"
             )):
                 digits = self._phone_digits(candidate.value)
-                if len(digits) >= 12 and digits.startswith("90") and self._field_effectively_answered(candidate):
+                if applicant.is_international(digits) and self._field_effectively_answered(candidate):
                     full_international_phone_present = True
                     break
 
@@ -88,8 +90,8 @@ class ValidationMixin(FormEngineConstants):
                 # surrogate is also non-blocking.
                 current = normalize_text(str(field.value or ""))
                 if (
-                    "+90" in str(field.value or "")
-                    or any(token in current for token in ("turkey", "turkiye", "turquia"))
+                    (applicant.dial() and applicant.dial_code() in str(field.value or ""))
+                    or applicant.phone_country().named_in(current)
                     or full_international_phone_present
                 ):
                     continue
@@ -205,7 +207,7 @@ class ValidationMixin(FormEngineConstants):
             if self._is_explicit_blank_field(field):
                 continue
             # AN UPLOADED FILE NAMES ITS SLOT. skeeled renames the cover-letter
-            # card to "Yigit_Tunc…Letter.pdf" and empties the input; counted as
+            # card to "Zoe_Samp…Letter.pdf" and empties the input; counted as
             # an unanswered ".pdf" question, it held Submit (MINUSINES x3).
             if field.kind == "file" and re.search(
                     r"\.(pdf|docx?|odt|rtf|txt|jpe?g|png|bmp)\s*$", str(field.label or ""), re.I):
@@ -268,7 +270,7 @@ class ValidationMixin(FormEngineConstants):
             # invent one.
             if not field.required and not has_error and field.kind in {"select", "combobox"} and field.options:
                 rows = [normalize_text(str(o)) for o in field.options]
-                own_country = any(r.startswith(("tur", "tür", "tyr")) for r in rows)
+                own_country = any(applicant.home().mentioned_in(r) or applicant.citizenship().mentioned_in(r) for r in rows)
                 country_box = bool(re.fullmatch(
                     r"(country|country of residence|country/region|country or region|nationality|citizenship)\s*\*?",
                     normalize_text(str(field.label or "")),
@@ -375,7 +377,7 @@ class ValidationMixin(FormEngineConstants):
               const applicationRoot=document.querySelector('[data-eaa-application-root="1"]');
               const inApplication=el=>{
                 if(applicationRoot && !applicationRoot.contains(el)) return false;
-                if(el.closest?.('footer,[role="contentinfo"]')) return false; if(/save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|refer[-_ ]?a[-_ ]?friend|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert/i.test([el.id,el.name,el.getAttribute?.('aria-label')].join(' '))) return false; { let near=el.parentElement; for(let d=0; near && d<4; d+=1, near=near.parentElement){ const said=String(near.innerText||'').slice(0,300); if(/^\s*(?:email this job|share this job|send this job|refer a friend|save (?:this )?job|job alerts?)\b/i.test(said)) return false; } }
+                if(el.closest?.('footer,[role="contentinfo"]')) return false; if(window.__EAA?.friendForm?.(el)) return false; if(/save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|refer[-_ ]?a[-_ ]?friend|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert/i.test([el.id,el.name,el.getAttribute?.('aria-label')].join(' '))) return false; { let near=el.parentElement; for(let d=0; near && d<4; d+=1, near=near.parentElement){ const said=String(near.innerText||'').slice(0,300); if(/^\s*(?:email this job|share this job|send this job|refer a friend|save (?:this )?job|job alerts?)\b/i.test(said)) return false; } }
                 const owner=el.closest?.('[class*="newsletter" i],[class*="subscribe" i],[class*="login" i]');
                 return !owner || !!owner.closest?.('[data-eaa-application-root="1"]');
               };
@@ -662,7 +664,7 @@ class ValidationMixin(FormEngineConstants):
                       const applicationRoot=document.querySelector('[data-eaa-application-root="1"]');
                       const inApplication=el=>{
                         if(applicationRoot && !applicationRoot.contains(el)) return false;
-                        if(el.closest?.('footer,[role="contentinfo"]')) return false; if(/save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|refer[-_ ]?a[-_ ]?friend|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert/i.test([el.id,el.name,el.getAttribute?.('aria-label')].join(' '))) return false; { let near=el.parentElement; for(let d=0; near && d<4; d+=1, near=near.parentElement){ const said=String(near.innerText||'').slice(0,300); if(/^\s*(?:email this job|share this job|send this job|refer a friend|save (?:this )?job|job alerts?)\b/i.test(said)) return false; } }
+                        if(el.closest?.('footer,[role="contentinfo"]')) return false; if(window.__EAA?.friendForm?.(el)) return false; if(/save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|refer[-_ ]?a[-_ ]?friend|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert/i.test([el.id,el.name,el.getAttribute?.('aria-label')].join(' '))) return false; { let near=el.parentElement; for(let d=0; near && d<4; d+=1, near=near.parentElement){ const said=String(near.innerText||'').slice(0,300); if(/^\s*(?:email this job|share this job|send this job|refer a friend|save (?:this )?job|job alerts?)\b/i.test(said)) return false; } }
                         // THE SITE'S FEEDBACK WIDGET IS ITS OWN SMALL FORM.
                         // Phenom (Thales) mounts "How would you rate your
                         // experience? No rating 1 star ... Send Feedback" on

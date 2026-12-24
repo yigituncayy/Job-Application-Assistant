@@ -1,6 +1,8 @@
 """Deterministic authorization answers. None declines an answer; UNHANDLED delegates to the next policy."""
 from __future__ import annotations
 
+from app import applicant as person
+
 import re
 
 from .... import obs
@@ -11,11 +13,10 @@ from .intent_legal import (
 )
 from .option_matching import (
     _fact,
-    _job_is_turkiye,
+    _job_needs_no_permit,
     _match_any,
     _rank_sponsorship_option,
     _role_country_hint,
-    _role_scope_covers_turkiye,
 )
 from .semantic_base import (
     _contains_any,
@@ -41,7 +42,7 @@ def _row_denying_citizenship_and_right(options) -> str | None:
             r"|\b(need|require)s?\b.{0,20}\b(visa|permit|sponsor)", text,
         ):
             score += 2
-        # Holding a visa/permit/right is a claim he cannot make.
+        # Holding a visa/permit/right is a claim the applicant cannot make.
         if _re.search(r"\b(i hold|i have|holding|with (a|the) )\b.{0,25}\b(visa|permit|right|authori)", text) \
                 and not _re.search(r"\b(do not|don t|no)\b.{0,25}\b(hold|have|right)", text):
             score -= 5
@@ -106,8 +107,8 @@ def resolve(
                 "short_reason": "citizenship requirement; options not observable"}
 
     # "ARE YOU PLANNING TO APPLY for a visa/work permit?" asks intent, not
-    # standing. He relocates for the job and needs one: Yes. Kyndryl x3 got No.
-    if intent in {"WORK_AUTHORIZATION", "VISA_SPONSORSHIP"} and re.search(
+    # standing. The applicant relocates for the job and needs one: Yes. Kyndryl x3 got No.
+    if intent in {"WORK_AUTHORIZATION", "VISA_SPONSORSHIP"} and not _job_needs_no_permit(job, question) and re.search(
         r"\b(?:planning|plan|intend\w*|willing|prepared) to (?:apply|obtain|get|acquire)\b.{0,40}\b(?:visa|permit)\b",
         normalize_text(question),
     ):
@@ -118,37 +119,35 @@ def resolve(
                     "confidence": 0.97, "grounding_keys": ["requires_visa_sponsorship"],
                     "short_reason": "will apply for the permit the job needs"}
     if intent == "WORK_AUTHORIZATION":
-        turkiye_role = _job_is_turkiye(job)
+        permitted_role = _job_needs_no_permit(job)
         # "ARE YOU A U.S. PERSON?" ASKS WHO THE APPLICANT IS, NOT WHERE HE MAY
         # WORK.
         #
         # Export-control forms define the term with citizenship words -- US
         # citizen, US national, lawful permanent resident, asylee -- which is
         # why the question lands here at all. Answering it from the ROLE's
-        # location would say Yes for a Türkiye-based role, and the applicant is
-        # a citizen of Türkiye who holds no US status. The answer is his, not
+        # location would say Yes for a role at home, and the applicant is
+        # a citizen of another country. The answer is their, not
         # the job's.
         if _contains_any(normalize_text(question), (
             "u s person", "us person", "u s persons", "us persons",
         )):
-            authorized = normalize_text(citizenship) in {
+            authorized = person.country(str(citizenship or "")).iso2 == "US" or normalize_text(citizenship) in {
                 "united states", "united states of america", "usa", "us",
             }
         else:
             # THE SENTENCE'S OWN COUNTRY DECIDES. "Can you work in the UK
-            # without sponsorship?" on a Türkiye-based role is a question
+            # without sponsorship?" on a role at home is a question
             # about the UK; reading only job.location answered it Yes.
             truth = legal_truth(
                 read_legal_claim(question), facts=facts, applicant=applicant, job=job,
             )
             if truth is not None:
                 authorized = truth
-            elif turkiye_role:
-                raw_local = _fact(facts, applicant, "turkiye_work_authorized", "local_work_authorized")
-                authorized = bool(raw_local) if raw_local is not None else True
+            elif permitted_role:
+                authorized = True
             else:
-                raw = _fact(facts, applicant, "eu_work_authorized", "work_authorized_outside_turkiye")
-                authorized = bool(raw) if raw is not None else False
+                authorized = False if person.job_country(job) else person.standing_abroad()
         if options:
             if authorized:
                 choice = _match_any(options, (
@@ -177,7 +176,7 @@ def resolve(
                         # "EU citizen - no need to for work permit / Work permit
                         # for Austria available / Work permit required", and the
                         # bare "No" below fuzzy-matched the EU-citizen row. The
-                        # applicant is a Turkish citizen; the truthful row is the
+                        # applicant needs a permit; the truthful row is the
                         # one that says a permit is required.
                         # The truthful row, in the words these forms use. An
                         # Austrian list read "Non EU without work permit" and
@@ -229,7 +228,7 @@ def resolve(
                     choice = None
             if choice:
                 return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
-                        "confidence": 0.99, "grounding_keys": ["turkiye_work_authorized" if turkiye_role else "eu_work_authorized"],
+                        "confidence": 0.99, "grounding_keys": ["home_work_authorized" if permitted_role else "eu_work_authorized"],
                         "short_reason": "work authorization policy"}
             return None
         # "ON WHAT BASIS are you allowed to work in Europe?" asks the basis, in a
@@ -240,26 +239,24 @@ def resolve(
             r"\b(?:on what basis|what basis|what is your (?:current )?(?:work|visa|immigration|residence) (?:status|permit|basis)|"
             r"which (?:visa|permit)|what (?:visa|permit|type of (?:visa|permit)))\b", qn,
         ):
-            citizenship_name = str(citizenship or "Turkish").strip() or "Turkish"
             value = (
                 "I am currently authorized to work there." if authorized else
-                f"I am a {citizenship_name if citizenship_name.lower() not in {'turkey', 'türkiye', 'turkiye'} else 'Turkish'} citizen "
-                "living in Istanbul and do not currently hold a work permit for this location; "
+                f"I am {person.citizen_phrase()} and do not currently hold a work permit for this location; "
                 "I would require visa sponsorship."
             )
             return {"status": "planned", "intent": intent, "action": "fill_text", "value": value,
                     "confidence": 0.97,
-                    "grounding_keys": ["turkiye_work_authorized" if turkiye_role else "eu_work_authorized"],
+                    "grounding_keys": ["home_work_authorized" if permitted_role else "eu_work_authorized"],
                     "short_reason": "work authorization basis, stated"}
         return {"status": "planned", "intent": intent, "action": "fill_text",
                 "value": "Yes" if authorized else "No", "confidence": 0.94,
-                "grounding_keys": ["turkiye_work_authorized" if turkiye_role else "eu_work_authorized"],
+                "grounding_keys": ["home_work_authorized" if permitted_role else "eu_work_authorized"],
                 "short_reason": "work authorization policy; options not observable"}
 
     if intent == "RESIDES_IN_COUNTRY":
-        # "Do you currently live in Portugal?" is a fact about him, not about
+        # "Do you currently live in Portugal?" is a fact about them, not about
         # the role: the country named in the question is the only one that
-        # matters, and he lives in Türkiye.
+        # matters, and the applicant lives in Türkiye.
         lives_there = legal_truth(
             read_legal_claim(question), facts=facts, applicant=applicant, job=job,
         )
@@ -270,14 +267,14 @@ def resolve(
             # role's place. Reboot Monkey: 18 applications said "Yes" for a
             # Danish/Swedish/Dutch site.
             place = normalize_text(str(job.get("location") or "") if isinstance(job, dict) else str(getattr(job, "location", "") or ""))
-            at_home = bool(re.search(r"\b(turkiye|turkey|istanbul)\b", place))
+            at_home = person.names_own_place(place)
             choice = _match_any(options, ("Yes", "Ja", "Oui", "Si", "Sim", "Evet") if at_home
                                 else ("No", "Nein", "Non", "Nao", "Hayir"))
             if choice:
                 return {"status": "planned", "intent": intent, "action": "select_option",
                         "value": choice, "confidence": 0.97,
                         "grounding_keys": ["country_residence", "job.location"],
-                        "short_reason": "unnamed place = the role's place; the applicant lives in Türkiye"}
+                        "short_reason": "unnamed place = the role's place; against the country of residence"}
         if lives_there is None:
             # "Where do you currently reside?" over a country list asks for
             # the country itself: the applicant's own row answers it.
@@ -307,13 +304,12 @@ def resolve(
         if named is not None:
             # The question names its own country; the role's does not apply.
             required_sponsorship = named
-        elif _role_scope_covers_turkiye(job, question):
+        elif _job_needs_no_permit(job, question):
             # Resident in Turkiye and the role hires within a scope that
             # includes Turkiye -> no permission has to be sponsored.
             required_sponsorship = False
         else:
-            raw_sponsorship = _fact(facts, applicant, "requires_visa_sponsorship")
-            required_sponsorship = bool(raw_sponsorship) if raw_sponsorship is not None else True
+            required_sponsorship = person.needs_sponsorship(person.job_country(job))
         if options:
             if required_sponsorship:
                 # Country-specific legal state owns the answer before generic
@@ -386,7 +382,7 @@ def _residence_country_row(intent, options, residence):
     """The applicant's country among the rows of a country list, or None."""
     from ..utils import canonical_country_option
 
-    home = canonical_country_option(residence or "") or "turkiye"
+    home = canonical_country_option(residence or "") or person.home().key
     rows = [option for option in (options or []) if canonical_country_option(option) == home]
     if len(options or []) < 20 or len(rows) != 1:
         return None

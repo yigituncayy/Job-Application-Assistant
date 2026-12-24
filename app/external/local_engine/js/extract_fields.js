@@ -240,7 +240,7 @@
               const badRootRx = /\b(newsletter|subscribe|subscription|job alerts?|send me (?:jobs|similar jobs|job alerts)|email me (?:similar )?jobs|(?:receive|send|for|about)\s+marketing|marketing\s+(?:e-?mails?|communications?|messages?|updates|purposes|consent|information|materials?|offers)|promotional|sign[ -]?in(?!\s+(?:the|a|an|this|that|here|below|where|each)\b)|log[ -]?in|create account|member login|talent (?:community|network|pool)|join (?:our )?(?:talent|community)|let'?s connect|get in touch|contact (?:us|sales|our experts)|send (?:us )?(?:a )?message|request (?:a )?demo|talk to (?:sales|an expert))\b/i;
               const rootCandidates = new Set();
               document.querySelectorAll('form,[role="form"]').forEach(root => {
-                if (rawVisible(root) && inSurface(root)) rootCandidates.add(root);
+                if (rawVisible(root) && inSurface(root) && !window.__EAA?.friendForm?.(root)) rootCandidates.add(root);
               });
               if (surface) rootCandidates.add(surface);
               // Framework pages frequently implement the real application as
@@ -554,6 +554,7 @@
               const innerTextOf = perScan(item => String(item.innerText || ''));
               const otherPurposeForm = perScan(side => {
                 if (side.querySelector('input[type="file"]')) return false;
+                if (window.__EAA?.friendForm?.(side)) return true;
                 const head = String((side.parentElement?.querySelector?.('h1,h2,h3,h4,legend')?.innerText) || '')
                   + ' ' + innerTextOf(side).slice(0, 200);
                 if (/\b(?:reasonable accommodation|accommodation request|request (?:an? )?(?:reasonable )?accommodation|accessibility (?:request|assistance))\b/i.test(head)) return true;
@@ -1505,7 +1506,7 @@
                 // Summary alike.
                 // Split name boxes too: Recruiterflow paints one caption
                 // "Full Name *" over First name + Last name boxes; read as the
-                // caption, Yigit Tuncay went into First name and bounced. Same for the
+                // caption, Zoe Sample went into First name and bounced. Same for the
                 // address parts under one "Location *" (Zip code got "Turkey").
                 const paintsPlaceholder = !/^(date|datetime-local|month|week|time)$/i.test(String(node.getAttribute('type') || ''));
                 const placeholderName = paintsPlaceholder ? usableLabelText(node.getAttribute('placeholder')) : '';
@@ -2759,7 +2760,7 @@
                 let options = controls.map(optionText).filter(Boolean);
                 // THE QUESTION IS NOT PART OF THE OPTION. Workable names each
                 // role=radio by aria-labelledby="<question> <option>": options
-                // read "Pronouns He/Him" while the writer saw "He/Him", and
+                // read "Pronouns The applicant/Him" while the writer saw "The applicant/Him", and
                 // no radio on the form could be chosen (Datacom).
                 const sharedIds = controls.map(c => (c.getAttribute('aria-labelledby') || '').split(/\s+/)[0]);
                 const sharedNode = sharedIds[0] && sharedIds.every(id => id === sharedIds[0]) && controls.length >= 2
@@ -4350,7 +4351,7 @@
                 // A REFEREE FORM'S NAME / E-MAIL / PHONE ARE THE REFEREE'S. DCU
                 // (CoreHR) "Referee Information (Must Provide 3)" draws plain
                 // First Name / Surname / Company / Email boxes beside a
-                // "Professional Relationship" list; PROFILE-FIRST wrote his own
+                // "Professional Relationship" list; PROFILE-FIRST wrote their own
                 // name and e-mail there and saved it (2026-12-11). Named by
                 // their owner, every reader's other-owner rule applies.
                 // The whole form is the referee's: relationship, permission,

@@ -1,6 +1,8 @@
 """Reject answers incompatible with a classified question."""
 from __future__ import annotations
 
+from app import applicant as person
+
 import re
 from typing import Any
 from .policy_rules import (
@@ -59,18 +61,17 @@ def semantic_compatible(intent: str, answer: str, options: list[str] | None = No
         return bool(re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value))
     # A LANGUAGE ROW NAMES A LANGUAGE HE SPEAKS. Dell's 400-row list: a model
     # chose "Creoles and pidgins, English based" (2026-11-05). The row must
-    # open with English, Turkish or German in some language's spelling.
-    if intent == "LANGUAGE_NAME" and norm and not re.match(
-            r"(english|engels|englisch|anglais|ingles|inglese|angielski|engelsk|englanti|anglicky|angol|"
-            r"turkish|turks|turkisch|turc|turco|turecki|turkce|tyrkisk|turkki|turecky|torok|"
-            r"german|duits|deutsch|allemand|tedesco|aleman|alemao|niemiecki|tysk|saksa|nemecky|nemet)\b", norm):
-        return False
+    # open with a recorded language in some language's spelling.
+    if intent == "LANGUAGE_NAME" and norm:
+        spoken = {normalize_text(word) for item in person.languages() for word in person.language_spellings(item.name)}
+        if spoken and not re.match("(?:" + "|".join(re.escape(w) for w in sorted(spoken, key=len, reverse=True) if w) + r")\b", norm):
+            return False
     if intent == "PROFILE_PHONE":
         return len(re.sub(r"\D+", "", value)) >= 9 and not bool(re.search(r"[A-Za-z]", value))
     if intent == "PROFILE_LINKEDIN_URL":
         return bool(re.match(r"^https?://", value, re.I)) and "linkedin" in norm
     if intent in {"PROFILE_FIRST_NAME", "PROFILE_LAST_NAME", "PROFILE_FULL_NAME"}:
-        if norm in {"yes", "no", "true", "false", "evet", "hayir", "hayır", "turkey", "turkiye"}:
+        if norm in {"yes", "no", "true", "false", "evet", "hayir", "hayır"} or person.own_country_key(value):
             return False
         return "@" not in value and "\n" not in value and len(value) <= 120
     if intent in {"PROFILE_STREET_ADDRESS", "PROFILE_CITY", "PROFILE_STATE", "PROFILE_POSTAL_CODE"}:
@@ -85,7 +86,7 @@ def semantic_compatible(intent: str, answer: str, options: list[str] | None = No
             "belgium", "austria", "france", "spain", "italy", "poland", "portugal",
             "united states", "usa", "uk", "united kingdom",
         }
-        if norm in country_like:
+        if norm in country_like or person.own_country_key(value):
             return False
 
     # A place question whose own rows are Yes / No ("All Locations", Oracle)
@@ -158,10 +159,7 @@ def legal_truth_from_profile(
     personal = {**dict(raw.get("personal") or {}), **dict(getattr(profile, "personal", {}) or {})}
     preferences = {**dict(raw.get("preferences") or {}), **dict(getattr(profile, "preferences", {}) or {})}
     facts = {**personal, **preferences, **dict(raw.get("facts") or {})}
-    if normalize_text(str(personal.get("country_residence") or "")) in {"turkiye", "turkey"}:
-        facts.setdefault("turkiye_work_authorized", True)
-        facts.setdefault("eu_work_authorized", False)
-        facts.setdefault("requires_visa_sponsorship", True)
+    facts.setdefault("requires_visa_sponsorship", person.needs_sponsorship())
     applicant = {"personal": personal, "preferences": preferences, "facts": dict(raw.get("facts") or {})}
     job_dict = {
         "title": str(getattr(job, "title", "") or ""),
@@ -207,10 +205,7 @@ def plan_from_profile_object(
     facts["work_experience"] = applicant["work_experience"]
     facts["skills_years"] = applicant["skills_years"]
     # Project-level policy defaults. Explicit profile values always win.
-    if normalize_text(str(personal.get("country_residence") or "")) in {"turkiye", "turkey"}:
-        facts.setdefault("turkiye_work_authorized", True)
-        facts.setdefault("eu_work_authorized", False)
-        facts.setdefault("requires_visa_sponsorship", True)
+    facts.setdefault("requires_visa_sponsorship", person.needs_sponsorship())
     facts.setdefault("future_opportunities_consent", True)
     facts.setdefault("marketing_opt_in", False)
     job_dict = {

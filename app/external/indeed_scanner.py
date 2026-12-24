@@ -24,6 +24,8 @@ on the LinkedIn run's browser freezes its new tabs at about:blank.
 
 from __future__ import annotations
 
+from app import applicant
+
 import re
 import time
 from typing import Any, Callable
@@ -194,7 +196,7 @@ class IndeedScanner:
         self.cfg = cfg
         wanted = [str(c).casefold() for c in (cfg.get("countries") or list(EU_DOMAINS))]
         self.countries = [c for c in wanted if c in EU_DOMAINS] or list(EU_DOMAINS)
-        self.keywords = [str(k) for k in (cfg.get("keywords") or DEFAULT_KEYWORDS) if str(k).strip()]
+        self.keywords = [str(k) for k in (cfg.get("keywords") or applicant.role_titles()) if str(k).strip()]
         self.fromage = int(cfg.get("days", 7) or 7)
         self.max_pages = max(1, int(cfg.get("max_pages_per_search", 5) or 5))
         self.max_jobs = int(config.get("linkedin", {}).get("max_jobs_per_run", 100) or 100)

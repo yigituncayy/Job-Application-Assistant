@@ -112,7 +112,7 @@ def resolve(
 
     if intent == "START_AVAILABILITY" and options and _norm_kind(kind) == "checkbox_group" \
             and re.search(r"\bshifts?\b|\bschedule\b|\bwhich days\b", normalize_text(question)):
-        # "Shift availability (select all that apply)" is every shift: he works
+        # "Shift availability (select all that apply)" is every shift: the applicant works
         # any; a model ticked "Evening" alone (Four Seasons, 2026-12-18).
         rows = [str(o) for o in options if not re.search(
             r"(?i)\b(?:none|not available|n/?a|other|part[- ]?time|casual|seasonal|temporary|on[- ]call)\b", str(o))]
@@ -213,18 +213,18 @@ def resolve(
 
 
 def _remote_experience(intent, *, options, facts, applicant, kind):
-    """His remote record: hybrid (remote + on-site) at NORTHWIND and Contoso,
+    """Their remote record: hybrid (remote + on-site) at NORTHWIND and Contoso,
     about two years (user, 2026-11-20). A "first remote role" / "none" row
-    is never his answer."""
+    is never their answer."""
     import re
 
     years = _fact(facts, applicant, "remote_work_experience_years")
     try:
         years = float(years)
     except (TypeError, ValueError):
-        years = 2.0
+        return UNHANDLED
     detail = str(_fact(facts, applicant, "remote_work_experience") or
-                 "Hybrid (remote + on-site) at NORTHWIND IT and Contoso")
+                 f"{years:g} years of remote / hybrid work")
     grounding = ["remote_work_experience", "remote_work_experience_years"]
     rows = [str(o) for o in options or [] if str(o).strip()]
     if rows:
@@ -252,7 +252,7 @@ def _remote_experience(intent, *, options, facts, applicant, kind):
             return UNHANDLED
         return {"status": "planned", "intent": intent, "action": "select_option", "value": best,
                 "confidence": 0.95, "grounding_keys": grounding,
-                "short_reason": "hybrid record at NORTHWIND and Contoso"}
+                "short_reason": "remote/hybrid record"}
     norm = _norm_kind(kind)
     if norm in {"number"}:
         return {"status": "planned", "intent": intent, "action": "fill_number", "value": str(int(years)),

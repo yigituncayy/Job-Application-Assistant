@@ -1,6 +1,8 @@
 """Deterministic preferences answers. None declines an answer; UNHANDLED delegates to the next policy."""
 from __future__ import annotations
 
+from app import applicant as person
+
 import re
 from .option_matching import (
     _fact,
@@ -212,6 +214,8 @@ def resolve(
                     "grounding_keys": ["driving_license_classes"],
                     "short_reason": "driver-license classes profile fact"}
         value = _fact(facts, applicant, "driving_license")
+        # A licence of the applicant's own country is the one on record.
+        own_licence = person.home().mentioned_in(question or "") or person.home().iso2 in {"US", "CA", "GB"}
         # A LICENCE OF ANOTHER COUNTRY IS NOT HIS. FortisBC asked "Do you have
         # a valid class Canadian driver's license?" and the Turkish licence
         # answered Yes. A question naming a North American / UK licence (or a
@@ -224,16 +228,16 @@ def resolve(
             r"|licen[cs]e\b.{0,40}\b(country|province|state)\b.{0,25}\b(apply|applying|position|job|role|located)",
             str(question or ""),
         )
-        if value is not None and foreign_licence:
+        if value is not None and foreign_licence and not own_licence:
             if options:
                 choice = no_option(options)
                 if choice:
                     return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
                             "confidence": 0.97, "grounding_keys": ["driving_license"],
-                            "short_reason": "licence held is Turkish, not the one named"}
+                            "short_reason": "licence held is another country's, not the one named"}
             return {"status": "planned", "intent": intent, "action": "fill_text", "value": "No",
                     "confidence": 0.95, "grounding_keys": ["driving_license"],
-                    "short_reason": "licence held is Turkish, not the one named"}
+                    "short_reason": "licence held is another country's, not the one named"}
         if value is not None:
             enabled = bool(value) if not isinstance(value, str) else normalize_text(value) in {"yes","true","1","evet","var"}
             if options:
@@ -249,8 +253,8 @@ def resolve(
         # THE ROWS NAME THE MODES. "What is your preferred working model?" --
         # "I am comfortable with a hybrid model" / "I am only looking for full
         # remote roles": yes_option() picked the remote row (Schwarz STACKIT,
-        # 2026-12-21). He relocates and works hybrid or on site; a row that
-        # restricts him to remote only is never his answer.
+        # 2026-12-21). The applicant relocates and works hybrid or on site; a row that
+        # restricts them to remote only is never their answer.
         named = [str(o) for o in (options or [])]
         if len(named) >= 2 and sum(bool(re.search(r"(?i)hybrid|remote|on.?site|office|in.?person|home", o)) for o in named) >= 2:
             def _mode_rank(o: str) -> int:
@@ -287,18 +291,18 @@ def resolve(
                          r"|concerns? (?:about|with)|deal[- ]?breaker|prevent you)\b", q):
                 enabled = not enabled
             # "ARE YOU BASED IN BELGIUM AND OPEN TO HYBRID ..." is a residence
-            # claim joined by AND: he lives in Istanbul, so the whole answer is
+            # claim joined by AND: the applicant lives in Istanbul, so the whole answer is
             # No (Qargo got Yes, 2026-11-11). "based in X OR willing to
             # relocate" stays a willingness question.
             based = re.search(r"\b(?:based|located|living|residing|resident|reside|live)\s+(?:in|near|close to|around)\s+(?:the\s+)?([a-z]+)", q)
             # ...but "TD REQUIRES THAT YOU CONTINUE TO RESIDE IN CANADA for the
             # duration of the role -- please confirm" is a condition of the job
-            # he will meet by relocating, not a claim about today; it went out
+            # the applicant will meet by relocating, not a claim about today; it went out
             # "No, I will not be able to meet this requirement" (2026-11-19).
             requirement = re.search(r"\b(?:requires?|required|must|need to|continue to|for the duration|while (?:you are )?in (?:this|the) role"
                                     r"|please confirm|confirm that you understand)\b", q) \
                 and not re.search(r"\b(?:are|do) you (?:currently |presently |already )?(?:based|located|living|residing|live|reside)\b", q)
-            if based and not requirement and not re.search(r"\b(?:turkey|turkiye|istanbul)\b", based.group(1)) \
+            if based and not requirement and not person.names_own_place(based.group(1)) \
                     and not re.search(r"\bor\b[^?]{0,40}\b(?:relocat\w*|willing|open|move|able)\b", q):
                 enabled = False
             if options:
@@ -337,7 +341,7 @@ def resolve(
         # open to self-relocation / not within it and not open to it. The city
         # table above is Europe-only, so Washington DC matched nothing, and a
         # required question with a truthful row available was left to a model.
-        # The applicant lives in Istanbul and is willing to relocate.
+        # The applicant lives in one city and is willing to relocate.
         if options and residence_city:
             job_location = normalize_text(str(job.get("location") or ""))
             elsewhere = bool(job_location) and (
@@ -391,7 +395,7 @@ def resolve(
 
         # If the prompt only names a different country and we know the applicant
         # lives in Türkiye, that is also deterministically not a current commute.
-        if residence_country in {"turkey","turkiye"} and any(x in q for x in ("ireland","united kingdom"," uk ","germany","netherlands","france","spain","portugal","croatia","sweden")):
+        if person.home() and any(x in q and not person.home().named_in(x) for x in ("ireland","united kingdom"," uk ","germany","netherlands","france","spain","portugal","croatia","sweden")):
             if options:
                 choice = no_option(options)
                 if choice:

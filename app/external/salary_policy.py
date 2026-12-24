@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app import applicant
 from app.country_pay import annual_for as _annual_for
 from app.country_pay import convert as _convert
 from app.country_pay import country_of as _country_of
@@ -11,11 +12,9 @@ from app.country_pay import hourly_from_annual as _hourly_from_annual
 from app.country_pay import monthly_from_annual as _monthly_from_annual
 
 
-TURKEY_MARKERS = ("turkiye", "türkiye", "turkey", "istanbul", "izmir", "ankara")
 ANNUAL_MARKERS = ("annual", "annually", "yearly", "per year", "per annum", "/year", "/yr", "yıllık", "yillik")
 MONTHLY_MARKERS = ("monthly", "per month", "/month", "/mo", "aylık", "aylik")
 EUR_MARKERS = ("eur", "euro", "€")
-TRY_MARKERS = ("try", "tl", "₺", "turkish lira", "türk lirası", "turk lirasi")
 NON_EUR_CURRENCY_MARKERS = ("gbp", "£", "chf", "sek", "nok", "dkk", "pln", "czk", "huf", "ron")
 HOURLY_MARKERS = ("hourly", "per hour", "an hour", "/hour", "/hr", "saatlik")
 
@@ -28,9 +27,16 @@ _TABLE_COUNTRIES = frozenset({"united states", "canada"})
 def _norm(value: str) -> str:
     return re.sub(r"\s+", " ", str(value or "").casefold()).strip()
 
-def is_turkiye_location(location: str) -> bool:
-    text = _norm(location)
-    return any(marker in text for marker in TURKEY_MARKERS)
+def _monthly_market(currency: str) -> bool:
+    """Does an unnamed period mean a month where this currency is paid?"""
+    from .local_engine.ai.option_matching import _MONTHLY_NORM_CURRENCIES
+
+    return currency in _MONTHLY_NORM_CURRENCIES
+
+
+def is_home_location(location: str) -> bool:
+    home = applicant.home()
+    return bool(home) and (_country_of(location) == home.key or applicant.names_own_place(location))
 
 def salary_answer(
     question: str,
@@ -41,28 +47,33 @@ def salary_answer(
 ) -> str | None:
     """Return a numeric salary answer only when currency/period is safe.
 
-    Türkiye defaults to monthly TRY 95k. Outside Türkiye defaults to annual
-    EUR 45k. Explicit unsupported currencies are deliberately returned as None
+    A job in the applicant's own country is answered from ``salary_policy.home``
+    (its currency and usual period), any other from ``europe_default`` in EUR
+    or the shared pay table. Explicit unsupported currencies are deliberately returned as None
     so the normal question engine asks the user instead of sending a bad number.
     """
     cfg = dict(policy or {})
     q = _norm(question)
-    turkey = is_turkiye_location(location)
-
-    tr = dict(cfg.get("turkiye") or {})
+    own = dict(cfg.get("home") or cfg.get(applicant.home().key) or {})
     eu = dict(cfg.get("europe_default") or {})
-    tr_monthly = int(tr.get("monthly", 95000))
-    tr_annual = int(tr.get("annual", tr_monthly * 12))
-    eu_annual = int(eu.get("annual", 45000))
-    eu_monthly = int(eu.get("monthly", round(eu_annual / 12)))
+    default_annual = _annual_for("germany")[0]
+    eu_annual = int(eu.get("annual") or default_annual)
+    eu_monthly = int(eu.get("monthly") or round(eu_annual / 12))
 
-    if turkey:
-        # Do not put a TRY amount into an explicitly foreign-currency field.
-        if any(marker in q for marker in EUR_MARKERS + NON_EUR_CURRENCY_MARKERS):
+    if is_home_location(location):
+        table_annual, currency = _annual_for(applicant.home().key, role=title, location=location)
+        annual = int(own.get("annual") or int(own.get("monthly") or 0) * 12 or table_annual)
+        monthly = int(own.get("monthly") or round(annual / 12))
+        currency = str(own.get("currency") or currency).upper()
+        # Do not put the home amount into an explicitly foreign-currency field.
+        foreign = NON_EUR_CURRENCY_MARKERS if currency == "EUR" else EUR_MARKERS + NON_EUR_CURRENCY_MARKERS
+        if any(marker in q for marker in foreign if marker != currency.casefold()):
             return None
         if any(marker in q for marker in ANNUAL_MARKERS):
-            return str(tr_annual)
-        return str(tr_monthly)
+            return str(annual)
+        if any(marker in q for marker in MONTHLY_MARKERS):
+            return str(monthly)
+        return str(monthly if _monthly_market(currency) else annual)
 
     # North America is not Europe, and the flat European default cannot say so:
     # a New York role prefilled 38000 reads as dollars, and a USD question
@@ -85,7 +96,7 @@ def salary_answer(
             return str(_monthly_from_annual(annual, currency))
         return str(annual)
 
-    # Elsewhere outside Türkiye, EUR is our default. Do not silently treat
+    # Elsewhere abroad, EUR is our default. Do not silently treat
     # GBP/SEK etc. as EUR; let the existing 120-second manual answer path
     # handle those.
     if any(marker in q for marker in NON_EUR_CURRENCY_MARKERS):
@@ -119,17 +130,17 @@ def shortlist_profile_values(
     Europe defaults afterwards.
 
     Salary:
-      Türkiye: 95000 TRY/month; if form explicitly says annual -> 1140000.
-      Outside Türkiye: 45000 EUR/year; if form explicitly says monthly -> 3750.
+      At home: the ``home`` figure in its usual period.
+      Abroad: the EUR default per year; per month when the form says monthly.
       Explicit unsupported currency -> no salary override (manual review).
     """
     cfg = dict(policy or {})
-    turkey = is_turkiye_location(location)
+    permitted = applicant.no_permit_needed_at(location)
     salary = salary_answer(form_text, location, cfg)
 
     values: dict[str, Any] = {
-        "authorizedWork": bool(turkey),
-        "requireSponsorship": not bool(turkey),
+        "authorizedWork": permitted,
+        "requireSponsorship": not permitted,
     }
     if salary is not None:
         values["expectedSalary"] = str(salary)

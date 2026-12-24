@@ -5,6 +5,10 @@ The actual company and title personalise both uploaded files and pasted text.
 """
 from __future__ import annotations
 
+from app import applicant
+
+from app import settings
+
 import hashlib
 import json
 import re
@@ -14,11 +18,13 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 
-FILES = {
-    "cloud_devops": "Candidate_CL_Cloud_DevOps.docx",
-    "it_support": "Candidate_CL_IT_Support.docx",
-    "systems_infrastructure": "Candidate_CL_Systems_Infrastructure.docx",
-}
+def letter_files() -> dict[str, str]:
+    """Category -> the applicant's own letter file, from the settings."""
+    try:
+        section = settings.load(settings.ROOT / "external_config.json").get("local_fallback") or {}
+    except (OSError, ValueError):
+        section = {}
+    return {str(k): str(v) for k, v in dict(section.get("cover_letter_files") or {}).items() if v}
 
 
 def _clean(value: str) -> str:
@@ -70,13 +76,26 @@ def role_title(title: str) -> str:
     return _clean(text.strip(" -–—|,/"))
 
 
-#: Tools the applicant has really used; named back to the employer only when
-#: the advert asks for them too.
-_STACK = (
-    "Active Directory", "Microsoft 365", "Azure", "AWS", "Google Cloud", "VMware", "Proxmox",
-    "Terraform", "Ansible", "Linux", "Windows Server", "PowerShell", "Zabbix", "ELK",
-    "OpenSearch", "SharePoint", "Cloud-Init", "firewalls", "VPN", "backups",
-)
+#: How a letter writes the tools the profile records under a key.
+_TOOL_NAMES = {
+    "aws": "AWS", "gcp": "Google Cloud", "google_cloud": "Google Cloud", "vmware": "VMware", "vpn": "VPN",
+    "powershell": "PowerShell", "elk": "ELK", "opensearch": "OpenSearch", "sharepoint": "SharePoint",
+    "microsoft_365": "Microsoft 365", "cloud_init": "Cloud-Init", "backup_recovery": "backups", "dns": "DNS", "dhcp": "DHCP",
+    "firewalls": "firewalls", "networking": "", "help_desk": "", "monitoring": "",
+}
+
+
+def _stack() -> tuple[str, ...]:
+    """Tools the applicant has really used; named back to the employer only
+    when the advert asks for them too. ``facts.letter_tools`` replaces the
+    list read from ``skills_years``."""
+    listed = applicant.fact("letter_tools")
+    if isinstance(listed, list) and listed:
+        return tuple(str(name) for name in listed)
+    keys = [k for k, v in dict(applicant.profile().get("skills_years") or {}).items() if v]
+    return tuple(n for n in (_TOOL_NAMES.get(str(k), str(k).replace("_", " ").title()) for k in keys) if n)
+
+
 _STACK_RX = {
     "Google Cloud": r"\b(?:google cloud|gcp)\b", "ELK": r"\b(?:elk|elastic(?:search)?|kibana)\b",
     "firewalls": r"\bfirewall", "backups": r"\bbackup", "VPN": r"\bvpns?\b",
@@ -92,7 +111,7 @@ def _stack_sentence(description: str) -> str:
     """One sentence naming the advert's tools that the applicant also used."""
     text = str(description or "")
     found: list[tuple[int, str]] = []
-    for name in _STACK:
+    for name in _stack():
         match = re.search(_STACK_RX.get(name, rf"\b{re.escape(name)}\b"), text, re.I)
         if match:
             found.append((match.start(), name))
@@ -107,18 +126,14 @@ def _relocation_sentence(location: str) -> str:
     from .country_pay import country_of
 
     country = country_of(str(location or ""))
-    if country in {"turkiye", "turkey"}:
-        return "I am based in İstanbul and can start immediately."
-    if country:
-        shown = _COUNTRY_NAMES.get(country, country.title())
-        return (
-            f"I am ready to relocate to {shown} and can start immediately; "
-            "I would need employer support for the work permit."
-        )
-    return (
-        "I am ready to relocate and can start immediately; "
-        "I would need employer support for the work permit."
-    )
+    start = applicant.start_phrase()
+    if country and country == applicant.home().key:
+        return f"I am based in {applicant.city_spellings()[-1] if applicant.city() else applicant.home().name} and {start}."
+    permit = "" if not applicant.needs_sponsorship(country) else "; I would need employer support for the work permit"
+    if applicant.preference("willing_to_relocate", True) is False:
+        return f"I {start}{permit}."
+    shown = f" to {_COUNTRY_NAMES.get(country, country.title())}" if country else ""
+    return f"I am ready to relocate{shown} and {start}{permit}."
 
 
 def _opening(company: str, role: str) -> str:
@@ -148,8 +163,8 @@ def compose_letter(*, company: str, title: str, template: str, description: str 
     # "open to relocation within Europe" (2026-12-12).
     from .country_pay import country_of
     country = country_of(str(location or ""))
-    if country in {"turkiye", "turkey"}:
-        template = template.replace("İstanbul and open to relocation within Europe.", "İstanbul.")
+    if country and country == applicant.home().key:
+        template = template.replace(" and open to relocation within Europe.", ".")
         template = template.replace(" I would require the appropriate work authorization and employer sponsorship where applicable.", "")
     elif country:
         template = template.replace(
@@ -198,7 +213,7 @@ def prepare_letter(*, root: Path, company: str, title: str, description: str, te
 
     if template_path is None:
         template_path = CoverLetterSelector(
-            search_paths=[root / "assets" / "cover_letters"], files=FILES,
+            search_paths=[root / "assets" / "cover_letters"], files=letter_files(),
         ).choose(title=title, description=description).path
     template = extract_docx_text(template_path) if template_path else ""
     text = compose_letter(company=company, title=title, template=template, description=description, location=location)
@@ -207,7 +222,7 @@ def prepare_letter(*, root: Path, company: str, title: str, description: str, te
     digest = hashlib.sha256(json.dumps([company, title, description, text], ensure_ascii=False).encode()).hexdigest()[:20]
     folder = root / "data" / "job_cover_letters" / digest
     folder.mkdir(parents=True, exist_ok=True)
-    stem = "Candidate_Cover_Letter"
+    stem = f"{applicant.file_stem()}_Cover_Letter"
     result = JobLetter(text, folder / (stem + '.txt'), folder / (stem + '.docx'), folder / (stem + '.pdf'))
     if not result.docx.exists():
         _write_docx(text, result.docx)

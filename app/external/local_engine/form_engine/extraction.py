@@ -1612,7 +1612,7 @@ class FieldExtractionMixin(FormEngineConstants):
 
         If a separate Last Name/Surname field exists and there is no explicit
         First Name field, a preceding generic Name/Full Name control is almost
-        certainly the given-name field.  This prevents ``Yigit Tuncay`` from
+        certainly the given-name field.  This prevents ``Zoe Sample`` from
         being written into ``Name*`` beside a separate ``Last name*``.
         """
         if not fields:
@@ -1855,12 +1855,12 @@ class FieldExtractionMixin(FormEngineConstants):
                   "nome e cognome", "nombre y apellido",
                   # Meco (awsm): "Volledige naam (Voornaam + Achternaam)" is
                   # one box; read as "Last Name" it got the surname alone and
-                  # the run looped on a value the site kept as "Yigit".
+                  # the run looped on a value the site kept as "Zoe".
                   "volledige naam", "voornaam achternaam", "vollstandiger name",
                   "vollständiger name", "nom complet", "prenom nom", "nombre completo",
                   "nome completo", "ad soyad"), "Full Name"),
                 # The Dutch surname particle ("van", "de") is not the surname:
-                # Dunea's name="last_name_prefix" (Tussenvoegsel) got "Tuncay".
+                # Dunea's name="last_name_prefix" (Tussenvoegsel) got "Sample".
                 (("tussenvoegsel", "voorvoegsel", "last name prefix", "lastname prefix",
                   "name prefix", "middle name", "middlename"), "Middle Name"),
                 (("firstname", "first name", "givenname", "given name", "forename", "fore name", "fname",

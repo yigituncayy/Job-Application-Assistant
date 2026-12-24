@@ -1,6 +1,8 @@
 """Deterministic employment answers. None declines an answer; UNHANDLED delegates to the next policy."""
 from __future__ import annotations
 
+from app import applicant as person
+
 import re
 from .intent_history import (
     _worked_for_company,
@@ -100,7 +102,7 @@ def resolve(
         # "Have you lived outside Canada ... If yes, details of countr(y)ies and
         # dates" got N/A under a Yes (Thales, 2026-12-18).
         return {"status": "planned", "intent": intent, "action": "fill_text",
-                "value": "Türkiye (Istanbul) - resident since birth, up to the present", "confidence": 0.97,
+                "value": str(person.fact("residence_history") or f"{person.home().name} ({person.city()}) - up to the present"), "confidence": 0.97,
                 "grounding_keys": ["citizenship"], "short_reason": "country of residence from the record"}
 
     if intent == "FORMER_EMPLOYEE_DETAIL":
@@ -231,7 +233,7 @@ def resolve(
 
     # The applicant's own sentence (profile facts.reason_for_leaving): every
     # employment card says the same thing, and the model's version told a
-    # Canadian employer he had "completed his Bachelor's degree".
+    # Canadian employer the applicant had "completed their Bachelor's degree".
     if intent == "WORK_HISTORY_REASON_LEAVING":
         reason = str(_fact(facts, applicant, "reason_for_leaving") or "").strip()
         if not reason:

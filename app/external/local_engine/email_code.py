@@ -49,7 +49,7 @@ MAILBOXES = ("INBOX", '"[Gmail]/Spam"')
 #:
 #: This read INBOX and a folder spelled "[Gmail]/Spam". Gmail sorts mail into
 #: Promotions/Social, a filter can archive it or label it past the inbox, and
-#: the applicant's Gmail is Turkish, where All Mail is "[Gmail]/Tüm Postalar" --
+#: a Gmail box may be Turkish, where All Mail is "[Gmail]/Tüm Postalar" --
 #: none of which INBOX covers. All Mail holds every message except Spam and
 #: Trash, so the two together are the whole mailbox. Folders are read from the
 #: server's own special-use flags rather than named here, because their names
@@ -713,7 +713,7 @@ def fetch_access_code(
 ) -> tuple[str, str]:
     """(user name, access code) from a Taleo "Registration Confirmation" mail.
 
-    NATO's Taleo registration mails "User Name: yigit.tuncay / Access Code:
+    NATO's Taleo registration mails "User Name: zoe.sample / Access Code:
     qSm/FUO8=QE" and no link: the code is the first password of the account
     and the login page then asks for a new one (2026-11-10).
     """

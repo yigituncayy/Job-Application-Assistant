@@ -28,7 +28,7 @@ _FREE_MOVEMENT_CLAIMS: tuple[str, ...] = (
     # Named permits the applicant does not hold. The Austrian list offered
     # "RWR card / RWR + / EU Blue card / Student work permit / Job seeker
     # Visa" beside the EU-citizen row: every one of them is a claim to hold a
-    # document he has never been issued.
+    # document the applicant has never been issued.
     "blue card", "blaue karte", "rwr", "red white red", "rot weiss rot",
     "student work permit", "student permit", "student visa",
     "job seeker visa", "jobseeker visa", "work permit available",
@@ -118,7 +118,7 @@ def _claims_free_movement(option: str) -> bool:
     if "non eu" in probe or "non eea" in probe or "third country" in probe:
         return False
     # "Citizen of a country OUTSIDE the EU/EEA and Switzerland" (apotea,
-    # Swedish+English row) names the EU as what he is not (2026-12-11).
+    # Swedish+English row) names the EU as what the applicant is not (2026-12-11).
     if re.search(r"\b(?:outside|utanfor|ausserhalb|auserhalb|hors|fuera|buiten|al di fuori|poza|disinda)\b(?: (?:of|de|del|van|the|der|des|la))* (?:the )?(?:eu|eea|ees|ewr|ue|eer|europe\w*|european)", probe):
         return False
     tokens = probe.split()
@@ -389,7 +389,7 @@ def is_affirmative_answer(value: str) -> bool:
 def answer_claims_unheld_citizenship(
     label: str, context: str, value: str, *, citizenship: str,
 ) -> bool:
-    """Would writing this answer here claim a citizenship he does not hold?
+    """Would writing this answer here claim a citizenship the applicant does not hold?
 
     The last gate before a browser control, so it is deliberately blind to
     intent, provider and confidence: the Yes is read against the sentence it
@@ -411,7 +411,7 @@ def answer_claims_unheld_citizenship(
     if not is_affirmative_answer(value):
         return False
     # "Are you a third-country national (out of European Union)?" -> Yes says
-    # he is NOT an EU citizen; the EU named in it is what he lacks (Luxair).
+    # the applicant is NOT an EU citizen; the EU named in it is what the applicant lacks (Luxair).
     if re.search(
         r"\b(?:third country|third state|non eu|non eea|non european|out of (?:the )?(?:eu|eea|europe\w*)"
         r"|outside (?:of )?(?:the )?(?:eu|eea|europe\w*))\b",
@@ -506,7 +506,7 @@ _WORK_AUTH_PHRASES: tuple[str, ...] = (
     # A live French Workday page asked "Etes-vous legalement autorise a
     # travailler dans ce pays ?" and none of the phrases above matched, so the
     # lexicon answered it from the word "pays" and it became a country
-    # question. The applicant declared himself authorised to work in France.
+    # question. The applicant declared themselves authorised to work in France.
     "autorise a travailler", "autorisee a travailler", "legalement autorise",
     "droit de travailler", "permis de travail", "habilite a travailler",
     "autorizado a trabajar", "autorizada a trabajar", "autorizacion para trabajar",
@@ -554,7 +554,7 @@ def _asks_whether_a_permit_is_needed(text: str) -> bool:
 #: applicant already holds the right to work, and Yes claims it. The sentence
 #: names the sponsorship noun (often a need verb too: "without requiring visa
 #: sponsorship"), so the sponsorship rule owned it and wrote that rule's Yes --
-#: Kyndryl and Moneris (Canada) forms said he needs no sponsorship.
+#: Kyndryl and Moneris (Canada) forms said the applicant needs no sponsorship.
 _WITHOUT_PERMIT_RX = re.compile(
     r"\b(?:without|with no|not requiring|no need (?:for|of))(?: \w+){0,4}? "
     r"(?:sponsor\w*|visa|work permit|immigration)\b"
@@ -951,7 +951,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "SALARY_CURRENCY"
     if has("frequency salary expectation", "salary expectation frequency", "salary frequency", "pay frequency"):
         return "SALARY_FREQUENCY"
-    # Benefits he RECEIVES are part of a current job's pay (Three Ireland:
+    # Benefits the applicant RECEIVES are part of a current job's pay (Three Ireland:
     # "beyond my standard compensation" went out for someone without a job).
     if re.search(r"\b(?:what|which|list|state|confirm|specify)\b.{0,30}\b(?:benefits|bonus\w*)\b.{0,20}\b(?:do you (?:currently )?(?:receive|get)|currently)\b"
                  r"|\b(?:list|state|confirm|specify)\b.{0,30}\b(?:benefits|bonus\w*)\W*$"

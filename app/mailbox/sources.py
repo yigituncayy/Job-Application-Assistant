@@ -291,7 +291,7 @@ def _ascii(text: str) -> str:
 
 
 def _addressee(company: str, mail: MailMessage) -> bool:
-    """The applicant's own name opens many subjects ("Yigit - Application
+    """The applicant's own name opens many subjects ("Zoe - Application
     Next Steps"); it is never the employer."""
     name, address = parseaddr(mail.to or "")
     tokens = _ascii(name).split() + [_ascii(address.partition("@")[0])]
@@ -380,7 +380,7 @@ def company_and_role(mail: MailMessage) -> tuple[str, str]:
             if match and match.group(1).casefold() not in ("www", "wd3", "impl"):
                 company = match.group(1).replace("-", " ").title()
                 break
-    # "Thank you for your interest in Long View, Yigit!" -- the greeting is
+    # "Thank you for your interest in Long View, Zoe!" -- the greeting is
     # not part of the name.
     company = re.sub(r",\s*\w{2,14}$", "", company)
     if role.casefold() in ("a position", "the position", "position", "a role", "the role"):

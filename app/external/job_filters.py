@@ -6,11 +6,13 @@ local apply path (open-tab mode, where no card was read first).
 
 from __future__ import annotations
 
+from app import applicant
+
 import re
 from typing import Any
 
 #: Default when external_config.json names no list. A senior role asks for
-#: years the applicant does not have; an internship is not what he looks for.
+#: years many applicants do not have; an internship is another kind of search.
 DEFAULT_SKIP_TITLE_WORDS: tuple[str, ...] = ("senior", "intern")
 
 #: Spellings of the same level, matched as whole words: "intern" must not
@@ -27,7 +29,7 @@ _WORD_FORMS: dict[str, str] = {
 #: Wet Utilities" (Dubai) and a run of security roles were applied to because
 #: no skip word caught them (user, 2026-11-17: "just relevant ones stay").
 #: A title passes only if it names systems / network / infrastructure / IT
-#: support / cloud-DevOps work, in any of the languages his searches return.
+#: support / cloud-DevOps work, in any of the languages their searches return.
 #: `local_fallback.required_title_words` (regex fragments) replaces this list;
 #: an empty list turns the check off.
 DEFAULT_REQUIRED_TITLE_WORDS: tuple[str, ...] = (
@@ -89,7 +91,8 @@ def blocked_title_word(title: str, config: dict[str, Any] | None) -> str:
     if section.get("skip_support_roles") and support_desk_role(text):
         return "support desk role"
     required = section.get("required_title_words")
-    needed = DEFAULT_REQUIRED_TITLE_WORDS if required is None else tuple(required or ())
+    needed = tuple(required or ()) if required is not None else (
+        DEFAULT_REQUIRED_TITLE_WORDS if applicant.works_in_it() else ())
     if needed and not re.search(
         r"(?<![\w])(?:" + "|".join(str(w) for w in needed if str(w).strip()) + r")(?![\w])", text, re.I
     ):

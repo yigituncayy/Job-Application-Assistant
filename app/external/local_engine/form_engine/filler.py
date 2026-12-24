@@ -6,6 +6,8 @@ validation recovery, and evidence recording live in separate helper modules.
 
 from __future__ import annotations
 
+from app import applicant
+
 import time
 
 from .... import obs
@@ -323,7 +325,7 @@ class FormFillMixin(FormEngineConstants):
                     dials = [f for f in fields if f.kind in {"select", "combobox"}
                              and self._is_phone_dial_field_runtime(f)]
                     try:
-                        dial_ok = bool(dials) and all(self._dial_control_shows_turkey(d) for d in dials)
+                        dial_ok = bool(dials) and all(self._dial_control_shows_home(d) for d in dials)
                     except Exception as _obs_exc:  # noqa: BLE001
                         obs.swallowed(_obs_exc, "fill_visible_form.dial_shows")
                         dial_ok = False
@@ -331,7 +333,7 @@ class FormFillMixin(FormEngineConstants):
                         self._phone_country_ready = False
                         try:
                             if self._ensure_phone_country_selector():
-                                print("      [PHONE-DIAL] widget sıfırlanmıştı; +90 yeniden seçildi")
+                                print(f"      [PHONE-DIAL] widget sıfırlanmıştı; {applicant.dial_code()} yeniden seçildi")
                                 # PICKING THE COUNTRY CAN REWRITE THE NUMBER.
                                 # Yourfirm put "+905301234566" in its digits-only
                                 # box when +90 was chosen; the site refused it
@@ -342,9 +344,9 @@ class FormFillMixin(FormEngineConstants):
                                         box = self._scope.locator(f'[data-eaa-field="{tel.key}"]').first
                                         shown = str(box.input_value() or "")
                                         digits = re.sub(r"\D", "", shown)
-                                        if shown.strip().startswith("+90") and len(digits) == 12:
-                                            box.fill(digits[2:])
-                                            print(f"      [PHONE-DIAL] {tel.label[:40]}: +90 kutudan çıkarıldı (ülke kodu ayrı)")
+                                        if shown.strip().startswith("+") and applicant.is_international(digits):
+                                            box.fill(digits[len(applicant.dial()):])
+                                            print(f"      [PHONE-DIAL] {tel.label[:40]}: {applicant.dial_code()} kutudan çıkarıldı (ülke kodu ayrı)")
                                     except Exception as _obs_exc:  # noqa: BLE001
                                         obs.swallowed(_obs_exc, "fill_visible_form.dial_number_strip")
                             # Re-read either way: choosing a country can clear
@@ -482,12 +484,12 @@ class FormFillMixin(FormEngineConstants):
             # prevents title/honorific controls from selecting Doctor/Mr/Ms from
             # model priors when the profile has no explicit value.
             semantic = self._semantic_profile_kind(field)
-            # A fax or pager number he does not have is left empty: Dayforce
+            # A fax or pager number the applicant does not have is left empty: Dayforce
             # (Buckland) got "No pager" in Pager and refused the character.
             no_device = (
                 not field.required
                 and re.fullmatch(r"(?i)\s*(fax|fax number|pager|pager number|telefax|faks"
-                                 # Name parts he does not have: "Suffix" asked four models (UltiPro, 2026-12-20).
+                                 # Name parts the applicant does not have: "Suffix" asked four models (UltiPro, 2026-12-20).
                                  r"|(?:name )?suffix|generational suffix|maiden name|former (?:last )?name|previous (?:last )?name)\s*\*?\s*", str(field.label or ""))
             )
             if no_device or (
@@ -498,7 +500,7 @@ class FormFillMixin(FormEngineConstants):
                 ignored_optional.add(field.fingerprint)
                 self._deferred_operations.add(self._operation_key(field))
                 # Left blank means blank: a value someone else put there
-                # (the site's CV parser) is not his.
+                # (the site's CV parser) is not their.
                 if semantic == "middle_name" and str(field.value or "").strip():
                     try:
                         self._scope.locator(f'[data-eaa-field="{field.key}"]').first.fill("", timeout=3_000)
@@ -543,7 +545,7 @@ class FormFillMixin(FormEngineConstants):
                 # once. Only the control's own state may close this question.
                 repairable = (
                     self._is_phone_dial_field_runtime(field)
-                    and not self._dial_control_shows_turkey(field)
+                    and not self._dial_control_shows_home(field)
                     and phone_dial_attempts.get(field.fingerprint, 0) < 3
                 )
                 if not repairable:
@@ -559,7 +561,7 @@ class FormFillMixin(FormEngineConstants):
             # FAST/HEAVY AI calls.
             if self._is_phone_dial_field_runtime(field):
                 phone_dial_attempts[field.fingerprint] = phone_dial_attempts.get(field.fingerprint, 0) + 1
-                dial_choice = self._turkey_dial_option(field.options)
+                dial_choice = self._home_dial_option(field.options)
                 # A LIST WITHOUT +90 CANNOT BE ANSWERED WITH IT. ICT Solutions'
                 # optional code list holds 54 codes and no Türkiye; the number
                 # box already carries +90..., and asking the list again was a
@@ -567,9 +569,9 @@ class FormFillMixin(FormEngineConstants):
                 listed = [str(o or "") for o in (field.options or []) if str(o or "").strip()]
                 if (
                     len(listed) >= 10 and dial_choice is None
-                    and not any(re.search(r"t[uü]rk|turquie|turquia|\btr\b", o, re.I) for o in listed)
+                    and not any(applicant.phone_country().is_row(o, o) for o in listed)
                 ):
-                    print(f"      [PHONE-DIAL] listede +90 yok ({len(listed)} kod); numara kutusu +90 taşıyor, liste bırakıldı")
+                    print(f"      [PHONE-DIAL] listede {applicant.dial_code()} yok ({len(listed)} kod); numara kutusu {applicant.dial_code()} taşıyor, liste bırakıldı")
                     ignored_optional.add(field.fingerprint)
                     self._mark_deliberate_blank(field)
                     continue
@@ -585,7 +587,7 @@ class FormFillMixin(FormEngineConstants):
                 # empty, and the run ended with "Telefon ülke/alan kodu
                 # seçilemedi" as the only failure on a complete application.
                 # Real keystrokes go where the focus is.
-                if not self._dial_control_shows_turkey(field):
+                if not self._dial_control_shows_home(field):
                     handled = self._open_dial_and_type(field)
                 try:
                     if handled:
@@ -601,7 +603,7 @@ class FormFillMixin(FormEngineConstants):
                     # wait for extracted options or AI: feed the semantic target
                     # into the general option-resolution pipeline, which types
                     # 90 first, then +90/Turkey/Türkiye before any scrolling.
-                    direct_dial = dial_choice or "Turkey +90"
+                    direct_dial = dial_choice or applicant.dial_row()
                     try:
                         self.scroll_to_field(field.key)
                         self.fill_field(field, direct_dial)
@@ -617,9 +619,9 @@ class FormFillMixin(FormEngineConstants):
                         print(f"      ! phone dial direct select skipped: {type(exc).__name__}: {exc}")
                         if "dom" in normalize_text(str(exc)) or "kaybol" in normalize_text(str(exc)):
                             self._invalidate_dom_generation("phone-country selector rerendered")
-                            handled = self._any_verified_turkey_phone_country()
+                            handled = self._any_verified_home_phone_country()
                 if handled:
-                    accepted_dial = dial_choice or "Turkey +90"
+                    accepted_dial = dial_choice or applicant.dial_row()
                     print(f"      ✓ Phone dial country: {accepted_dial}")
                     self._record_successful_operation(field, accepted_dial, defer_guard=True)
                     # Rescan immediately. The hidden native select / custom
@@ -861,7 +863,7 @@ class FormFillMixin(FormEngineConstants):
             clock.mark("write")
             # A SLOW TEXT WRITE ASKS WHETHER THE TAB IS STILL THE SELECTED ONE.
             # It is selected once per step; another tab brought forward after
-            # that leaves about a frame a second, and UpCloud's "Yigit" took
+            # that leaves about a frame a second, and UpCloud's "Zoe" took
             # 3.4 s, its cover letter timed out twice (2026-12-12).
             if field.kind != "file" and time.monotonic() - write_started > 2.5:
                 from app.browser import ensure_drawn

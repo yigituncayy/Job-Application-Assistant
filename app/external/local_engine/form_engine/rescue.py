@@ -5,6 +5,8 @@ unchanged; only their address is new.
 """
 
 from __future__ import annotations
+
+from app import applicant
 from ..probe.vendor_frames import app_frames
 
 from .... import obs
@@ -101,7 +103,7 @@ class FieldRescueMixin(FormEngineConstants):
         full = str(personal.get("full_name") or "").strip() or " ".join(x for x in (first, last) if x)
         email = str(personal.get("email") or "").strip()
         phone = re.sub(r"\D+", "", str(personal.get("phone") or ""))
-        phone_cc = re.sub(r"\D+", "", str(personal.get("phone_country_code") or "+90")) or "90"
+        phone_cc = re.sub(r"\D+", "", str(personal.get("phone_country_code") or applicant.dial()))
         city = str(personal.get("city") or personal.get("state") or "").strip()
         values = {
             "first_name": first,
@@ -154,6 +156,7 @@ class FieldRescueMixin(FormEngineConstants):
                   const applicationRoot=document.querySelector('[data-eaa-application-root="1"]')||document;
                   const excludedRegion=el=>{
                     if(el.closest?.('footer,[role="contentinfo"]')) return true;
+                    if(window.__EAA?.friendForm?.(el)) return true;
                     // Job-page widgets (ABB/Phenom "Email this job to", "Create
                     // job alert", save-job, chatbot) are not the application.
                     if(/save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|refer[-_ ]?a[-_ ]?friend|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert/i
@@ -344,7 +347,7 @@ class FieldRescueMixin(FormEngineConstants):
                     // and then answered again a moment later. Every contact
                     // field was written twice, and each write paid for its own
                     // full rescan: "[CONTACT-RESCUE] first_name ... /
-                    // [PROFILE-FIRST] first_name: Yigit" back to back, four
+                    // [PROFILE-FIRST] first_name: Zoe" back to back, four
                     // times over, before the first real question was reached.
                     if(cursorNode && (el===cursorNode
                        || el.contains?.(cursorNode)
@@ -372,7 +375,7 @@ class FieldRescueMixin(FormEngineConstants):
                     else if(type==='tel' || ac.startsWith('tel') || (!explicitNonPhone && /\b(phone|phone number|telephone|mobile|telefon|numer telefonu|gsm)\b/.test(hint))) semantic='phone';
                     // ONE BOX FOR BOTH IS THE FULL NAME. Ashby's "First and Last
                     // name." matched "last name" here and this rescue wrote
-                    // "Tuncay" over the full name after every field.
+                    // "Sample" over the full name after every field.
                     else if(/\b(full ?name|first (and|&|\/) last name|first name (and|&|\/) (last name|surname)|name (and|&|\/) surname|vor(?:name)?-? ?(?:und|&) ?nachname|nome e cognome|nombre y apellidos?|volledige naam|voornaam (?:\+|en|&) ?achternaam|vollst(?:a|ä)ndiger name|nom complet|nombre completo|nome completo|ad soyad)\b/.test(hint)) semantic='full_name';
                     else if(ac==='given-name' || /\b(first name|given name|forenames?|firstname|givenname|imie|imię|vorname|voornaam|prenom)\b/.test(hint)) semantic='first_name';
                     else if(ac==='family-name' || /\b(last name|surname|family name|lastname|familyname|nazwisko|nachname|achternaam|cognome|apellido)\b/.test(hint)) semantic='last_name';
@@ -423,8 +426,8 @@ class FieldRescueMixin(FormEngineConstants):
                     // record: a prefill that does not contain the profile's
                     // own value is replaced.
                     const own=norm(profile[semantic]||'');
-                    // A name keeps its letters: norm() folds "Yiğit" into the
-                    // profile's "Yigit", and a parser's ğ (or "Yigit Tuncay"
+                    // A name keeps its letters: norm() folds "Zoë" into the
+                    // profile's "Zoe", and a parser's ğ (or "Zoe Sample"
                     // in First name) passed as correct. Case may differ.
                     const exactName=v=>clean(v).toLowerCase()===clean(profile[semantic]||'').toLowerCase();
                     const wrongPrefill = Boolean(value) && Boolean(own)
@@ -531,7 +534,7 @@ class FieldRescueMixin(FormEngineConstants):
                         "xpath=ancestor::*[contains(@class,'PhoneInput')][1]//select[contains(@class,'PhoneInputCountrySelect') or @name='phoneCountry' or contains(@class,'rrui__select__native')]"
                     ).first
                     if country.count():
-                        country.select_option("TR", timeout=3_000)
+                        country.select_option(applicant.phone_country().iso2, timeout=3_000)
                         self.page.wait_for_timeout(300)
                     loc.click(timeout=1200)
                     loc.press("End")
@@ -546,23 +549,23 @@ class FieldRescueMixin(FormEngineConstants):
                 current = str(loc.input_value(timeout=500) or "").strip()
                 current_digits = re.sub(r"\D+", "", current)
                 accepted = bool(current)
-                if semantic == "phone" and current.startswith("+") and not current_digits.startswith("90"):
+                if semantic == "phone" and current.startswith("+") and applicant.dial() and not applicant.starts_with_dial(current_digits):
                     # HIS DIGITS UNDER ANOTHER COUNTRY ARE NOBODY'S NUMBER. ADP's
                     # Home Phone kept its Canada flag: "+1 530 123 4567" (IT
                     # Support Co-op, 2026-12-21). The widget takes the dial from
                     # a typed "+90"; if it still will not, the box is emptied.
                     local = re.sub(r"\D", "", str(value or ""))
-                    local = local[2:] if local.startswith("90") and len(local) > 10 else local.lstrip("0")
+                    local = applicant.strip_dial(local)
                     try:
                         loc.fill("", timeout=1200)
-                        loc.press_sequentially(f"+90{local}", delay=25)
+                        loc.press_sequentially(f"{applicant.dial_code()}{local}", delay=25)
                         loc.press("Tab", timeout=500)
                         self.page.wait_for_timeout(200)
                         current = str(loc.input_value(timeout=500) or "").strip()
                         current_digits = re.sub(r"\D+", "", current)
                     except Exception as _obs_exc:  # noqa: BLE001
                         obs.swallowed(_obs_exc, "_rescue_core_contact_fields.foreign_dial")
-                    if current.startswith("+") and not current_digits.startswith("90"):
+                    if current.startswith("+") and applicant.dial() and not applicant.starts_with_dial(current_digits):
                         try:
                             loc.fill("", timeout=1200)
                         except Exception as _obs_exc:  # noqa: BLE001
@@ -660,6 +663,7 @@ class FieldRescueMixin(FormEngineConstants):
                   const applicationRoot=document.querySelector('[data-eaa-application-root="1"]')||document;
                   const excludedRegion=el=>{
                     if(el.closest?.('footer,[role="contentinfo"]')) return true;
+                    if(window.__EAA?.friendForm?.(el)) return true;
                     // Job-page widgets (ABB/Phenom "Email this job to", "Create
                     // job alert", save-job, chatbot) are not the application.
                     if(/save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|refer[-_ ]?a[-_ ]?friend|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert/i
@@ -828,7 +832,7 @@ class FieldRescueMixin(FormEngineConstants):
                     // and then answered again a moment later. Every contact
                     // field was written twice, and each write paid for its own
                     // full rescan: "[CONTACT-RESCUE] first_name ... /
-                    // [PROFILE-FIRST] first_name: Yigit" back to back, four
+                    // [PROFILE-FIRST] first_name: Zoe" back to back, four
                     // times over, before the first real question was reached.
                     if(cursorNode && (el===cursorNode
                        || el.contains?.(cursorNode)
@@ -952,7 +956,7 @@ class FieldRescueMixin(FormEngineConstants):
             "email": str(personal.get("email") or "").strip(),
             "phone": str(personal.get("phone") or "").strip(),
         }
-        phone_cc = re.sub(r"\D+", "", str(personal.get("phone_country_code") or "+90")) or "90"
+        phone_cc = re.sub(r"\D+", "", str(personal.get("phone_country_code") or applicant.dial()))
         phone_digits = re.sub(r"\D+", "", values["phone"])
         if not any(values.values()):
             return 0

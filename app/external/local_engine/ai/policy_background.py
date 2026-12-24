@@ -1,10 +1,11 @@
 """Deterministic background answers. None declines an answer; UNHANDLED delegates to the next policy."""
 from __future__ import annotations
 
+from app import applicant as person
+
 import re
 from .option_matching import (
     _LANGUAGE_LEVEL_ALIASES,
-    MIN_REPORTED_EXPERIENCE_YEARS,
     _fact,
     _match_any,
     language_key,
@@ -18,6 +19,15 @@ from .semantic_base import (
     normalize_text,
 )
 from .policy_support import UNHANDLED
+
+
+
+def _related_fields(field: str) -> tuple[str, ...]:
+    """What a list may call the recorded field of study when it lacks the name."""
+    if re.search(r"\b(?:comput\w*|informati\w*|software|information technology|bilgisayar\w*)\b", normalize_text(field)):
+        return ("Computer Engineering", "Computer Science", "Information Technology", "Engineering",
+                "Bilgisayar Mühendisliği", "Bilgisayar Bilimleri")
+    return ("Engineering",) if re.search(r"\b(?:engineer\w*|muhendis\w*)\b", normalize_text(field)) else ()
 
 
 def resolve(
@@ -43,14 +53,10 @@ def resolve(
     if intent == "ROLE_BACKGROUND_SUMMARY":
         return {
             "status":"planned", "intent":intent, "action":"fill_text",
-            "value":(
-                "IT infrastructure and support professional with hands-on experience in "
-                "Windows and Linux systems, Active Directory, Microsoft 365, networking, "
-                "virtualization, monitoring, automation, and end-user support."
-            ),
+            "value": person.summary_line(),
             "confidence":0.98,
             "grounding_keys":["work_experience", "skills_years"],
-            "short_reason":"concise summary of documented infrastructure and support experience",
+            "short_reason":"concise summary of documented experience",
         }
 
     workspace_answers = {
@@ -108,7 +114,7 @@ def resolve(
             candidates=("Doctorate","Doctoral degree","PhD","Promotion","Doktor")
         elif any(x in blob for x in ("master", "msc", "m sc")):
             candidates=("Master's degree","Masters degree","Master","MSc","Diplom (Universität)")
-        elif any(x in blob for x in ("bachelor", "bsc", "b sc", "computer engineering")):
+        elif any(x in blob for x in ("bachelor", "bsc", "b sc")):
             candidates=("Bachelor's degree","Bachelors degree","Bachelor of Science","Bachelor","B.Sc.","BSc","University degree","College degree",
                         # German scales name the level, not the degree.
                         "Hochschulabschluss","Universitätsabschluss")
@@ -137,22 +143,22 @@ def resolve(
         row = education[0] if education else {}
         if intent == "EDUCATION_SCHOOL":
             value = str(row.get("school") or "").strip()
-            # A Turkish list names it "Anadolu Üniversitesi" (Anadolu Hayat).
-            turkish = re.sub(r"(?i)^(.+?)\s+university$", r"\1 Üniversitesi", value) if value else ""
-            candidates = tuple(x for x in (value, turkish if turkish != value else "") if x)
+            # A list in the school's own country may write "... Üniversitesi" /
+            # "Universität ..." for the "... University" on record.
+            stem = re.match(r"(?i)^(.+?)\s+university$", value)
+            native = [f"{stem.group(1)} {word}" for word in ("Üniversitesi", "Universität", "Universiteit", "Université", "Universidad")] if stem else []
+            candidates = tuple(x for x in (value, str(row.get("school_native") or ""), *native) if x)
             grounding = "education.0.school"
         elif intent == "EDUCATION_DEGREE_NAME":
             value = str(row.get("major") or row.get("field") or row.get("degree") or "").strip()
             candidates = tuple(x for x in (
-                value, row.get("degree"), "Computer Engineering",
-                "Computer Science", "Information Technology", "Engineering",
+                value, row.get("degree"), *_related_fields(value),
             ) if x)
             grounding = "education.0.major"
         else:
             value = str(row.get("major") or row.get("field") or "").strip()
             candidates = tuple(x for x in (
-                value, "Computer Engineering", "Computer Science", "Information Technology", "Engineering",
-                "Bilgisayar Mühendisliği", "Bilgisayar Bilimleri",
+                value, *_related_fields(value),
             ) if x)
             grounding = "education.0.major"
         if not value:
@@ -182,7 +188,7 @@ def resolve(
             if choice:
                 return {"status":"planned","intent":intent,"action":"select_option","value":choice,
                         "confidence":0.995,"grounding_keys":[grounding],"short_reason":"documented education profile fact"}
-            # A short list without his school offers its own escape: the name
+            # A short list without their school offers its own escape: the name
             # goes into the "If other, enter ..." box under it (SuccessFactors
             # lists only "Other (Provide Name in Next Field)" for Türkiye).
             if len(options) <= 10:
@@ -207,9 +213,8 @@ def resolve(
             r"|\bwelche sprachen\b|\bquelles langues\b|\bqu[eé] idiomas\b|\bhangi diller", normalize_text(question or ""))
         if asks_list and not options:
             parts = []
-            for key, shown in (("turkish", "Turkish"), ("english", "English"), ("german", "German"), ("french", "French"),
-                               ("spanish", "Spanish"), ("italian", "Italian"), ("dutch", "Dutch"), ("russian", "Russian"),
-                               ("arabic", "Arabic"), ("portuguese", "Portuguese"), ("polish", "Polish")):
+            for item in person.languages():
+                key, shown = item.name.casefold(), item.name
                 lvl = str(_fact(facts, applicant, f"{key}_level") or "").strip()
                 cefr = str(_fact(facts, applicant, f"{key}_cefr") or "").strip()
                 if normalize_text(lvl) in {"", "none", "no"} and not cefr:
@@ -312,12 +317,12 @@ def resolve(
         # The applicant asked for experience questions to start from three
         # years, so the floor is applied to the REPORTED figure and to the
         # threshold comparison alike, keeping both consistent.
-        years = max(years, MIN_REPORTED_EXPERIENCE_YEARS)
+        years = max(years, person.minimum_reported_years())
         # ANOTHER TRADE IS NOT HIS THREE YEARS. CBRE's "How many years ... in a
         # reception, concierge, workplace experience ... environment?" went out
         # as "3-4 years" right after "No" to having done such work
         # (2026-12-12). The floor is for IT; a trade with no record is 0.
-        if not matched and re.search(
+        if not matched and person.works_in_it() and re.search(
             r"\b(?:receptionist|reception|front of house|concierge|hospitality|housekeeping|waiter|waitress|barista|chef de|"
             r"cashier|retail sales|nurse|nursing|caregiver|teacher|teaching|accountant|bookkeeping|payroll processing|"
             r"truck driver|forklift|warehouse|welding|welder|plumbing|carpentry|real estate|paralegal|event planning)\b", q
@@ -325,7 +330,7 @@ def resolve(
             r"\b(?:it|ict|system\w*|software|network\w*|infrastructure|server\w*|technical|technology|helpdesk|desk support|cloud|devops)\b", q):
             years, grounding = 0.0, ["work_experience"]
         # AN INDUSTRY IS A RECORD: "years of experience in the Aerospace
-        # Industry" went out as 2-5 on nine Airbus forms (2026-12-18). His
+        # Industry" went out as 2-5 on nine Airbus forms (2026-12-18). Their
         # employers are IT services, e-commerce and glass manufacturing.
         if not matched and re.search(
             r"\b(?:aerospace|aviation|aircraft|defen[cs]e|space|pharma\w*|biotech\w*|life sciences?|medical devices?|healthcare|banking|"
@@ -345,7 +350,7 @@ def resolve(
             if band:
                 return {"status":"planned","intent":intent,"action":"select_option","value":band,
                         "confidence":0.97,"grounding_keys":grounding,"short_reason":f"documented experience {years:g}y in the offered band"}
-            # NO BAND HOLDS THE RECORD: every row is a claim he cannot make
+            # NO BAND HOLDS THE RECORD: every row is a claim the applicant cannot make
             # ("More than 7 years..." for three). Not a number, not a guess.
             if all(re.search(r"\d", str(o)) or not str(o).strip() or re.search(r"(?i)^\s*(?:select|choose|please|--)", str(o)) for o in options):
                 return None

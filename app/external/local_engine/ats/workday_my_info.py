@@ -34,6 +34,8 @@ The page, in the order Workday draws it::
 
 from __future__ import annotations
 
+from app import applicant
+
 import re
 
 from playwright.sync_api import Page
@@ -57,14 +59,16 @@ DEVICE_TYPE: tuple[str, ...] = (
 )
 #: Legal-name prefix (Sky: required "Prefix", the run stopped on it). The
 #: record's honorific in each tenant language; asked only when rendered.
-PREFIX: tuple[str, ...] = ("Mr", "Mr.", "Herr", "M.", "Sig.", "Sr.", "Dhr.", "Pan", "Bay")
-DIAL_CODE = "Türkiye (+90)"
-DIAL_NUMBER = "+90"
-DIAL_SEARCH: tuple[str, ...] = (
-    "Türkiye", "Türkei", "Turkey", "Turquie", "Turchia", "Turquía", "Turkije",
-    "Turcja", "Turkiet",
-)
-COUNTRY: tuple[str, ...] = DIAL_SEARCH
+PREFIX = "honorific"
+_HONORIFICS = {
+    "mr": ("Mr", "Mr.", "Herr", "M.", "Sig.", "Sr.", "Dhr.", "Pan", "Bay"),
+    "ms": ("Ms", "Ms.", "Frau", "Mme", "Sig.ra", "Sra.", "Mevr.", "Pani", "Bayan", "Mrs", "Mrs.", "Miss"),
+    "mrs": ("Mrs", "Mrs.", "Frau", "Mme", "Sig.ra", "Sra.", "Mevr.", "Pani", "Bayan", "Ms", "Ms."),
+    "miss": ("Miss", "Ms", "Ms.", "Frau", "Mlle", "Mme"),
+    "mx": ("Mx", "Mx."),
+}
+COUNTRY = "country"
+DIAL_CODE = "dial"
 
 #: Workday's radio group for the previous-employment question. The words
 #: "Yes"/"No" live only in the <label for>; the input carries true/false.
@@ -297,6 +301,11 @@ def press_next(page: Page, committed: dict[str, str]) -> bool:
         return False
 
 
+def _country_rows(item: applicant.Country) -> tuple[str, ...]:
+    """The spellings a tenant's list may use: its own name first."""
+    return tuple(dict.fromkeys(n for n in (item.name, *item.spellings[:10]) if n))
+
+
 def fill_my_information(page: Page, personal: dict) -> tuple[dict[str, str], list[str]]:
     """Answer the whole page and report what was actually committed.
 
@@ -314,11 +323,15 @@ def fill_my_information(page: Page, personal: dict) -> tuple[dict[str, str], lis
             if not value:
                 continue
 
-        if spec is PREFIX and (
-            str(personal.get("honorific") or personal.get("title") or "").strip().rstrip(".").casefold() != "mr"
-            or not _control_present(page, dom_id)
-        ):
-            continue
+        if spec == PREFIX:
+            said = str(personal.get("honorific") or personal.get("title") or "").strip().rstrip(".").casefold()
+            value = _HONORIFICS.get(said, ())
+            if not value or not _control_present(page, dom_id):
+                continue
+        elif spec == COUNTRY:
+            value = _country_rows(applicant.home())
+            if not value:
+                continue
 
         ok = False
         if how == "text":
@@ -354,8 +367,9 @@ def fill_my_information(page: Page, personal: dict) -> tuple[dict[str, str], lis
                     site = widgets.select_career_site_source(page, f"#{dom_id}")
                     ok, value = bool(site), (site or value)
             else:
-                chip = widgets.select_dial_code(page, f"#{dom_id}", DIAL_NUMBER, DIAL_SEARCH)
-                value = chip or DIAL_CODE
+                chip = widgets.select_dial_code(
+                    page, f"#{dom_id}", applicant.dial_code(), _country_rows(applicant.phone_country()))
+                value = chip or applicant.phone_country().dial_label
                 ok = bool(chip)
 
         if ok:

@@ -15,6 +15,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from app import applicant as person  # noqa: E402
 from app.external.local_engine.ai.form_context import prepare_payload
 from app.external.local_engine.ai.form_contract import COMPACT_FORM_SYSTEM_PROMPT, prose_box_brief
 from app.external.local_engine.ai.runtime_payload import compact_form_payload_for_provider
@@ -31,7 +32,7 @@ def main():
     parser.add_argument("--company", default="")
     parser.add_argument("--job-description", default="")
     args = parser.parse_args()
-    profile = json.loads((ROOT / "app/external/profile.json").read_text(encoding="utf-8"))
+    profile = person.profile()
     applicant = {key: profile[key] for key in (
         "work_experience", "education", "skills_years", "certifications",
     )}

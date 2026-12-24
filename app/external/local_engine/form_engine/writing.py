@@ -1,6 +1,8 @@
 """Dispatch a field write and enter text or dates."""
 from __future__ import annotations
 
+from app import applicant
+
 from .... import obs
 from ..ai.form_agent_v2 import classify_intent
 from ..models import DetectedField
@@ -93,7 +95,7 @@ class FieldWriterMixin(FormEngineConstants):
         except Exception:  # noqa: BLE001
             personal = {}
         own = re.sub(r"\D+", "", str(personal.get("phone") or "")).lstrip("0")
-        cc = re.sub(r"\D+", "", str(personal.get("phone_country_code") or "+90")) or "90"
+        cc = re.sub(r"\D+", "", str(personal.get("phone_country_code") or applicant.dial()))
         if len(own) >= 9:
             shown = f"+{cc} {own[:3]} {own[3:6]} {own[6:8]} {own[8:]}".strip()
 
@@ -1242,18 +1244,18 @@ class FieldWriterMixin(FormEngineConstants):
                     "xpath=ancestor::*[contains(@class,'PhoneInput')][1]//select[contains(@class,'PhoneInputCountrySelect') or @name='phoneCountry' or contains(@class,'rrui__select__native')]"
                 ).first
                 if country.count():
-                    country.select_option("TR", timeout=3_000)
+                    country.select_option(applicant.phone_country().iso2, timeout=3_000)
                     target.page.wait_for_timeout(300)
                 shown = re.sub(r"\D", "", target.input_value(timeout=1_000) or "")
                 if shown.endswith(digits):
                     return
                 target.click(timeout=3_000)
-                if shown not in {"", "90"}:
+                if shown not in {"", applicant.dial()}:
                     # Leave only the "+90" the widget owns.
                     target.press("End")
                     for _ in range(len(target.input_value(timeout=1_000) or "")):
                         target.press("Backspace")
-                    country.select_option("TR", timeout=3_000) if country.count() else None
+                    country.select_option(applicant.phone_country().iso2, timeout=3_000) if country.count() else None
                     target.page.wait_for_timeout(300)
                     target.click(timeout=3_000)
                 target.press("End")
@@ -1271,7 +1273,7 @@ class FieldWriterMixin(FormEngineConstants):
             )
             value = candidates[candidate_index] if candidates else str(answer)
             # A NORTH-AMERICAN MASK HOLDS TEN DIGITS. fxinnovation (Ateko):
-            # "+905301234566" was shown as "(905) 377-0987" and every "+90"
+            # "+905301234566" was shown as "(905) 012-3456" and every "+90"
             # retry was cut the same way; the national number fits the mask.
             if candidate_index:
                 try:
@@ -1280,8 +1282,8 @@ class FieldWriterMixin(FormEngineConstants):
                     shown_now = ""
                 if re.fullmatch(r"\(\d{3}\) \d{3}-\d{4}", shown_now.strip()):
                     national = re.sub(r"\D", "", str(answer))
-                    if national.startswith("90") and len(national) == 12:
-                        national = national[2:]
+                    if applicant.is_international(national):
+                        national = national[len(applicant.dial()):]
                     national = national.lstrip("0")
                     if len(national) == 10:
                         value = national
@@ -1398,7 +1400,7 @@ class FieldWriterMixin(FormEngineConstants):
                     shown = str(target.input_value() or "").strip()
                     if (
                         shown.startswith("+") and not str(value).strip().startswith("+")
-                        and not re.sub(r"\D", "", shown).startswith("90")
+                        and not applicant.starts_with_dial(shown)
                     ):
                         international = self._format_phone_for_widget(answer, split_prefix=False)
                         target.press("Control+A")
@@ -1406,12 +1408,12 @@ class FieldWriterMixin(FormEngineConstants):
                         target.press_sequentially(international, delay=20)
                         print(f"      [PHONE] kutu numarayi {shown[:6]}... okudu; {international} yazildi")
                     # A NORTH-AMERICAN MASK CUTS "+90..." TO TEN DIGITS. Ateko
-                    # (fxinnovation) sent "(905) 377-0987" (2026-12-21); with
+                    # (fxinnovation) sent "(905) 012-3456" (2026-12-21); with
                     # no country control the national number is what fits.
                     shown = str(target.input_value() or "").strip()
                     national = re.sub(r"\D", "", str(answer))
-                    if national.startswith("90") and len(national) == 12:
-                        national = national[2:]
+                    if applicant.is_international(national):
+                        national = national[len(applicant.dial()):]
                     national = national.lstrip("0")
                     if (
                         re.fullmatch(r"\(\d{3}\) \d{3}-\d{4}", shown)

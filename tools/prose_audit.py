@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from app import applicant  # noqa: E402
 from app.external.local_engine.ai.prose_truth import findings  # noqa: E402
 
 SENT = {"LOCAL_SUBMITTED", "CAPTCHA_PENDING", "LOCAL_UNCONFIRMED"}
@@ -27,7 +28,7 @@ def main() -> int:
     ap.add_argument("-v", action="store_true")
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
-    profile = json.loads((ROOT / "app/external/profile.json").read_text(encoding="utf-8"))
+    profile = applicant.profile()
     jobs = sqlite3.connect(str(ROOT / "data/external_apply.db")).execute(
         "select linkedin_job_id, status, coalesce(company,'') || ' ' || coalesce(title,'') from external_jobs").fetchall()
     status = {j: s for j, s, _c in jobs}

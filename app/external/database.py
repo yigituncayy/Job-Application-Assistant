@@ -13,7 +13,10 @@ from .sqlite_recovery import (
     open_recovering_sqlite,
     quarantine_sqlite,
 )
-from .. import obs
+from .. import applicant, obs
+
+#: A mail's "..., <first name>, thank you" ends the role it names.
+_FIRST_NAME = re.escape(str(applicant.personal("first_name") or "").strip().casefold()) or "we"
 
 
 def utc_now() -> str:
@@ -309,7 +312,7 @@ class ExternalDatabase:
         # "(Configuration/Test)" is part of the role; "(ID: 123)" / "(530476)" is not.
         r"(?:the\s+|our\s+|an?\s+)?([^.!;\n\[\]]{3,90}?)"
         r"(?=\s*\((?:id\b|ref|req|job|\d)|\s+(?:with|at|in|and|bei|chez|presso|position|role|job|opening|vacancy)\b"
-        r"|\s+-\s+\d|,\s+(?:yigit|we|you|and|our)\b|[.!;\n]|$)",
+        r"|\s+-\s+\d|,\s+(?:" + _FIRST_NAME + r"|we|you|and|our)\b|[.!;\n]|$)",
         re.I,
     )
 

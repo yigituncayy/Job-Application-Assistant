@@ -17,13 +17,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from app import settings  # noqa: E402
+
 
 def main() -> int:
     import app.browser as b
     from playwright.sync_api import sync_playwright
 
-    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
-    ext = json.loads((ROOT / "external_config.json").read_text(encoding="utf-8"))
+    cfg = settings.load(ROOT / "config.json")
+    ext = settings.load(ROOT / "external_config.json")
     bc = {**cfg.get("browser", {}), **ext.get("browser", {})}
     profile = (ROOT / "data" / "browser_profile_indeed").resolve()
     profile.mkdir(parents=True, exist_ok=True)

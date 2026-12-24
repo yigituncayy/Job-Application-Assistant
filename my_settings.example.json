@@ -1,0 +1,45 @@
+{
+  "external_config.json": {
+    "external": {
+      "skip_locations": ["Country you do not want"],
+      "search_rotation": {
+        "keywords": ["your role", "another role"],
+        "regions": [
+          ["Europe", "91000000"]
+        ]
+      }
+    },
+    "indeed": {
+      "countries": ["germany", "netherlands"],
+      "keywords": ["your role"]
+    },
+    "local_fallback": {
+      "review_before_submit": true,
+      "skip_companies": [],
+      "skip_support_roles": false,
+      "skip_title_words": ["intern"],
+      "cover_letter_files": {
+        "cloud_devops": "Cover_Letter.docx",
+        "it_support": "Cover_Letter.docx",
+        "systems_infrastructure": "Cover_Letter.docx"
+      }
+    },
+    "salary_policy": {
+      "home": {
+        "annual": 40000,
+        "currency": "EUR"
+      },
+      "by_country": {
+        "germany": 55000
+      }
+    }
+  },
+  "config.json": {
+    "linkedin": {
+      "skip_locations": [],
+      "resumes": {
+        "default_filename": "Your_Name_CV.pdf"
+      }
+    }
+  }
+}

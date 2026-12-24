@@ -1,6 +1,8 @@
 """Read and verify the live identity and value of a form control."""
 from __future__ import annotations
 
+from app import applicant
+
 from .... import obs
 from ..ai.semantic_base import is_bare_boolean
 from ..models import DetectedField
@@ -48,14 +50,14 @@ class FieldStateMixin(FormEngineConstants):
             if one.startswith(two) or two.startswith(one):
                 return True
         if current and expected and field.kind in {"combobox", "select", "text"}:
-            from ..country_names import is_turkiye_option
+            from ..country_names import is_home_country
 
             # The row may name the country in any language: Thermo Fisher's list
             # offers "Turchia", chosen correctly and then refused as not "Turkey"
             # until the job stopped (2 jobs, 2026-12-21).
-            if is_turkiye_option(expected) and (
-                is_turkiye_option(current)
-                or re.search(r"(?i)t[uü]rk(?:iye|ey|ei|ish|isch|i)", current)
+            if is_home_country(expected) and (
+                is_home_country(current)
+                or applicant.citizenship().mentioned_in(current)
             ):
                 return True
         substitute = FormEngineConstants._SUBSTITUTED_ROWS.get(
@@ -98,8 +100,8 @@ class FieldStateMixin(FormEngineConstants):
         # longer; read as a failed write, every retry cut a "+90" (2026-12-20).
         if field.kind == "text" and re.fullmatch(r"\(\d{3}\) \d{3}-\d{4}", current):
             want = re.sub(r"\D", "", expected)
-            if want.startswith("90") and len(want) == 12:
-                want = want[2:]
+            if applicant.is_international(want):
+                want = want[len(applicant.dial()):]
             if want.lstrip("0") == re.sub(r"\D", "", current):
                 return True
 
@@ -160,7 +162,7 @@ class FieldStateMixin(FormEngineConstants):
                 return False
             if semantically_equivalent(current, expected):
                 return True
-            # "He/him/his" is the row for "He/Him" (Malwarebytes, Rippling).
+            # "The applicant/them/their" is the row for "The applicant/Him" (Malwarebytes, Rippling).
             if "/" in current and "/" in expected:
                 want_parts = {normalize_text(x) for x in expected.split("/") if x.strip()}
                 have_parts = {normalize_text(x) for x in current.split("/") if x.strip()}
@@ -222,9 +224,9 @@ class FieldStateMixin(FormEngineConstants):
         if field.kind in {
             "text", "email", "url", "password", "textarea", "date"
         }:
-            # A NAME KEEPS ITS LETTERS. normalize_text folds "Yiğit" into
-            # "yigit", so a CV parser's spelling passed for the profile's
-            # "Yigit" and was never rewritten; some portals reject the ğ.
+            # A NAME KEEPS ITS LETTERS. normalize_text folds "Zoë" into
+            # "zoe", so a CV parser's spelling passed for the profile's
+            # "Zoe" and was never rewritten; some portals reject the ğ.
             # Case may differ (a widget that upper-cases), letters may not.
             if field.kind == "text" and _NAME_LABEL_RX.search(str(field.label or "")):
                 return (
@@ -258,10 +260,10 @@ class FieldStateMixin(FormEngineConstants):
             if expected_country and expected_country == canonical_country_option(current):
                 return True
             # Widget seçilen değeri "Türkiye (+90)" gibi süsleyebilir.
-            # DİKKAT: düz substring kabulü "Yigit" -> "Yigit Tuncay Ozdemir"
+            # DİKKAT: düz substring kabulü "Zoe" -> "Zoe Sample Ozdemir"
             # eşleşmesine izin verirdi ve Ad alanına Tam Ad yazılmasını
             # yakalayan korumayı yok ederdi. Bu yüzden yalnızca ARTAKALANDA
-            # HARF YOKSA kabul edilir: "(+90)" süstür, "Tuncay Ozdemir" değil.
+            # HARF YOKSA kabul edilir: "(+90)" süstür, "Sample Ozdemir" değil.
             if field.kind in {"text", "textarea"}:
                 norm_current = normalize_text(current)
                 norm_expected = normalize_text(expected)
@@ -1011,10 +1013,10 @@ class FieldStateMixin(FormEngineConstants):
             return True
         # A country button drawn as a flag alone has no value to read (Tally:
         # <img alt="TR flag">); the flag is the committed state.
-        if field.kind in {"select", "combobox"} and hasattr(self, "_button_flag_shows_turkiye"):
+        if field.kind in {"select", "combobox"} and hasattr(self, "_button_flag_shows_home"):
             try:
                 flag_target = self.field_locator(field.key)
-                if flag_target.count() and self._button_flag_shows_turkiye(flag_target, expected):
+                if flag_target.count() and self._button_flag_shows_home(flag_target, expected):
                     return True
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_live_field_matches.flag")

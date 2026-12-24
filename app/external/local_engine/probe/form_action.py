@@ -167,7 +167,7 @@ _SCAN_JS = (
         // "Email this job to ... Submit" and "Create job alert ... Submit"
         // boxes won over "Apply now" and the run pressed Submit three times).
         {
-          let widget = false;
+          let widget = Boolean(E.friendForm && E.friendForm(el));
           for (let near = el.parentElement, d = 0; near && d < 4 && !widget; d += 1, near = near.parentElement) {
             const said = String(near.innerText || '').slice(0, 300);
             if (/^\s*(?:email this job|share this job|send this job|refer a friend|save (?:this )?job|job alerts?|create job alert|get notified|stay informed)\b/i.test(said)) widget = true;

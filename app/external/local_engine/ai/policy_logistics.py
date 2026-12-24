@@ -1,6 +1,8 @@
 """Deterministic logistics answers. None declines an answer; UNHANDLED delegates to the next policy."""
 from __future__ import annotations
 
+from app import applicant as person
+
 import re
 
 from .option_matching import (
@@ -14,8 +16,7 @@ from .semantic_base import (
 from .policy_support import UNHANDLED
 
 
-#: Offsets from UTC as (standard, summer). The applicant is in Istanbul,
-#: UTC+3 all year.
+#: Offsets from UTC as (standard, summer).
 _ZONES = {
     "cet": (1, 2), "cest": (1, 2), "central european": (1, 2), "berlin": (1, 2), "paris": (1, 2),
     "eet": (2, 3), "eastern european": (2, 3), "gmt": (0, 1), "utc": (0, 0), "bst": (0, 1),
@@ -24,26 +25,26 @@ _ZONES = {
     "ist": (5.5, 5.5), "india": (5.5, 5.5), "gst": (4, 4), "dubai": (4, 4), "sgt": (8, 8),
     "aest": (10, 11), "msk": (3, 3),
 }
-_HOME_UTC = 3
 _NUM_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
 
 
 def _timezone_answer(question: str, options) -> dict | None:
-    """Is Istanbul (UTC+3) within N hours of the named zone / willing to overlap?
+    """Is the applicant within N hours of the named zone / willing to overlap?
 
     YGO: "Are you based in a time zone within three hours of Central European
     Time?" went out No; Istanbul is two hours ahead of CET (2026-11-12).
     """
     q = normalize_text(question)
+    here = person.utc_offsets()
     offsets = next((v for k, v in _ZONES.items() if re.search(rf"\b{re.escape(k)}\b", q)), None)
     m = re.search(r"\b(?:within|up to|max(?:imum)?|less than|no more than|\+/?-?)\s*(\d+|one|two|three|four|five|six)\s*(?:h|hrs?|hours?)\b", q)
-    if offsets is not None and m:
+    if offsets is not None and m and here:
         hours = float(_NUM_WORDS.get(m.group(1), m.group(1)))
-        yes = min(abs(_HOME_UTC - o) for o in offsets) <= hours
+        yes = min(abs(h - o) for h, o in zip(here, offsets)) <= hours
     elif re.search(r"\b(?:able|willing|comfortable|open|can you|could you)\b.{0,60}\b(?:work|overlap|available)\b", q):
-        yes = True   # working the team's hours is a willingness, and he is
-    elif offsets is not None and re.search(r"\b(?:based|located|living|reside|currently in)\b", q):
-        yes = abs(_HOME_UTC - offsets[0]) < 0.5 or abs(_HOME_UTC - offsets[1]) < 0.5
+        yes = True   # working the team's hours is a willingness, and the applicant is
+    elif offsets is not None and here and re.search(r"\b(?:based|located|living|reside|currently in)\b", q):
+        yes = any(abs(h - o) < 0.5 for h, o in zip(here, offsets))
     else:
         return None
     value = (yes_option(options) if yes else no_option(options)) if options else ("Yes" if yes else "No")
@@ -52,7 +53,7 @@ def _timezone_answer(question: str, options) -> dict | None:
     return {"status": "planned", "intent": "TIMEZONE_OVERLAP",
             "action": "select_option" if options else "fill_text", "value": value,
             "confidence": 0.98, "grounding_keys": ["city"],
-            "short_reason": "Istanbul is UTC+3"}
+            "short_reason": "offset between the home time zone and the named one"}
 
 
 def resolve(
@@ -118,26 +119,26 @@ def resolve(
         named = _country_of(where) if where else ""
         if not named:
             return None
-        abroad = named not in {"turkey", "turkiye"}
+        abroad = named != person.home().key
         if options:
             choice = yes_option(options) if abroad else no_option(options)
             if not choice:
                 return None
             return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
                     "confidence": 0.98, "grounding_keys": ["country_residence"],
-                    "short_reason": "lives in Türkiye; the job's country decides"}
+                    "short_reason": "country of residence against the job's country"}
         return {"status": "planned", "intent": intent, "action": "fill_text", "value": "Yes" if abroad else "No",
                 "confidence": 0.96, "grounding_keys": ["country_residence"],
-                "short_reason": "lives in Türkiye; the job's country decides"}
+                "short_reason": "country of residence against the job's country"}
 
     if intent == "RESIDED_OUTSIDE":
-        # "outside Canada" names the country; he lives in Türkiye, so every
-        # other country is one he has lived outside of, for all the years asked.
+        # "outside Canada" names the country; the applicant lives in Türkiye, so every
+        # other country is one the applicant has lived outside of, for all the years asked.
         from app.country_pay import country_of as _country_of
 
         after = re.split(r"(?i)\boutside( of)?\b", str(question or ""), maxsplit=1)[-1]
         named = _country_of(after[:60])
-        if not named or named in {"turkey", "turkiye"}:
+        if not named or named == person.home().key or person.fact("lived_abroad"):
             return None
         if options:
             choice = yes_option(options)
@@ -145,11 +146,11 @@ def resolve(
                 return None
             return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
                     "confidence": 0.97, "grounding_keys": ["country_residence"],
-                    "short_reason": "has always lived in Türkiye"}
+                    "short_reason": "has lived in the home country throughout"}
         return {"status": "planned", "intent": intent, "action": "fill_text",
-                "value": "Yes - I have lived in Türkiye throughout this period.",
+                "value": f"Yes - I have lived in {person.home().name} throughout this period.",
                 "confidence": 0.95, "grounding_keys": ["country_residence"],
-                "short_reason": "has always lived in Türkiye"}
+                "short_reason": "has lived in the home country throughout"}
 
     if intent == "WILLING_TO_RELOCATE":
         value = _fact(facts, applicant, "willing_to_relocate")
@@ -157,7 +158,7 @@ def resolve(
             # A "Yes" THAT SAYS WHERE HE LIVES IS A FALSE ADDRESS. FortisBC
             # offered "Yes I live in the area" / "Yes I am willing to relocate";
             # the first Yes was picked for an applicant in Istanbul. Rows that
-            # claim local residence are never his; the relocation row is.
+            # claim local residence are never their; the relocation row is.
             local_rx = re.compile(
                 r"(?i)\b(live|living|reside|residing|based|located|local)\b.{0,25}\b(area|here|nearby|locally|city|region|commut)"
                 r"|\balready\b.{0,20}\b(live|in the area|local)|\bi am local\b"
@@ -240,7 +241,7 @@ def resolve(
         # HOW MUCH, NOT WHETHER. Oracle's "Domestic Travel Frequency" offers
         # 25% / 50% / 75% / 100%; the model chose 100% for one and 25% for
         # the other. A willing applicant states a middle share: the second
-        # step of the scale, never all his time on the road.
+        # step of the scale, never all their time on the road.
         shares = []
         for option in options or []:
             m = re.fullmatch(r"\s*(?:up to\s*)?(\d{1,3})\s*%?\s*(?:of (?:the )?time)?\s*", str(option), re.I)
