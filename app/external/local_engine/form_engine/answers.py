@@ -6,6 +6,8 @@ unchanged; only their address is new.
 
 from __future__ import annotations
 
+from app import applicant
+
 from ..utils import bool_value, german_profile_name_kind, is_name_prefix
 
 from .... import obs
@@ -142,7 +144,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         30 alanlı bir formda ~600 gereksiz sorgu.  Karar aynı değer için
         değişmediğinden önbellek güvenli.
         """
-        # The raw value: "Yiğit" and "Yigit" normalise to one key, and they
+        # The raw value: "Zoë" and "Zoe" normalise to one key, and they
         # are different answers for a name (see the uncached check).
         cache_key = f"{field.fingerprint}|{str(field.value or '').strip()}"
         cached = self._prefill_decisions.get(cache_key)
@@ -283,8 +285,8 @@ class AnswerSelectionMixin(FormEngineConstants):
                 if local and shown != local:
                     return True
         # THE NAME IS WRITTEN AS THE PROFILE SPELLS IT. A CV parser fills
-        # "Yiğit" (or "YIGIT", or "Yigit Tuncay" in First name); normalised it
-        # equals "Yigit", so the box counted as answered and was never
+        # "Zoë" (or "ZOE", or "Zoe Sample" in First name); normalised it
+        # equals "Zoe", so the box counted as answered and was never
         # written -- and some portals reject the ğ. The applicant's rule:
         # the program always types the name itself.
         if field.kind in {"text", ""} and self._semantic_profile_kind(field) in {
@@ -294,7 +296,7 @@ class AnswerSelectionMixin(FormEngineConstants):
             shown = re.sub(r"\s+", " ", str(field.value or "")).strip()
             return bool(wanted) and shown != re.sub(r"\s+", " ", wanted).strip()
         # A MIDDLE NAME HE DOES NOT HAVE. UltiPro's CV parser put the surname
-        # in "Middle" (Germain: Yigit / Tuncay / Tuncay) and it was sent.
+        # in "Middle" (Germain: Zoe / Sample / Sample) and it was sent.
         if (
             field.kind in {"text", ""} and not field.required
             and self._semantic_profile_kind(field) == "middle_name"
@@ -317,7 +319,7 @@ class AnswerSelectionMixin(FormEngineConstants):
             if wanted and shown and wanted.split(",")[0].strip() not in shown:
                 return True
         # A PREFILLED SENTENCE IS HELD TO THE RECORD LIKE A NEW ONE. A degree
-        # he does not hold ("... | MSc Computer Engineering", Sécheron's
+        # the applicant does not hold ("... | MSc Computer Engineering", Sécheron's
         # Workable headline from an earlier pass) stayed because it was filled.
         if field.kind in {"text", "textarea", ""} and len(str(field.value or "").strip()) >= 12:
             try:
@@ -374,7 +376,7 @@ class AnswerSelectionMixin(FormEngineConstants):
                     ):
                         return True
                     digits = re.sub(r"\D", "", str(field.value or ""))
-                    if len(digits) == 12 and digits.startswith("90") and not str(field.value).lstrip().startswith("+"):
+                    if applicant.is_international(digits) and not str(field.value).lstrip().startswith("+"):
                         return True
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_should_correct_prefilled.tel")
@@ -441,13 +443,13 @@ class AnswerSelectionMixin(FormEngineConstants):
         # "Deutschland" selected with "Türkei" in the list; read as answered,
         # a German address was sent for an applicant in Istanbul.
         try:
-            from ..country_names import is_turkiye_option
+            from ..country_names import is_home_country
             from .answer_selection import _COUNTRY_FACT_INTENTS
             if (
                 field.kind in {"select", "combobox"} and field.options
                 and str(field.value or "").strip()
-                and not is_turkiye_option(str(field.value))
-                and any(is_turkiye_option(str(o)) for o in field.options)
+                and not is_home_country(str(field.value))
+                and any(is_home_country(str(o)) for o in field.options)
                 and classify_intent(field.label, field.context_text, kind=field.kind,
                                     options=list(field.options or [])) in {"RESIDENCE_COUNTRY"}
             ):
@@ -526,7 +528,7 @@ class AnswerSelectionMixin(FormEngineConstants):
             "FORMER_EMPLOYEE", "FORMER_EMPLOYEE_DETAIL",
             "CURRENT_TARGET_EMPLOYEE",
             # Lever's CV parser fills "Current company" with the LAST
-            # employer; the record says he is not employed now. Whether the
+            # employer; the record says the applicant is not employed now. Whether the
             # engine corrected it depended on whether the parser finished
             # before the cursor arrived.
             "CURRENT_COMPANY",
@@ -773,7 +775,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         # receipt comparison owns it and this cannot re-open it.
         # A radio the page's HTML ships checked is the same thing: between.tech
         # pre-ticks "Yes" on "¿Dispones de certificado de discapacidad...?",
-        # and the applicant would have declared a disability he never stated.
+        # and the applicant would have declared a disability the applicant never stated.
         if (
             expected_answer is None
             and field.required
@@ -798,12 +800,9 @@ class AnswerSelectionMixin(FormEngineConstants):
                 #
                 # What the page shows is the answer. This is the same live
                 # check the writer and the verifier already use.
-                return self._dial_control_shows_turkey(field)
+                return self._dial_control_shows_home(field)
             digits = self._phone_digits(current)
-            if digits == "90" or any(
-                token in normalize_text(current)
-                for token in ("turkey", "turkiye", "turquia", "turkei", "turquie")
-            ):
+            if (digits and digits == applicant.dial()) or applicant.phone_country().named_in(current):
                 return bool(field.valid)
             if expected_answer:
                 wanted_digits = self._phone_digits(expected_answer)
@@ -816,7 +815,7 @@ class AnswerSelectionMixin(FormEngineConstants):
             # selection that had just been made correctly, the field was tried
             # twice more and the run stopped with "Telefon ülke/alan kodu
             # seçilemedi" -- on a control already set to Türkiye.
-            return self._dial_control_shows_turkey(field)
+            return self._dial_control_shows_home(field)
 
         phone_hint = normalize_text(f"{field.label} {field.context_text[:300]}")
         phone_like = field.kind == "tel" or any(token in phone_hint for token in (
@@ -859,7 +858,7 @@ class AnswerSelectionMixin(FormEngineConstants):
             # With no expected answer, explicit international numbers still need
             # to be structurally plausible; local numbers require verified +90.
             if str(current).lstrip().startswith("+"):
-                return str(current).lstrip().startswith("+90") and bool(field.valid)
+                return applicant.starts_with_dial(current) and bool(field.valid)
             try:
                 target = self.field_locator(field.key)
                 return bool(
@@ -1085,7 +1084,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         genuinely missing record - a licence number, an employment row - where
         stopping is right. The other is a question nobody can look up: "would
         you be okay jumping on a call?", "anything else we should know?". The
-        applicant answered those the day he wrote his profile, and the
+        applicant answered those the day the applicant wrote their profile, and the
         field-scoped model reads that stance with the full CV in context, so it
         gets its turn before the run stops on a finished form.
         """
@@ -1471,7 +1470,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         if re.search(r"(^|\b)(?:last name|surname|family name)\s*,?\s*(?:preferred )?(?:first name|given name)(\b|$)", label):
             return "full_name_last_first"
         # ONE BOX THAT ASKS FOR BOTH IS THE FULL NAME. Ashby's "First and Last
-        # name." matched "last name" and got "Tuncay" alone.
+        # name." matched "last name" and got "Sample" alone.
         if re.search(
             r"(^|\b)(first (?:and|&|/) last name|first name (?:and|&|/) (?:last name|surname)"
             r"|name (?:and|&|/) surname|first (?:and|&) family name|vor ?und nachname"
@@ -1676,9 +1675,7 @@ class AnswerSelectionMixin(FormEngineConstants):
             # country"; "Istanbul" alone reads as a town somewhere.
             own_words = normalize_text(f"{field.label} {str(field.context_text or '')[:300]}")
             if country and re.search(r"\b(country|land|pays|pais|paese|ulke|kraj)\b", own_words):
-                shown_country = (
-                    "Turkey" if normalize_text(country) in {"turkiye", "turkey", "türkiye"} else country
-                )
+                shown_country = applicant.country(country).english or country
                 street = f"{city}, {shown_country}"
         # A BOX THAT ASKS FOR THE WHOLE ADDRESS GETS IT. Zscaler (Greenhouse)
         # refused "Kadikoy, Istanbul, Türkiye" with "Please enter your full
@@ -1691,7 +1688,7 @@ class AnswerSelectionMixin(FormEngineConstants):
                       r"|home address|residential address|mailing address|permanent address)\b", asks_full)
             or re.search(r"\b(full|complete) (home )?address\b", normalize_text(str(field.context_text or "")[:600]))
         ):
-            shown_country = "Turkey" if normalize_text(country) in {"turkiye", "turkey", "türkiye"} else country
+            shown_country = applicant.country(country).english or country
             parts = [p for p in (street_name or district, f"{postal} {city}".strip(), state if normalize_text(state) != normalize_text(city) else "", shown_country) if p]
             street = ", ".join(parts)
         # A FORM THAT ASKS FOR THE NUMBER SEPARATELY ASKS FOR A STREET.
@@ -1736,7 +1733,7 @@ class AnswerSelectionMixin(FormEngineConstants):
             "full_name_last_first": ", ".join(x for x in (last, first) if x),
             "email": str(personal.get("email") or "").strip(),
             "phone": phone,
-            "phone_area_code": (lambda d: (d[2:] if d.startswith("90") and len(d) == 12 else d.lstrip("0"))[:3])(
+            "phone_area_code": (lambda d: (d[len(applicant.dial()):] if applicant.is_international(d) else d.lstrip("0"))[:3])(
                 re.sub(r"\D", "", phone)) if phone else "",
             "date_of_birth": birth,
             "linkedin_url": str(personal.get("linkedin_url") or "").strip(),
@@ -1774,7 +1771,7 @@ class AnswerSelectionMixin(FormEngineConstants):
             "gender": str(personal.get("gender") or personal.get("sex") or "").strip(),
             "honorific": str(personal.get("honorific") or personal.get("title") or "").strip(),
             "professional_title": str(personal.get("current_position_title") or personal.get("current_job_title") or "").strip(),
-            # He has none. A REQUIRED box gets "N/A" -- the truth, not a name
+            # The applicant has none. A REQUIRED box gets "N/A" -- the truth, not a name
             # (Insight "Middle Name or Initial *" stopped the job, 2026-12-21);
             # an optional one stays blank (filler).
             "middle_name": str(personal.get("middle_name") or "").strip()

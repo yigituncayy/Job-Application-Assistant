@@ -1,6 +1,8 @@
 """Choose one ordered answer; never write a control or advance the cursor."""
 from __future__ import annotations
 
+from app import applicant
+
 import re
 from pathlib import Path
 from dataclasses import dataclass, replace
@@ -66,25 +68,34 @@ def _question_language(text: str) -> str:
 
 
 def _wrong_language_prose(field: DetectedField, answer: str) -> str:
-    """The language the answer should have been in, when a Turkish paragraph
-    answers a question that is not Turkish ("" otherwise).
+    """The language the answer should have been in, when a paragraph in the
+    applicant's own language answers a question that is not ("" otherwise).
 
     Pradtke asked "Erzähl von einer IT-Sache ..." and the model wrote a
-    Turkish paragraph: the profile's Turkish records pulled the language."""
+    Turkish paragraph: the profile's records pulled the language."""
     if str(getattr(field, "kind", "") or "") not in {"text", "textarea"}:
         return ""
     body = str(answer or "")
     if len(body) < 60:
         return ""
-    # ı, ş and ğ are Turkish alone (ö/ü are German too, ç French).
-    def turkish_letters(text: str) -> int:
-        low = str(text or "").casefold()
-        return sum(low.count(ch) for ch in "ışğ")
-
     question = f"{field.label} {str(field.context_text or '')[:300]}"
-    if turkish_letters(body) < 4 or turkish_letters(question) > 0:
+    native = applicant.native_language()
+    if native == "Turkish":
+        # ı, ş and ğ are Turkish alone (ö/ü are German too, ç French).
+        def own_letters(text: str) -> int:
+            low = str(text or "").casefold()
+            return sum(low.count(ch) for ch in "ışğ")
+
+        if own_letters(body) < 4 or own_letters(question) > 0:
+            return ""
+        return _question_language(field.label)
+    wanted = _question_language(field.label)
+    if native in {"", "English"} or wanted == native:
         return ""
-    return _question_language(field.label)
+    from ...language_gate import text_language
+
+    code, _share = text_language(body)
+    return wanted if code == applicant.language_code(native) else ""
 
 
 def _upload_instruction_answer(field: DetectedField) -> str:
@@ -98,7 +109,7 @@ def _upload_instruction_answer(field: DetectedField) -> str:
         return ""
     # "conditions ... ATTACHED TO your current authorization" (Dentons) asks
     # for the right to work, not for a file: "Please see the attached
-    # documents" went out for documents he does not have (2026-11-24).
+    # documents" went out for documents the applicant does not have (2026-11-24).
     if re.search(r"(?i)\battached to\b|\bright to work\b|\bwork permit\b|\bauthori[sz]ation\b|\bvisa\b", label):
         return ""
     german = re.search(r"(?i)\b(bitte|unter|hochladen|unterlagen|zeugnis)\b", label)
@@ -202,16 +213,10 @@ def _first_application_date(company: str, job_id: str) -> str:
     return next((when[:10] for when in _earlier_applications(company, job_id) or [] if when), "")
 
 
-def _job_is_turkiye(job: dict) -> bool:
-    from ..ai.option_matching import _job_is_turkiye as is_home
+def _no_permit_needed(job: dict) -> bool:
+    from ..ai.option_matching import _job_needs_no_permit
 
-    return bool(is_home(job))
-
-
-def _role_scope_covers_turkiye(job: dict) -> bool:
-    from ..ai.option_matching import _role_scope_covers_turkiye as covers
-
-    return bool(covers(job))
+    return bool(_job_needs_no_permit(job))
 
 
 def _record_contradiction(engine: FormEngine, field: DetectedField, answer: str) -> str:
@@ -293,7 +298,7 @@ def _held_languages_only(engine: FormEngine, field: DetectedField, answer: str) 
 
     3S Money: "What other languages can you speak fluently?" (Latvian /
     Spanish / Russian / ... / Other), read under the section heading
-    "Education & Experience", was ticked "Russian" -- a language he does not
+    "Education & Experience", was ticked "Russian" -- a language the applicant does not
     speak (2026-11-10). A language row is a record: only the profile's
     languages are ticked, else "Other", else nothing.
     """
@@ -344,7 +349,7 @@ def _held_languages_only(engine: FormEngine, field: DetectedField, answer: str) 
         if re.search(r"\b(?:old|middle|ancient|creoles?|pidgins?|based|ottoman|low|swiss|sign)\b", said):
             return 9
         if re.match(rf"{name}\b", said):
-            return 1 if re.search(r"united kingdom|\buk\b|germany|turkey|turkiye", said) else 2
+            return 1 if re.search(r"united kingdom|\buk\b|germany", said) or applicant.home().named_in(said) else 2
         return 3
     keep = []
     for name in sorted(held, key=_LANGUAGE_NAMES.index):
@@ -364,7 +369,7 @@ _MODE_RX = re.compile(r"(?i)hybrid|on.?site|office|in.?person|relocat|flexib|pre
 
 
 def _without_remote_only(field: DetectedField, answer: str) -> str:
-    """He relocates and works hybrid or on site: "only remote" is never his.
+    """The applicant relocates and works hybrid or on site: "only remote" is never their.
 
     The model added "I would only work remotely" beside "My current country of
     residence" on a SmartRecruiters "Where are you allowed to work?" list
@@ -428,7 +433,7 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
     # A STATUS LIST IS ANSWERED BY THE STATUS HE HAS. "Please select your
     # residency status:" (People First Bank) holds no work/live verb, so no
     # claim was read and "Working Visa" / "Permanent Resident" would pass.
-    # A row asserting residence, a visa or a permit he lacks is refused.
+    # A row asserting residence, a visa or a permit the applicant lacks is refused.
     if re.search(
         r"(?i)\b(?:residen(?:cy|tial|ce)|immigration|visa|citizenship|work(?:ing)? rights?|work authori[sz]ation)\s+status\b"
         r"|\bstatus\b.{0,30}\b(?:australia|new zealand|canada|united states|united kingdom)\b",
@@ -436,13 +441,13 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
     ):
         said = normalize_text(answer)
         negative = re.search(
-            r"\b(?:none|neither|not|no|non|other|require\w*|need\w*|sponsor\w*|without|tur\w*|t[uü]rk\w*)\b", said,
-        )
+            r"\b(?:none|neither|not|no|non|other|require\w*|need\w*|sponsor\w*|without)\b", said,
+        ) or applicant.names_own_place(said)
         if not negative and re.search(
             r"\b(?:citizen\w*|resident|residency|visa|permit|holder|eligible|authori[sz]ed|work rights|working rights)\b", said,
         ):
             return "a residency/visa status the applicant does not hold (status list)"
-    # The mirror image: denying a permit he does need. "Do you require
+    # The mirror image: denying a permit the applicant does need. "Do you require
     # sponsorship?" -> No is the same lie told backwards.
     if _asks_whether_a_permit_is_needed(label) and not answer_states_permit_need(answer):
         intent = classify_intent(
@@ -474,10 +479,10 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
                 return "no permit needed, when sponsorship is required"
             # NEEDING IT LATER IS NOT HOLDING IT NOW. FLSmidth: "I am
             # authorized to work now, but will require sponsorship in the
-            # future." states a need AND a current right he does not have.
+            # future." states a need AND a current right the applicant does not have.
             if truth and answer_asserts_standing(answer) and not names_required_permit(answer):
                 job_data = {"location": str(getattr(engine.job, "location", "") or "")}
-                if not (_job_is_turkiye(job_data) or _role_scope_covers_turkiye(job_data)):
+                if not _no_permit_needed(job_data):
                     return "a legal standing the applicant does not hold (authorized now)"
         elif not truth and (affirmative or answer_asserts_standing(answer)):
             # A status list has no Yes row: "I have a valid right to work that
@@ -495,12 +500,12 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
         # "I currently have a valid legal right ..." and HappyRobot's "Yes, and I
         # already live in the location" were sent for jobs abroad (2026-11-03).
         job_data = {"location": str(getattr(engine.job, "location", "") or "")}
-        if not (_job_is_turkiye(job_data) or _role_scope_covers_turkiye(job_data)):
+        if not _no_permit_needed(job_data):
             if answer_asserts_standing(answer):
                 return "a legal standing the applicant does not hold (the row itself)"
             # SAP: "Citizen or otherwise authorized to work without visa".
-            if re.match(r"(?i)\s*(?:citizen|authori[sz]ed|eligible|permanent resident)\b", str(answer)) and not re.search(
-                r"(?i)\b(?:not|t[uü]rk\w*|turkey)\b", str(answer)):
+            if re.match(r"(?i)\s*(?:citizen|authori[sz]ed|eligible|permanent resident)\b", str(answer)) and not (
+                    re.search(r"(?i)\bnot\b", str(answer)) or applicant.names_own_place(answer)):
                 return "a legal standing the applicant does not hold (status row)"
             if re.search(r"(?i)\bi already have an active\b", str(answer)):
                 return "something the record does not hold (the row itself)"
@@ -510,15 +515,14 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
     # PROSE SPEAKS FOR HIM TOO, WHATEVER THE BOX ASKS. Dye & Durham's
     # "Additional Details" went out "...I am fully authorized to work in
     # Canada..." from a model (2026-11-19): no legal label, so nothing above
-    # read it. A sentence that claims a standing he lacks, or denies the
-    # sponsorship he needs, is refused for a job outside Türkiye.
+    # read it. A sentence that claims a standing the applicant lacks, or denies the
+    # sponsorship the applicant needs, is refused for a job outside Türkiye.
     if not field.options and len(str(answer or "")) >= 25:
         job_data = {"location": str(getattr(engine.job, "location", "") or "")}
-        if not (_job_is_turkiye(job_data) or _role_scope_covers_turkiye(job_data)):
+        if not _no_permit_needed(job_data):
             said = normalize_text(answer)
             for sentence in re.split(r"(?<=[.!?;])\s+", str(answer)):
-                if answer_asserts_standing(sentence) and not re.search(
-                        r"(?i)\b(?:t[uü]rk\w*|turkey|turkiye|istanbul)\b", sentence):
+                if answer_asserts_standing(sentence) and not applicant.names_own_place(sentence):
                     return f"a legal standing the applicant does not hold (in the text: {sentence.strip()[:80]})"
             if re.search(r"\b(?:do not|don t|dont|will not|won t|would not|never|no longer)\s+(?:require|need)\w*\b.{0,40}\b(?:sponsor\w*|visa|work permit|permit)\b", said):
                 return "denies the sponsorship he needs (in the text)"
@@ -799,7 +803,6 @@ _CONSENT_OBJECT_RX = re.compile(
     r"privacy|terms|conditions|voorwaarden|datenschutz|privacidad|confidentialit|gizlilik|personal data|persoonsgegevens|data protection",
     re.I,
 )
-_TURKISH_RX = re.compile(r"\b(?:t[uü]rk\w*|turkey|turkish)\b", re.I)
 #: An opt-in to more mail is not part of an application: job alerts,
 #: newsletters, "similar offers by e-mail". The future-roles/talent-pool
 #: retention box has its own policy and is not matched here.
@@ -860,7 +863,7 @@ def _checkbox_policy(engine: FormEngine, field: DetectedField) -> tuple[str, str
         if citizenship:
             return ("No" if citizenship in eu else "Yes"), "NOT_EU_CITIZEN_STATEMENT"
     if _NO_LOCAL_POSTCODE_RX.search(label):
-        return ("No" if _TURKISH_RX.search(label) else "Yes"), "NO_LOCAL_POSTCODE"
+        return ("No" if applicant.names_own_place(label) else "Yes"), "NO_LOCAL_POSTCODE"
     if not field.required and _MAIL_OPT_IN_RX.search(label):
         return "No", "MAIL_OPT_IN_DECLINED"
     return None
@@ -1027,16 +1030,16 @@ _COUNTRY_FACT_INTENTS = {"RESIDENCE_COUNTRY", "NATIONALITY", "CITIZENSHIP_COUNTR
 def foreign_country_prefill(field: DetectedField) -> bool:
     """A country list holding a country that is not the applicant's, with
     Türkiye nowhere among its rows."""
-    from ..country_names import is_turkiye_option
+    from ..country_names import is_home_country
 
     if field.kind != "select" or not str(field.value or "").strip() or not field.options:
         return False
     if classify_intent(field.label, field.context_text, kind=field.kind,
                        options=list(field.options or [])) not in _COUNTRY_FACT_INTENTS:
         return False
-    if is_turkiye_option(str(field.value)):
+    if is_home_country(str(field.value)):
         return False
-    return not any(is_turkiye_option(str(o)) for o in field.options)
+    return not any(is_home_country(str(o)) for o in field.options)
 
 
 def reset_select_to_placeholder(engine, field: DetectedField) -> bool:
@@ -1103,13 +1106,13 @@ def _record_row_answer(engine: FormEngine, field: DetectedField) -> str:
         r"(?i)\b(?:country|countries|country\(s\))\b.{0,30}\b(?:hold|have)\b.{0,12}\bcitizenship\b"
         r"|\bcitizenship\b.{0,20}\b(?:country|countries|country\(s\))\b", label,
     ) and not re.search(r"(?i)^\W*(?:are|do|does|is|have|has)\b", label):
-        return str(personal.get("country_citizenship") or "Türkiye")
-    # He holds one nationality. A required "Additional Nationalities" prompt has
-    # no None row (Magnum stopped on it): his own is the only true one.
+        return str(personal.get("country_citizenship") or "") or None
+    # The applicant holds one nationality. A required "Additional Nationalities" prompt has
+    # no None row (Magnum stopped on it): their own is the only true one.
     if re.search(r"(?i)\b(?:additional|other|second)\s+nationalit", label):
         if not field.required:
             return "__BLANK__"
-        return str(personal.get("country_citizenship") or "Turkey")
+        return str(personal.get("country_citizenship") or "") or None
     part = re.search(r"(?i)\b(year|month)\s+of\s+birth\b|\bbirth\s+(year|month)\b|\bgeburts(jahr|monat)\b", label)
     birth = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(personal.get("date_of_birth") or ""))
     if part and birth:
@@ -1193,7 +1196,7 @@ def _bare_yes_as_sentence(label: str, answer: str) -> str:
     """
     own = re.sub(r"\s+", " ", re.sub(r"[\s*:]+$", "", str(label or ""))).strip()
     # "Please share any potential conflicts of interest or outside activities":
-    # his true No is a sentence here (Akamai spent 40 s of models on it).
+    # their true No is a sentence here (Akamai spent 40 s of models on it).
     if re.fullmatch(r"\s*(?:no|none)\.?\s*", str(answer), re.I) and re.search(r"(?i)\bconflicts? of interest\b", own):
         return "I have no conflicts of interest to declare."
     if not is_affirmative_answer(answer):
@@ -1205,10 +1208,10 @@ def _bare_yes_as_sentence(label: str, answer: str) -> str:
     visa = bool(re.search(r"(?i)\b(?:visa|sponsor\w*|work permit)\b", own))
     move = bool(re.search(r"(?i)\brelocat\w*\b", own))
     if re.search(r"(?i)\b(?:confirm|describe|explain|share|state|tell us)\b.{0,30}\b(?:situation|status|circumstances)\b", own) and (visa or move):
-        return ("I am a Turkish citizen living in Istanbul and I am ready to relocate for this role. "
+        return (f"I am {applicant.citizen_phrase()} and I am ready to relocate for this role. "
                 "I would need visa sponsorship / a work permit from the employer.")
     if re.search(r"(?i)\bsponsorship (?:requirements?|needs?|status|details?)\b", own):
-        return ("I am a Turkish citizen living in Istanbul, so I require visa sponsorship / a work permit "
+        return (f"I am {applicant.citizen_phrase()}, so I require visa sponsorship / a work permit "
                 "from the employer, both now and in the future.")
     return ""
 
@@ -1374,7 +1377,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             print(f"      [PERMIT-DETAIL] {str(field.label or '')[:60]}: izin yok (kayıt)")
 
     # A CITIZENSHIP HE HOLDS HAS NO END DATE. edara (Oracle): the citizenship
-    # card's optional "To Date" got his birth date, Oracle then demanded status
+    # card's optional "To Date" got their birth date, Oracle then demanded status
     # "Expired" and the page agent tried to set it (2026-11-18). An end/to
     # date inside a citizenship or nationality block stays empty.
     citizenship_block = re.search(r"(?i)\b(citizenship|nationality|staatsangeh\w*|vatanda[sş]l[ıi]k)\b",
@@ -1388,7 +1391,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
 
     # AN OPTIONAL "IF IT IS DIFFERENT, EXPLAIN" BOX ANSWERS A CONDITION HE DOES
     # NOT MEET. NSPA: "If the present nationality is different from the
-    # nationality at birth, provide an explanation" got "Türkiye" -- his
+    # nationality at birth, provide an explanation" got "Türkiye" -- their
     # nationality never changed. Only nationality/name/citizenship conditions,
     # whose truth the record holds.
     if chosen is None and not field.required and field.kind in {"text", "textarea"} and re.search(
@@ -1416,7 +1419,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
 
     # NOBODY REFERRED HIM, AND HE IS NOT AN INSIDER ASKING TO MOVE. NSPA: "If you
     # were referred by an NSPA staff member, please provide the full name of
-    # the person that referred you" got his own name; "I am requesting a
+    # the person that referred you" got their own name; "I am requesting a
     # transfer" (internal staff only) was ticked by a model.
     label_text = str(field.label or "")
     if chosen is None and field.kind in {"text", "textarea"} and re.search(
@@ -1471,14 +1474,15 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # HIS MOTHER TONGUE IS A RECORD (Exness, 2026-10-29: waited for a model).
     if chosen is None and field.kind in {"text", "textarea", "select", "combobox"} and re.search(
             r"(?i)^\W*(?:what is your |your )?(?:native language|mother tongue|first language)\W*$", str(field.label or "")):
-        native = "Turkish"
-        if field.options:
-            native = find_option("Turkish", list(field.options)) or find_option("Türkçe", list(field.options)) or ""
+        native = applicant.native_language()
+        if native and field.options:
+            native = next((row for row in (find_option(n, list(field.options))
+                                           for n in applicant.language_spellings(native)) if row), "")
         if native:
             chosen = (field, native)
             chosen_meta = {"source": "PROFILE_RECORD", "intent": "NATIVE_LANGUAGE"}
 
-    # A DAY OF THE WEEK IS AN AVAILABILITY TICK: he can work any day. Venues
+    # A DAY OF THE WEEK IS AN AVAILABILITY TICK: the applicant can work any day. Venues
     # NSW (Dayforce) drew Sunday..Saturday boxes; left empty, coverage asked
     # the model about each and the job timed out (2026-10-28).
     if chosen is None and field.kind == "checkbox" and re.fullmatch(
@@ -1561,7 +1565,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     if field.kind == "checkbox" and re.fullmatch(r"[abc][12]", label_n):
         prefs = dict((engine.profile_data or {}).get("preferences") or {})
         context_n = normalize_text(str(field.context_text or ""))
-        language = next((name for name in ("german", "turkish", "dutch", "french", "spanish", "italian", "english")
+        language = next((name for name in sorted(_LANGUAGE_NAMES, key=lambda n: n == "english")
                          if name in context_n), "english")
         held = normalize_text(str(prefs.get(f"{language}_cefr") or "")).strip()
         if held:
@@ -1881,12 +1885,12 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         field.kind == "select" and not field.required and not str(field.value or "").strip()
         and len(list(field.options or [])) >= 10
     ):
-        from ..country_names import is_turkiye_option
+        from ..country_names import is_home_country
         if classify_intent(field.label, field.context_text, kind=field.kind,
                            options=list(field.options)) in _COUNTRY_FACT_INTENTS \
-                and not any(is_turkiye_option(str(o)) for o in field.options) \
+                and not any(is_home_country(str(o)) for o in field.options) \
                 and not_applicable_option(list(field.options)) is None:
-            _skip(ignored_optional, field, "ülke listesinde Türkiye yok (opsiyonel)")
+            _skip(ignored_optional, field, f"ülke listesinde {applicant.home().name} yok (opsiyonel)")
             engine._deferred_operations.add(engine._operation_key(field))
             return None
     # A NOTE NOBODY ASKED FOR STAYS EMPTY. "P.S. optional" got "Turkey" on three
@@ -1989,7 +1993,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         profile_answer = engine._deterministic_profile_answer(field)
         # A REQUIRED WEBSITE TAKES THE LINKEDIN PROFILE. Banco BAI's required
         # "URL pessoal" stopped as "profile fact missing"; the applicant's
-        # public page is his LinkedIn.
+        # public page is their LinkedIn.
         if not profile_answer and protected_semantic in {"website", "social_profile"} and field.required:
             profile_answer = str((dict(getattr(engine.answer_engine.profile, "personal", {}) or {})).get("linkedin_url") or "").strip() or None
         # A VOLUNTARY SURVEY IS NOT VOLUNTEERED INTO. Greenhouse's optional
@@ -2002,7 +2006,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         # holds only where one is on the form: Workday's Canadian "Voluntary
         # Disclosures" has none, and its sex/gender rows were left blank
         # beside a race row the policy answered.
-        # ...unless the applicant has recorded his survey answers: then the
+        # ...unless the applicant has recorded their survey answers: then the
         # consent box is ticked by policy (policy_demographics) and the survey
         # is answered (user, 2026-10-12: "diversity sorularını yapamıyor").
         recorded_survey = any(
@@ -2055,7 +2059,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     #
                     # Jobvite's "Province / State" on a Fremont, CA role
                     # lists the 50 US states and offers "Not Applicable"
-                    # as its first row. The applicant lives in Istanbul,
+                    # as its first row. The applicant lives in one city,
                     # so no state matched and the run stopped dead on an
                     # unrecoverable checkpoint -- with the form's own
                     # answer for exactly this case sitting in the list.
@@ -2085,11 +2089,11 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     # Google Careers' "Address" is a country picker (Afghanistan,
                     # Åland Islands, ...): "Istanbul, Turkey" matched no row and
                     # the job stopped. The applicant's country row answers it.
-                    from ..country_names import is_turkiye_option
+                    from ..country_names import is_home_country
                     rows = [str(row) for row in (field.options or [])]
-                    turkey_rows = [row for row in rows if is_turkiye_option(row)]
-                    if len(rows) >= 30 and turkey_rows and re.search(r"turk|türk", str(profile_answer), re.I):
-                        visible_profile_choice = turkey_rows[0]
+                    home_rows = [row for row in rows if is_home_country(row)]
+                    if len(rows) >= 30 and home_rows and applicant.home().named_in(profile_answer):
+                        visible_profile_choice = home_rows[0]
                         print(f"      [PROFILE-FIRST] {field.label[:60]}: ülke listesi; {visible_profile_choice} seçildi")
                     # A CITY/STATE BOX SHOWING ANOTHER CONTROL'S ROWS. SuccessFactors'
                     # paginated State/Province picklist was read with the open gender
@@ -2099,11 +2103,12 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     # place is typed into the control's own search list.
                     genders = [row for row in rows if canonical_gender(row) in {"male", "female"}]
                     if visible_profile_choice is None and protected_semantic in {"city", "state"} and (
-                        len(genders) >= 2 or (len(rows) >= 30 and turkey_rows)
+                        len(genders) >= 2 or (len(rows) >= 30 and home_rows)
                         # Oracle's City LOV after Türkiye lists localities from "1. AVSAR";
                         # Istanbul is further down and only a search reaches it.
                         or (protected_semantic == "city" and len(rows) >= 30)
-                        or (len(rows) <= 4 and not any(re.search(r"(?i)istanbul|turk|other|not applicable|n/a|outside", r) for r in rows))
+                        or (len(rows) <= 4 and not any(
+                            applicant.names_own_place(r) or re.search(r"(?i)other|not applicable|n/a|outside", r) for r in rows))
                     ):
                         print(f"      [PROFILE-FIRST] {field.label[:60]}: okunan satırlar başka kontrolün; '{profile_answer}' yazılarak aranacak")
                         field = replace(field, options=[])
@@ -2117,16 +2122,16 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     dial_rows = [row for row in real_rows if re.search(r"\+\s?\d{1,4}\b", str(row))]
                     if len(dial_rows) >= 0.8 * len(real_rows):
                         try:
-                            shows_turkey = bool(engine._dial_control_shows_turkey(field))
+                            shows_home = bool(engine._dial_control_shows_home(field))
                         except Exception as exc:  # noqa: BLE001
-                            obs.swallowed(exc, "phone_label_on_dial.shows_turkey")
-                            shows_turkey = False
-                        if shows_turkey:
-                            _skip(ignored_optional, field, "ülke kodu zaten Türkiye")
+                            obs.swallowed(exc, "phone_label_on_dial.shows_home")
+                            shows_home = False
+                        if shows_home:
+                            _skip(ignored_optional, field, f"ülke kodu zaten {applicant.dial_code()}")
                             engine._deferred_operations.add(engine._operation_key(field))
-                            print(f"      [PHONE-DIAL] {field.label[:50]}: ülke kodu düğmesi zaten Türkiye; geçildi")
+                            print(f"      [PHONE-DIAL] {field.label[:50]}: ülke kodu düğmesi zaten {applicant.dial_code()}; geçildi")
                             return None
-                        visible_profile_choice = engine._turkey_dial_option(dial_rows)
+                        visible_profile_choice = engine._home_dial_option(dial_rows)
                         if visible_profile_choice is not None:
                             print(f"      [PHONE-DIAL] {field.label[:50]}: telefon etiketi ülke kodu listesinde; "
                                   f"{visible_profile_choice} seçiliyor")
@@ -2219,8 +2224,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                             break
                     # Curium (SuccessFactors): with Country = Türkiye the State
                     # list holds one row, the country itself ("Turkey").
-                    if visible_profile_choice is None and len(real_rows) == 1 and re.fullmatch(
-                            r"(?i)\s*(?:t[uü]rk[iİ]ye|turkey|t[uü]rkei|turquie|turqu[ií]a|turchia|turkije)\s*", str(real_rows[0])):
+                    if visible_profile_choice is None and len(real_rows) == 1 and applicant.own_country_key(real_rows[0]):
                         visible_profile_choice = str(real_rows[0])
                         print(f"      [PROFILE-FIRST] {field.label[:60]}: bölge listesinin tek satırı ülkenin kendisi; '{real_rows[0]}' seçildi")
                 if visible_profile_choice is None:
@@ -2266,11 +2270,11 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     if chosen is None and field.kind in {"select", "combobox"} and re.fullmatch(
             r"(?:country|country region|country of residence|residence country|home country|land|pays|pais|paese)",
             normalize_text(str(field.label or "")).replace("/", " ").strip(" *:")):
-        from ..country_names import is_turkiye_option
+        from ..country_names import is_home_country
         real_rows = [str(o).strip() for o in (field.options or [])
                      if str(o).strip() and not re.match(r"(?i)\W*(?:select|choose|please|bitte|--)", str(o).strip())]
         if 2 <= len(real_rows) < 30 and not any(
-            is_turkiye_option(r) or re.search(r"(?i)\b(?:other|autre|andere|rest of|international|outside|any)\b", r)
+            is_home_country(r) or re.search(r"(?i)\b(?:other|autre|andere|rest of|international|outside|any)\b", r)
             for r in real_rows
         ) and any(re.fullmatch(r"(?i)(?:united states(?: of america)?|usa?|canada|united kingdom|uk|germany|australia|france|ireland)", r)
                   for r in real_rows):
@@ -2279,10 +2283,10 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     f"Adres listesi başvuranın ülkesini içermiyor: {field.label[:60]}; {real_rows[:6]}",
                     phrase="residence list", kind="explicit",
                 )
-            _skip(ignored_optional, field, "ülke listesinde Türkiye yok (opsiyonel)")
+            _skip(ignored_optional, field, f"ülke listesinde {applicant.home().name} yok (opsiyonel)")
             engine._deferred_operations.add(engine._operation_key(field))
             engine._mark_deliberate_blank(field)
-            print(f"      [PROFILE-FIRST] {field.label[:60]}: listede Türkiye yok; boş bırakıldı ({', '.join(real_rows[:4])})")
+            print(f"      [PROFILE-FIRST] {field.label[:60]}: listede {applicant.home().name} yok; boş bırakıldı ({', '.join(real_rows[:4])})")
             return None
 
     # V70 repeatable collection policy.  Generic labels such as
@@ -2360,8 +2364,8 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 chosen_meta = {"source": "REPEAT_ROW_PROFILE", "intent": "HISTORY_ROW"}
                 print(f"      [ROW] {field.label[:60]}: {str(row_value)[:100]}")
 
-    # HISTORY "WITHIN COMPANY" IS HIS HISTORY AT THE EMPLOYER: he has none.
-    # MIT Lincoln's "Work Experience Within Company" row got his NORTHWIND title,
+    # HISTORY "WITHIN COMPANY" IS HIS HISTORY AT THE EMPLOYER: the applicant has none.
+    # MIT Lincoln's "Work Experience Within Company" row got their NORTHWIND title,
     # "IT" and today's date while "Outside Work Experience" stayed empty
     # (2026-12-11).
     if chosen is None and not field.required and re.search(
@@ -2479,7 +2483,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # MILITARY SERVICE STATUS IS A RECORD (Turkish forms: "Askerlik durumu"
     # Yapıldı / Muaf / Tecilli). Only personal.military_service answers it;
     # without it a required one is the applicant's, an optional one blank --
-    # a model must never pick "Yapıldı" for him.
+    # a model must never pick "Yapıldı" for them.
     if chosen is None and re.search(
         r"askerlik|military service (?:status|obligation)|military status|wehrdienst|service militaire",
         normalize_text(str(field.label or "")),
@@ -2684,7 +2688,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
 
     # THE SOURCE'S SECOND LIST NAMES THE SITE. ZF (SuccessFactors) asks "How
     # did you hear about us?" and then "Details" whose rows are job boards;
-    # no rule answered it and the job ran out of time. He found it on LinkedIn.
+    # no rule answered it and the job ran out of time. The applicant found it on LinkedIn.
     if chosen is None and field.kind in {"select", "combobox", "radio"} and field.options and re.search(
         r"(?i)^\s*(details?|specify|please specify|source details?|sub[- ]?source|which (?:one|site|website|platform|job board)|specific source)\b",
         str(field.label or ""),
@@ -2878,7 +2882,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     part_id = str(getattr(field, "dom_id", "") or "")
     if chosen is None and re.search(r"countryphonecode|phonecountrycode|dialcode", part_id, re.I):
         shown = str(field.value or "")
-        chosen = (field, shown if re.search(r"\+\s?90|t[uü]rk", shown, re.I) else "Türkiye (+90)")
+        chosen = (field, shown if applicant.phone_country().is_row(shown) else applicant.phone_country().dial_label)
         chosen_meta = {"source": "PHONE_PART", "intent": "PHONE_COUNTRY_CODE"}
     elif chosen is None and not field.required and re.search(r"extension|durchwahl|dahili", part_id, re.I):
         _skip(ignored_optional, field, "telefon dahili numara (opsiyonel)")
@@ -3026,16 +3030,15 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         r"(?i)\b(?:which|what) languages?\b.{0,40}\b(?:fluent|speak|know)|\blanguages? (?:do you|you) (?:speak|know)\b|\blanguages? spoken\b",
         str(field.label or ""),
     ):
-        prefs = dict((engine.profile_data or {}).get("preferences") or {})
         levels = {"C2": "native", "C1": "professional, C1", "B2": "upper-intermediate, B2", "B1": "intermediate, B1",
                   "A2": "basic, A2", "A1": "basic, A1"}
         fluent_only = bool(re.search(r"(?i)fluent", str(field.label or "")))
         parts = []
-        for name in ("turkish", "english", "german", "french", "spanish", "dutch", "italian"):
-            cefr = str(prefs.get(f"{name}_cefr") or "").upper()
+        for item in applicant.languages():
+            cefr = item.cefr.upper()
             if not cefr or (fluent_only and cefr not in {"C1", "C2"}):
                 continue
-            parts.append(f"{name.capitalize()} ({'native' if name == 'turkish' else levels.get(cefr, cefr)})")
+            parts.append(f"{item.name} ({'native' if item.native else levels.get(cefr, cefr)})")
         if parts:
             chosen = (field, ", ".join(parts))
             chosen_meta = {"source": "PROFILE_RECORD", "intent": "LANGUAGE_PROFICIENCY"}
@@ -3055,13 +3058,13 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 "company": str(getattr(engine.job, "company", "") or ""),
             }
             country = claim_country(claim, job_dict)
-            if country and country != "turkiye" and legal_truth(
+            if country and country != applicant.home().key and legal_truth(
                 claim, facts={}, applicant=dict(getattr(engine, "profile_data", {}) or {}), job=job_dict,
             ) is False:
                 place = "Australia" if country == "australia" else country.replace("_", " ").title()
                 chosen = (field, (
-                    f"I do not currently hold working rights in {place}. I am a Turkish citizen based in "
-                    f"Istanbul and would need employer visa sponsorship to work there."
+                    f"I do not currently hold working rights in {place}. I am {applicant.citizen_phrase('based in')} "
+                    f"and would need employer visa sponsorship to work there."
                 ))
                 chosen_meta = {"source": "LEGAL_CLAIM", "intent": "WORK_AUTHORIZATION"}
                 print(f"      [LEGAL-TEXT] {str(field.label or '')[:70]}: çalışma hakkı yok ({place})")
@@ -3120,10 +3123,10 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             opts = [str(o) for o in (field.options or []) if str(o).strip()]
             if field.kind == "select" and len(opts) >= 50 and re.search(r"(?i)country|residen|nationalit|\bland\b|pays|pa[ií]s", str(field.label or "")):
                 from ..utils import canonical_country_option
-                if not any(canonical_country_option(o) == "turkiye" for o in opts):
+                if applicant.home() and not any(canonical_country_option(o) for o in opts):
                     raise LocationBlocked(
-                        f"Ülke listesinde Türkiye yok: {field.label[:80]} ({len(opts)} ülke)",
-                        phrase="country list without Türkiye", kind="explicit",
+                        f"Ülke listesinde {applicant.home().name} yok: {field.label[:80]} ({len(opts)} ülke)",
+                        phrase="country list without the applicant's country", kind="explicit",
                     )
             try:
                 plan = engine.ai_field_action_resolver(asked_field, observation)
@@ -3168,9 +3171,9 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     #
                     # A missing licence number must stop the run. A
                     # question about what the applicant is willing to do
-                    # must not: he answered it once, in his profile, and
+                    # must not: the applicant answered it once, in their profile, and
                     # the field-scoped model sees that stance together
-                    # with his whole history. Stopping there threw away
+                    # with their whole history. Stopping there threw away
                     # a finished form over its last question.
                     if not engine._stance_or_open_question(field):
                         print("      [MANUAL-FIELD] satırlar: "
@@ -3368,8 +3371,8 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     if (selected_field.kind == "textarea" and re.fullmatch(r"\s*\d{1,2}\s*", str(answer))
             and re.match(r"(?i)\W*(?:do|did|have|are)\s+you\b", str(selected_field.label or ""))
             and re.search(r"(?i)\byears?\b", str(selected_field.label or ""))):
-        answer = (f"I have about {str(answer).strip()} years of relevant experience in IT support, "
-                  "infrastructure and operations.")
+        answer = (f"I have about {str(answer).strip()} years of relevant experience"
+                  + (f" in {applicant.field_words()}." if applicant.field_words() else "."))
     honest_languages = _held_languages_only(engine, selected_field, str(answer))
     if honest_languages is not None and honest_languages != str(answer):
         print(f"      [TRUTH-GUARD] {str(selected_field.label or '')[:60]}: konuşulmayan dil işaretlenmez "
@@ -3512,7 +3515,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     if wanted_language:
         obs.event("answer.wrong_language", level="WARNING", label=str(selected_field.label or "")[:160],
                   wanted=wanted_language, source=str(chosen_meta.get("source") or ""))
-        print(f"      [LANG-GUARD] {str(selected_field.label or '')[:60]}: Türkçe cevap reddedildi; "
+        print(f"      [LANG-GUARD] {str(selected_field.label or '')[:60]}: {applicant.native_language()} cevap reddedildi; "
               f"{wanted_language} olarak yeniden soruluyor")
         retry = None
         resolver = getattr(engine, "ai_field_resolver", None)
@@ -3520,7 +3523,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             try:
                 retry = resolver(replace(
                     selected_field,
-                    label=f"{selected_field.label} [Answer in {wanted_language}, never in Turkish.]",
+                    label=f"{selected_field.label} [Answer in {wanted_language}, never in {applicant.native_language()}.]",
                 ))
             except Exception as exc:  # noqa: BLE001
                 obs.swallowed(exc, "answer.wrong_language_retry")

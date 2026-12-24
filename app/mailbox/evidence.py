@@ -79,7 +79,7 @@ def clean_body(body: str) -> str:
     """The text a person would see. Idempotent, safe to call twice.
 
     Measured on 8258 real mails: text parts arrive with HTML entities left in
-    ("f&uuml;r", "Yigit&nbsp;Tuncay"), invisible padding and CSS, and each of
+    ("f&uuml;r", "Zoe&nbsp;Sample"), invisible padding and CSS, and each of
     those silently defeats a vocabulary written for the visible words.
     """
     if not body:
@@ -125,7 +125,7 @@ def sentences(body: str) -> list[str]:
     # sentence break: "den Auswahlprozess mit anderen\nBewerbern fortzusetzen"
     # split into two halves and neither half was a rejection. A single break
     # after an unfinished line joins; a blank line or ended sentence splits.
-    # Only a long line is a wrapped one; "Dear Yigit" on its own stays apart.
+    # Only a long line is a wrapped one; "Dear Zoe" on its own stays apart.
     lines = text.splitlines()
     joined: list[str] = []
     for line in lines:

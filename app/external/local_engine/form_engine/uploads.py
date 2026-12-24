@@ -423,9 +423,9 @@ class FileUploadMixin(FormEngineConstants):
                       const dot=wanted.lastIndexOf('.');
                       const stem=dot>0 ? wanted.slice(0,dot) : wanted;
                       const ext=dot>0 ? wanted.slice(dot) : '';
-                      // A TRUNCATED NAME IS ONE TOKEN ("yigit_tunc...ucture.pdf"),
+                      // A TRUNCATED NAME IS ONE TOKEN ("zoe_samp...ucture.pdf"),
                       // not a head and a tail anywhere on the page: the CV's
-                      // "yigit_" and the advert's "Infrastructure" read as the
+                      // "zoe_" and the advert's "Infrastructure" read as the
                       // cover letter already uploaded, so it never was (KUKA).
                       if(stem.length>=10){
                         const esc=v=>v.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
@@ -1277,8 +1277,8 @@ class FileUploadMixin(FormEngineConstants):
         """Let a CV parser finish writing the form before the engine does.
 
         Ashby's "Autofill from resume" answers seconds after the upload and
-        writes ITS reading of the CV over the boxes -- "Tuncay" over the
-        engine's "Yigit Tuncay", twice, until the engine gave the name up.
+        writes ITS reading of the CV over the boxes -- "Sample" over the
+        engine's "Zoe Sample", twice, until the engine gave the name up.
         Wait for the network to go quiet, then for the boxes' values to stop
         changing, before the ordered pass writes anything.
         """
@@ -1620,7 +1620,7 @@ class FileUploadMixin(FormEngineConstants):
                 continue
             # Evidence, not hope: the page names the attached file. HR-ON
             # names it in the frame that HOLDS the upload frame, not in the
-            # top document, and strips the separators ("YigitTuncayCV.pdf"):
+            # top document, and strips the separators ("ZoeSampleCV.pdf"):
             # both uploads were attached while this waited 16 s each.
             stem = compact(Path(name).stem)[:20]
             holders = [self.page.main_frame]

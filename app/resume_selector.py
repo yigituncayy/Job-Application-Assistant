@@ -48,15 +48,15 @@ class ResumeSelector:
         self.default_filename = str(
             resume_cfg.get("default_filename")
             or legacy
-            or "Candidate_CV.pdf"
+            or "CV.pdf"
         ).strip()
         self.international_filename = str(
             resume_cfg.get("international_filename")
-            or "Candidate_CV_International.pdf"
+            or "CV_International.pdf"
         ).strip()
         self.turkish_filename = str(
             resume_cfg.get("turkish_filename")
-            or "Candidate_CV_TR.pdf"
+            or self.default_filename
         ).strip()
         self._validate()
 
@@ -79,7 +79,8 @@ class ResumeSelector:
         """Pick the CV to submit.
 
         The rule is the advert's own language, not its country: a Turkish
-        advert gets the Turkish CV, and everything else gets the standard one.
+        advert gets the Turkish CV (when one is configured), and everything
+        else gets the standard one.
         Location is still reported so the log keeps saying where the job was.
         """
         try:
@@ -93,7 +94,7 @@ class ResumeSelector:
             return ResumeChoice(
                 filename=self.turkish_filename,
                 rule="turkish_description",
-                detected_country=self.detect_no_photo_country(location) or "Türkiye",
+                detected_country=self.detect_no_photo_country(location) or "Turkish advert",
             )
 
         return ResumeChoice(

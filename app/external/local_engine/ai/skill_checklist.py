@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
-from pathlib import Path
+from app import applicant as person
 
 from .legal_claim import read_legal_claim
 from .semantic_base import normalize_text
@@ -64,6 +64,34 @@ _EXCLUSIVE_ROW = re.compile(
 )
 
 
+# HOW THE PERSON WANTS TO BE HIRED TAKES EVERY ROW. i4m "I want to work as"
+# (Freelance / Payroll (consultancy) / Payroll (no consultancy)) is a
+# multi-select; one row was picked fifteen times (owner, 2026-12-25). Read from
+# the ROWS: every one names a hiring arrangement. A question about the past or
+# the present position is a record, not a wish.
+_ENGAGEMENT_ROW = re.compile(
+    r"\b(freelanc\w*|payroll\w*|consultan\w*|contract\w*|permanent|temporary|temp|interim|full time|part time|fulltime|parttime|"
+    r"b2b|self employed|zzp|cdi|cdd|w2|1099|corp to corp|c2c|employment|employee|vast|loondienst|detachering|"
+    r"festanstellung|unbefristet|befristet|vollzeit|teilzeit|freiberuflich|umowa|uop|tam zamanli|yari zamanli|sozlesmeli)\b"
+)
+_ENGAGEMENT_PAST = re.compile(
+    r"\b(ever|previous\w*|former\w*|worked|were you|have you|are you (?:a|an|currently)|current\w*|status|last|relative\w*)\b"
+)
+
+
+def engagement_list_value(question: str, options: list[str], kind: str) -> str | None:
+    """Every hiring arrangement a multi-answer list offers, or None."""
+    rows = [str(x).strip() for x in list(options or []) if str(x).strip()]
+    if str(kind or "").casefold() not in {"checkbox_group", "multiselect"}:
+        return None
+    keep = [row for row in rows if not _EXCLUSIVE_ROW.match(normalize_text(row))]
+    if len(keep) < 2 or len(keep) > 12 or _ENGAGEMENT_PAST.search(normalize_text(question)):
+        return None
+    if not all(_ENGAGEMENT_ROW.search(normalize_text(row)) for row in keep):
+        return None
+    return "||".join(keep)
+
+
 def skill_checklist_value(question: str, options: list[str], kind: str) -> str | None:
     """Every non-exclusive row, joined with ``||``; None when not a skill list."""
     rows = [str(x).strip() for x in list(options or []) if str(x).strip()]
@@ -71,6 +99,9 @@ def skill_checklist_value(question: str, options: list[str], kind: str) -> str |
         return None
     if str(kind or "").casefold() not in {"checkbox_group", "multiselect"}:
         return None
+    engagement = engagement_list_value(question, rows, kind)
+    if engagement:
+        return engagement
     text = normalize_text(question)
     # "Programming/scripting languages" are tools, not the spoken languages
     # the language owner answers.
@@ -123,11 +154,10 @@ _ROW_FILLER = frozenset(
 
 @lru_cache(maxsize=1)
 def _record_words() -> str:
-    root = Path(__file__).resolve().parents[2]
     text = ""
-    for name in ("career_knowledge.json", "profile.json"):
+    for path in (person.knowledge_path(), person.profile_path()):
         try:
-            text += " " + (root / name).read_text(encoding="utf-8")
+            text += " " + path.read_text(encoding="utf-8")
         except OSError:
             continue
     return f" {normalize_text(text)} "
@@ -159,7 +189,7 @@ def _in_record(row: str) -> bool:
 # Simple Life asked "Do you have hands-on experience managing a macOS device
 # fleet?" and the model answered No. Under the answering doctrine a bare
 # "never did it" is the wrong answer to a tool/method question: the closest
-# real experience carries over (he runs Windows/Linux fleets, MDM, endpoint
+# real experience carries over (the applicant runs Windows/Linux fleets, MDM, endpoint
 # security). Records - certificates, licences, degrees, clearance, a named
 # former employer - keep their own owners and are never read here.
 _EXPERIENCE_ASK = re.compile(
@@ -178,7 +208,7 @@ _RECORD_WORDS = re.compile(
     r"with us|for us|here before|worked here|(this|our) (company|organi[sz]ation|firm|team)"
     # AN INDUSTRY IS A RECORD (answer_truth keeps the same list): Eurobank's
     # "Do you have professional experience in the Banking Sector?" went Yes
-    # (2026-12-11). His employers: IT services, e-commerce, glass.
+    # (2026-12-11). Their employers: IT services, e-commerce, glass.
     r"|sector|industry|pharma\w*|biotech\w*|life sciences?|medical devices?|clinical|gxp|gmp|hospital|healthcare|"
     r"banking|bank|financial services|fintech|insurance|aerospace|aviation|defen[cs]e|military|oil (and|&) gas|"
     r"automotive|maritime|shipping|public sector|government|telecom\w*)\b"
@@ -203,7 +233,7 @@ def experience_question_yes(question: str, options: list[str], kind: str) -> str
         return yes[0]
     # GRADED YES ROWS: "Yes, basic-level / Yes, advanced-level working
     # experience" (electrogrup, DNS/DHCP). The owner runs these systems in
-    # production, so the strongest rung up to "advanced" is his answer;
+    # production, so the strongest rung up to "advanced" is their answer;
     # "expert" is not claimed while an intermediate/advanced rung exists. Rows that carry
     # numbers (years) are records and stay with their owner.
     graded = [(_yes_rung(normalize_text(row)), row) for row in yes if not re.search(r"\d", row)]

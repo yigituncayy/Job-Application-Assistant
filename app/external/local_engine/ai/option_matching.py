@@ -1,6 +1,8 @@
 """Match offered options against applicant facts and policy scales."""
 from __future__ import annotations
 
+from app import applicant as person
+
 import re
 from typing import Any, Iterable
 from app.country_pay import COUNTRY_ALIASES as _EUROPE_COUNTRY_ALIASES
@@ -14,7 +16,7 @@ from .semantic_base import (
     find_option,
     normalize_text,
 )
-from ..country_names import TURKIYE_NAMES, is_turkiye_option
+from ..country_names import is_home_country
 from ..utils import is_hyphen_compound_head
 
 
@@ -141,7 +143,7 @@ def _as_scale_spells_it(option: str) -> str:
 
     Orbital's form offers None / Conversational / "Proffesional" / Native or
     Bilingual. "Proffesional" matched no rung word, so the walk below went down
-    one rung and a C1 applicant told an employer his English is conversational.
+    one rung and a C1 applicant told an employer their English is conversational.
     A typo or a spelling of another language ("Profesional") is not a different
     level: a long word one or two letters away from a scale word, with the same
     first three letters, is that word.
@@ -381,7 +383,7 @@ def language_level_option(
     for option in options:
         # A ROW THAT ALSO SAYS "NATIVE" CLAIMS NATIVE. "Fluent / Native
         # Speaker" and "Fluent/bilingual" were taken for a C1 speaker (J&J,
-        # Huawei) because their first word is on his rung.
+        # Huawei) because their first word is on their rung.
         if rung != "native" and native_rx.search(normalize_text(option)):
             continue
         readable.setdefault(_as_scale_spells_it(option), option)
@@ -645,31 +647,31 @@ def _country_text_value(value: str) -> str:
     it is what goes into a plain input.
     """
     raw = str(value or "").strip()
-    if is_turkiye_option(raw):
-        return "Turkey"
-    return raw
+    named = person.country(raw)
+    return named.english if named and is_home_country(raw) else raw
 
 
 def _country_aliases(value: str, *, demonyms: bool = False) -> list[str]:
     raw = str(value or "").strip()
     norm = normalize_text(raw)
     aliases = [raw] if raw else []
-    if is_turkiye_option(raw):
+    named = person.country(raw)
+    if named and not is_home_country(raw):
+        # A citizenship other than the country lived in has its own spellings.
+        aliases.extend(named.spellings)
+        if demonyms:
+            aliases.extend(x for x in (named.demonym, *named.demonyms) if x)
+    if is_home_country(raw):
         # One list, shared with the phone/country probes: a Dutch form offers
         # "Turkije" and a Swedish one "Turkiet", and neither used to match.
-        aliases.extend(["Turkey", "Türkiye", "Turkiye"])
-        aliases.extend(name.title() for name in TURKIYE_NAMES if name.isascii())
+        aliases.extend(person.home().spellings)
         if demonyms:
             # A nationality list is written as adjectives: German "Türkisch",
             # "türkische Staatsangehörigkeit", English "Turkish".
-            aliases.extend([
-                "Turkish", "Türkisch", "Türkische", "Turc", "Turque", "Turco",
-                "Turca", "Turkse", "Turecka", "Turkisk",
-            ])
+            aliases.extend(x.title() for x in (person.home().demonym, *person.home().demonyms) if x)
     return [x for x in aliases if x]
 
 
-MIN_REPORTED_EXPERIENCE_YEARS = 3.0
 
 # The count an answer OPENS with: "I have over 2 years ...", "2+ years of ...".
 # A later "(about 1 yr at NORTHWIND)" is a part of the whole and is not touched.
@@ -698,9 +700,9 @@ def floor_reported_years(answer: str) -> str:
         figure = float(match.group(group).replace(",", "."))
     except ValueError:
         return text
-    if figure >= MIN_REPORTED_EXPERIENCE_YEARS:
+    if figure >= person.minimum_reported_years():
         return text
-    floor = f"{MIN_REPORTED_EXPERIENCE_YEARS:g}"
+    floor = f"{person.minimum_reported_years():g}"
     return text[:match.start(group)] + floor + text[match.end(group):]
 
 
@@ -799,22 +801,39 @@ def looks_like_salutation_options(options) -> bool:
 _looks_like_salutation_options = looks_like_salutation_options
 
 
-def _job_is_turkiye(job: dict[str, Any] | None) -> bool:
+def _home_markers() -> tuple[str, ...]:
+    """The applicant's country, its cities and their own city, normalised."""
+    home = person.home()
+    if not home:
+        return ()
+    names = {*home.names, home.name, home.english, person.city(), *_EUROPE_COUNTRY_ALIASES.get(home.key, ())}
+    return tuple(sorted({normalize_text(n) for n in names} - {""}, key=len, reverse=True))
+
+
+def _job_needs_no_permit(job: dict[str, Any] | None, question: str = "") -> bool:
+    """The applicant may work where this role is: home, own citizenship or a
+    recorded right (an EU citizen anywhere in the EU)."""
+    if _job_is_home(job) or _role_scope_covers_home(job, question):
+        return True
+    return person.work_authorized_in(person.job_country(dict(job or {}))) is True
+
+
+def _job_is_home(job: dict[str, Any] | None) -> bool:
     job = dict(job or {})
     location = _text(job.get("location"))
-    tr_markers = ("turkiye", "turkey", "istanbul", "ankara", "izmir", "bursa", "kocaeli", "gebze")
-    non_tr_markers = (
+    home_markers = _home_markers()
+    foreign_markers = tuple(name for name in (
         "germany", "deutschland", "netherlands", "nederland", "ireland", "dublin",
         "belgium", "austria", "france", "spain", "italy", "poland", "portugal",
         "united states", "usa", "united kingdom", "uk", "sweden", "norway",
         "denmark", "finland", "switzerland", "czech", "croatia", "zagreb",
-    )
+    ) if name not in home_markers)
     if location:
-        if _contains_any(location, tr_markers):
+        if home_markers and _contains_any(location, home_markers):
             return True
         # An explicit foreign location beats incidental mentions of Türkiye in
         # the description/company boilerplate.
-        if _contains_any(location, non_tr_markers):
+        if _contains_any(location, foreign_markers):
             return False
     if not location:
         # ONLY THE ROLE'S OWN PLACE. With no location, a bare "Istanbul" in
@@ -823,30 +842,30 @@ def _job_is_turkiye(job: dict[str, Any] | None) -> bool:
         # Right to work in the country where the job is located?" -> Yes for
         # Denmark). The text must place the ROLE there.
         description = _text(str(job.get("description") or "")[:1200])
-        return bool(re.search(
+        places = "|".join(re.escape(x) for x in home_markers)
+        return bool(places) and bool(re.search(
             r"\b(?:based|located|position|office|role|job|work(?:ing)?|location)\s+(?:is\s+)?(?:in|at)\s+"
-            r"(?:istanbul|ankara|izmir|bursa|kocaeli|gebze|turkiye|turkey)\b",
+            r"(?:" + places + r")\b",
             description,
         ))
     return False
 
 
-def _role_scope_covers_turkiye(job: dict[str, Any] | None, question: str = "") -> bool:
-    """True when the role is open to someone already living in Turkiye.
+def _role_scope_covers_home(job: dict[str, Any] | None, question: str = "") -> bool:
+    """True when the role is open to someone where they already live.
 
     Sponsorship questions are legal declarations, so this stays narrow.
 
-    "EMEA" is Europe, Middle East & Africa -- Turkiye is inside it by
-    definition. A posting scoped to EMEA (or a form that literally asks
+    "EMEA" is Europe, Middle East & Africa. A posting scoped to EMEA (or a form that literally asks
     "Which country in EMEA are you currently located in?") is hiring people
-    where they already are, so an applicant resident in Turkiye needs no
+    where they already are, so an applicant resident in the region needs no
     sponsorship and answering "Yes" only triggers an automatic rejection.
 
     A bare "Europe"/"EU" scope is deliberately NOT accepted here: the EU work
     authorisation the applicant does not have is exactly what would be
     sponsored, so that case must keep the profile's own answer.
     """
-    if _job_is_turkiye(job):
+    if _job_is_home(job):
         return True
     job = dict(job or {})
     probes = [
@@ -854,7 +873,7 @@ def _role_scope_covers_turkiye(job: dict[str, Any] | None, question: str = "") -
         _text(question),
     ]
     emea_markers = ("emea", "europe middle east and africa", "europe middle east africa")
-    if not any(_contains_any(probe, emea_markers) for probe in probes if probe):
+    if not person.lives_in_emea() or not any(_contains_any(probe, emea_markers) for probe in probes if probe):
         return False
     # An explicitly single foreign country still overrides a regional blurb.
     location = _text(job.get("location"))
@@ -868,12 +887,12 @@ def _role_scope_covers_turkiye(job: dict[str, Any] | None, question: str = "") -
         return False
     # The advert's body and title are not its scope: "we serve EMEA" on a
     # Cluj-Napoca role (Vertiv) said no sponsorship is needed, LSEG (Paris) said
-    # he may work there (2026-11-03). Any named foreign country decides.
+    # the applicant may work there (2026-11-03). Any named foreign country decides.
     try:
         from app.country_pay import resolve_country
 
         named = resolve_country(str(job.get("location") or ""))
-        if named and named not in {"turkey", "turkiye"}:
+        if named and named != person.home().key:
             return False
     except Exception:  # noqa: BLE001
         pass

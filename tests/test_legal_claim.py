@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from app import applicant
 from app.external.local_engine.ai.intent_classification import classify_intent
 from app.external.local_engine.ai.legal_claim import (
     answer_asserts_standing,
@@ -23,7 +24,7 @@ from app.external.local_engine.ai.legal_claim import (
 from app.external.local_engine.ai.policy_rules import policy_action
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILE = json.loads((ROOT / "app/external/profile.json").read_text(encoding="utf-8"))
+PROFILE = applicant.profile()
 FACTS = dict(PROFILE.get("facts") or {})
 APPLICANT = {
     "personal": dict(PROFILE.get("personal") or {}),

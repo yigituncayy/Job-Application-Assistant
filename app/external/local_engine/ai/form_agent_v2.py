@@ -49,7 +49,6 @@ from .intent_profile import (
 )
 from .option_matching import (
     DEMOGRAPHIC_SYNONYMS,
-    MIN_REPORTED_EXPERIENCE_YEARS,
     _DEGREE_LEVEL_WORDS,
     _DEGREE_TOKEN_LEVELS,
     _FLUENT_RUNGS,
@@ -69,7 +68,7 @@ from .option_matching import (
     _held_degree_level,
     _is_job_location_preference,
     _is_negative_phrase,
-    _job_is_turkiye,
+    _job_is_home,
     _leading_boolean_option,
     _looks_like_salutation_options,
     _match_any,
@@ -78,7 +77,7 @@ from .option_matching import (
     _options_are_boolean,
     _rank_sponsorship_option,
     _role_country_hint,
-    _role_scope_covers_turkiye,
+    _role_scope_covers_home,
     _salary_period_amount,
     _salary_range_option,
     _shortest_notice_option,

@@ -12,40 +12,16 @@
     "max_jobs_per_run": 100,
     "follow_company": false,
     "auto_submit": true,
-    "skip_locations": [
-      "Greece",
-      "Bulgaria"
-    ],
+    "skip_locations": [],
     "resumes": {
-      "default_filename": "Candidate_CV.pdf",
-      "international_filename": "Candidate_CV_International.pdf",
-      "international_countries": [
-        "Netherlands",
-        "United Kingdom",
-        "Ireland",
-        "Belgium"
-      ],
-      "turkish_filename": "Candidate_CV_TR.pdf",
+      "default_filename": "CV.pdf",
+      "international_filename": "",
+      "international_countries": [],
+      "turkish_filename": "",
       "folder": "assets"
     }
   },
-  "profile": {
-    "english_level": "Professional",
-    "german_level": "Basic",
-    "remote_work": true,
-    "hybrid_work": true,
-    "onsite_work": true,
-    "willing_to_travel": true,
-    "willing_to_relocate": true,
-    "relocation_availability": "Immediately",
-    "notice_period_days": 0,
-    "notice_period_text": "Immediately",
-    "driving_license": true,
-    "eu_work_authorization": false,
-    "eu_sponsorship_required": true,
-    "english_cefr_level": "C1",
-    "german_cefr_level": "A2"
-  },
+  "profile": {},
   "answer_rules": {
     "salary_monthly_eur": 3450,
     "salary_annual_eur": 41500,

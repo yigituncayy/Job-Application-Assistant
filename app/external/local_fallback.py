@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app import applicant
+
 import contextlib
 import json
 import re
@@ -17,6 +19,7 @@ from .unattended import LoopBreak
 from .database import ExternalDatabase
 from .models import ExternalJob
 from .manual_tabs import (
+    HOME_REGION,
     TAB_ATS_APPLICATION,
     TAB_CAREER_JOB,
     TAB_IGNORE,
@@ -62,19 +65,22 @@ from .. import obs
 from app.browser import background_page
 
 
-DEFAULT_COVER_LETTER = """Dear Hiring Manager,
-
-I am applying for the {{position}} opportunity at {{company}}. I am a Computer Engineer with hands-on experience in systems administration, network infrastructure, virtualization, Microsoft 365, Azure, cybersecurity, and technical support.
-
-In my recent and previous roles, I worked with Windows and Linux environments, Active Directory, Microsoft 365, VMware, Proxmox, server hardware, networking, firewalls, VPNs, endpoint security, monitoring tools, backup systems, and infrastructure automation. I am comfortable taking ownership of technical tasks from investigation through resolution, documenting solutions, and coordinating with internal teams and external providers.
-
-I am based in Türkiye and am actively seeking opportunities in Europe. I am willing to relocate, available to start immediately, and for roles outside Türkiye I would require employer support for the relevant visa and work-permit process. I am open to on-site, hybrid, and remote working arrangements.
-
-Thank you for considering my application.
-
-Kind regards,
-{{full_name}}
-"""
+def _general_letter() -> str:
+    """The plain letter used when the applicant has added none of their own."""
+    skills = [str(k).replace("_", " ") for k in list(applicant.profile().get("skills_years") or {})[:8]]
+    work = [f"{row.get('job_title') or 'my role'} at {row.get('company')}" for row in applicant.records("work_experience")[:2] if row.get("company")]
+    place = applicant.home_place()
+    lines = [
+        "Dear Hiring Manager,",
+        "I am applying for the {{position}} opportunity at {{company}}. " + applicant.summary_line(),
+        (f"I have worked as {applicant.joined(work, 'and')}." if work else "")
+        + (f" My day-to-day work covers {applicant.joined(skills, 'and')}." if skills else ""),
+        (f"I am based in {place}. " if place else "")
+        + f"I {applicant.start_phrase()}.",
+        "Thank you for considering my application.",
+        "Kind regards,\n{{full_name}}",
+    ]
+    return "\n\n".join(line.strip() for line in lines if line.strip()) + "\n"
 
 
 
@@ -92,8 +98,8 @@ _MAINTENANCE_LINE = re.compile(
 
 
 def _operator_job(job_id: str) -> bool:
-    """Did the operator hand this job in by name? Then his choice beats the
-    title filter (2026-12-17: Cisco "Solutions Engineer" he listed himself was
+    """Did the operator hand this job in by name? Then their choice beats the
+    title filter (2026-12-17: Cisco "Solutions Engineer" the applicant listed themselves was
     skipped as off-profile). List: data/external_runtime/operator_jobs.json."""
     try:
         path = Path(__file__).resolve().parents[2] / "data" / "external_runtime" / "operator_jobs.json"
@@ -152,11 +158,7 @@ def _is_applicant_address(address: str) -> bool:
     wanted = str(address or "").strip().casefold()
     if not wanted:
         return False
-    try:
-        data = json.loads((Path(__file__).resolve().parent / "profile.json").read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
-        return False
-    personal = dict(data.get("personal") or data)
+    personal = dict(applicant.profile().get("personal") or {})
     own = {str(personal.get(k) or "").strip().casefold() for k in ("email", "email_address", "contact_email")}
     return wanted in own
 
@@ -1437,11 +1439,7 @@ class LocalFallbackProcessor:
         # V66 application-policy facts. Explicit profile values always win; the
         # derived defaults reflect this project's established application policy
         # and keep legal/consent decisions available even during provider outages.
-        residence = str(personal.get("country_residence") or "").casefold()
-        if residence in {"türkiye", "turkiye", "turkey"}:
-            facts.setdefault("turkiye_work_authorized", True)
-            facts.setdefault("eu_work_authorized", False)
-            facts.setdefault("requires_visa_sponsorship", True)
+        facts.setdefault("requires_visa_sponsorship", applicant.needs_sponsorship())
         facts.setdefault("future_opportunities_consent", True)
         facts.setdefault("marketing_opt_in", False)
         return facts
@@ -1451,22 +1449,10 @@ class LocalFallbackProcessor:
 
         This is intentionally local-first. The application runner should not
         depend on SharePoint/Drive/network availability just to answer a form.
-        A user can keep ``career_knowledge.json`` next to local_fallback.py or
-        at the project root; when absent, the normal profile/work history still
-        works unchanged.
+        Without ``career_knowledge.json`` the normal profile/work history
+        still works unchanged.
         """
-        candidates = [
-            Path(__file__).with_name("career_knowledge.json"),
-            self.project_root / "career_knowledge.json",
-        ]
-        for path in candidates:
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    return data
-            except Exception:
-                continue
-        return {}
+        return applicant.knowledge()
 
     def _ai_applicant_context(self) -> dict[str, Any]:
         """Rich but credential-free applicant context for semantic answers."""
@@ -2261,7 +2247,7 @@ class LocalFallbackProcessor:
     def _site_caps_path(self) -> Path:
         return Path(__file__).resolve().parents[2] / "data" / "external_runtime" / "site_caps.json"
 
-    #: The site's own sentence that it takes no more applications from him
+    #: The site's own sentence that it takes no more applications from them
     #: for now (Google: "You've reached the limit of 3 applications in a 30
     #: day window" -- 16 jobs a night ended as "no Apply button" on it).
     _APPLICATION_CAP_RX = re.compile(
@@ -3169,7 +3155,7 @@ class LocalFallbackProcessor:
                 self.manual_tab_cfg.get("close_successful_tabs", True)
             )
         # The operator chose these tabs by hand: the search's title filter
-        # ("senior", "architect", ...) is not his choice to overrule here.
+        # ("senior", "architect", ...) is not their choice to overrule here.
         self._open_tabs_mode = True
 
         # SEKME SIRASI.
@@ -3206,7 +3192,7 @@ class LocalFallbackProcessor:
 
         if targets:
             for index, item in enumerate(targets, 1):
-                region = "TR" if item.region == "TURKIYE" else "?"
+                region = applicant.home().iso2 if item.region == HOME_REGION else "?"
                 print(
                     f"[{index}/{len(targets)}] {item.kind:<15} [{region}] "
                     f"{(item.title or item.url)[:92]}"
@@ -3245,7 +3231,7 @@ class LocalFallbackProcessor:
                         continue
                     success = self._process_linkedin_open_tab(item)
                 else:
-                    location = "Türkiye" if item.region == "TURKIYE" else ""
+                    location = applicant.home().name if item.region == HOME_REGION else ""
                     success = self.process_open_tab(
                         page,
                         location=location,
@@ -3325,7 +3311,7 @@ class LocalFallbackProcessor:
                 timeout=min(int(self.local_cfg.get("navigation_timeout_ms", 15_000)), 12_000),
             )
             ats_page.wait_for_timeout(250)
-            region = "Türkiye" if target.region == "TURKIYE" else ""
+            region = applicant.home().name if target.region == HOME_REGION else ""
             success = self.process_open_tab(
                 ats_page,
                 location=region,
@@ -5549,7 +5535,7 @@ class LocalFallbackProcessor:
         # One CV policy: every country / ATS receives the same normal resume.
         # The old International/no-photo branching is intentionally disabled.
         cv_name = str(((self.config.get("linkedin") or {}).get("resumes") or {}).get("default_filename")
-                      or "Candidate_CV.pdf")
+                      or "CV.pdf")
         resume = self._find_resume(cv_name)
         if resume is None:
             raise FileNotFoundError(
@@ -5559,7 +5545,7 @@ class LocalFallbackProcessor:
 
         cover_text = self.runtime_dir / "Cover_Letter_General.txt"
         if not cover_text.exists():
-            cover_text.write_text(DEFAULT_COVER_LETTER, encoding="utf-8")
+            cover_text.write_text(_general_letter(), encoding="utf-8")
 
         raw: dict[str, Any] = {
             "browser": {},
@@ -5606,7 +5592,7 @@ class LocalFallbackProcessor:
                     *[str(x) for x in self.local_cfg.get("cover_letter_search_paths", [])],
                 ],
                 "files": dict(self.local_cfg.get("cover_letter_files", {})),
-                "fallback_category": str(self.local_cfg.get("cover_letter_fallback_category", "systems_infrastructure")),
+                "fallback_category": str(self.local_cfg.get("cover_letter_fallback_category") or "systems_infrastructure"),
             },
             "salary_policy": dict(self.config.get("salary_policy", {})),
             "paths": {
@@ -5690,131 +5676,18 @@ class LocalFallbackProcessor:
 
         Older builds duplicated the same profile both in ``profile.json`` and
         in this function.  That caused every job start to silently recreate old
-        values (Kadikoy / 45000) even after the user updated the profile.  The
-        checked-in ``app/external/profile.json`` is now the source of truth;
-        the literal below is only an emergency fallback when that file is
-        missing/corrupt.
+        values even after the user updated the profile. The profile file is
+        the only source of truth.
         """
-        canonical = Path(__file__).with_name("profile.json")
+        canonical = applicant.profile_path()
         try:
             data = json.loads(canonical.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("personal"), dict):
-                # V70 explicit applicant facts supplied in chat.  Keep these
-                # runtime defaults separate from professional/current-title
-                # semantics: ``title`` here is only honorific/salutation.
-                personal = data.setdefault("personal", {})
-                personal.setdefault("gender", "Male")
-                personal.setdefault("title", "Mr")
                 return cls._sanitize_employment_profile(data)
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "_profile_data")
-        fallback = {
-            "personal": {
-                "title": "Mr",
-                "first_name": "",
-                "last_name": "",
-                "full_name": "",
-                "email": "candidate@example.com",
-                "phone": "5301234566",
-                "phone_country_code": "+90",
-                "linkedin_url": "https://www.linkedin.com/in/candidate-handle",
-                "website": "",
-                "github_url": "",
-                "country_citizenship": "Türkiye",
-                "country_residence": "Türkiye",
-                "state": "Istanbul",
-                "city": "Istanbul",
-                "street_address": "Kadikoy, Istanbul, Türkiye",
-                "postal_code": "34000",
-                "current_position_title": "System & Network Assistant Specialist",
-                "gender": "Male",
-                "ats_password": "",
-                "photo_file": "assets/profile_photo.jpg",
-                "reference_file": "assets/documents/Candidate_Arbeitszeugnis_Hinweis.pdf",
-            },
-            "preferences": {
-                "english_level": "Professional",
-                "english_cefr": "C1",
-                "german_level": "Basic",
-                "german_cefr": "A2",
-                "dutch_level": "None",
-                "french_level": "None",
-                "italian_level": "None",
-                "spanish_level": "None",
-                "portuguese_level": "None",
-                "polish_level": "None",
-                "remote_work": True,
-                "hybrid_work": True,
-                "onsite_work": True,
-                "willing_to_travel": True,
-                "willing_to_relocate": True,
-                "permanent_employment": True,
-                "start_availability": "Immediately",
-                "notice_period_days": 0,
-                "total_years_experience": 3,
-                "driving_license": True,
-                "salary_turkiye_monthly_try": 95000,
-                "salary_europe_annual_eur": 38000,
-                "salary_europe_monthly_eur": 3167,
-            },
-            "certifications": [],
-            "work_experience": [
-                {
-                    "job_title": "System & Network Assistant Specialist",
-                    "company": "NORTHWIND IT and Software A.Ş.",
-                    "description": "End-to-end IT infrastructure ownership covering networks, servers, Microsoft 365/Azure, virtualization, backup, firewalls, VPN, endpoint security, automation and technical support.",
-                    "location": "İstanbul, Türkiye",
-                    "start_date": "April 2025",
-                    "end_date": "May 2026",
-                    "is_current": False,
-                },
-                {
-                    "job_title": "System Engineering Intern",
-                    "company": "Contoso",
-                    "description": "Supported VMware and Proxmox infrastructure, Linux administration, Terraform/Ansible, monitoring, server firmware projects, Active Directory and enterprise data-center operations.",
-                    "location": "İstanbul, Türkiye",
-                    "start_date": "April 2024",
-                    "end_date": "February 2025",
-                    "is_current": False,
-                },
-                {
-                    "job_title": "Cyber Security & Network Intern",
-                    "company": "Fabrikam",
-                    "description": "Cloud security, SOC/SIEM, Azure Sentinel, incident response and practical security labs across Azure, AWS and GCP.",
-                    "location": "İstanbul, Türkiye",
-                    "start_date": "July 2023",
-                    "end_date": "September 2023",
-                    "is_current": False,
-                },
-            ],
-            "education": [
-                {
-                    "school": "Anadolu University",
-                    "degree": "B.Sc.",
-                    "major": "Computer Engineering",
-                    "description": "",
-                    "location": "İstanbul, Türkiye",
-                    "start_date": "01/01/2020",
-                    "end_date": "01/01/2025",
-                    "is_current": False,
-                }
-            ],
-            "skills_years": {
-                "microsoft_365": 3,
-                "active_directory": 3,
-                "windows_server": 3,
-                "linux": 3,
-                "vmware": 2,
-                "proxmox": 2,
-                "networking": 3,
-                "firewalls": 2,
-                "azure": 2,
-                "help_desk": 3,
-                "monitoring": 2,
-                "backup_recovery": 2,
-                "powershell": 3,
-                "python": 2,
-                "terraform": 1,
-            },
-        }
-        return cls._sanitize_employment_profile(fallback)
+        # NO PROFILE, NO APPLICATION. This used to fall back to a record written
+        # in the code: a broken file would have sent another person's details.
+        raise RuntimeError(
+            f"{applicant.profile_path()} yok ya da okunamıyor. setup.bat ile bilgilerini gir."
+        )

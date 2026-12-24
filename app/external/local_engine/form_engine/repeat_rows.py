@@ -1373,7 +1373,7 @@ el => {
       // is one level up (2026-12-11). Climb past peers with no Delete.
       if (!controls.length) { node = parent; continue; }
       // An empty row that DEMANDS answers blocks the submit (EY: School*,
-      // Degree*, Major* for a second degree he does not have).
+      // Degree*, Major* for a second degree the applicant does not have).
       const demands = !!node.querySelector('[aria-required="true"],[required],.requiredField,[class*="required" i]');
       if (!filled && !demands) return 'empty';
       if (controls.length !== 1) return 'no-delete';

@@ -92,7 +92,7 @@ class WriteRecoveryMixin(FormEngineConstants):
             # same "Phone Number" label under another key.
             if (
                 key == "phone:dial_country" or self._is_phone_dial_field_runtime(field)
-            ) and self._dial_control_shows_turkey(field):
+            ) and self._dial_control_shows_home(field):
                 continue
             kind = str(field.kind or "").casefold()
             # A LIST THAT HOLDS ONLY WHAT WE CHOSE IS NOT DAMAGED. Randstad's
@@ -322,7 +322,7 @@ class WriteRecoveryMixin(FormEngineConstants):
                       && /^(yes|no|true|false|evet|hayir|hayır|ja|nein|oui|non|si|sim|nee|nej)$/.test(low)) bad=true;
                     else if(/(^|\b)(first name|last name|surname|family name|full name|name)(\b|$)/.test(hint)
                       && (value.includes('@')||/dear hiring manager|sincerely/.test(low)||value.length>130
-                        || /^(yes|no|true|false|evet|hayir|hayır|turkey|turkiye)$/.test(low))) bad=true;
+                        || /^(yes|no|true|false|evet|hayir|hayır)$/.test(low))) bad=true;
                     else if(/(^|\b)(phone|phone number|telephone|mobile|gsm)(\b|$)/.test(hint)
                       && (/[^\d\s()+\-./]/.test(value) || (value.match(/\+/g)||[]).length>1 || String(value).replace(/\D/g,'').length>15)) bad=true;
                     else if(/(^|\b)(address line 2|address 2|street|street address|city|state|province|postal|zip)(\b|$)/.test(hint)
@@ -373,7 +373,7 @@ class WriteRecoveryMixin(FormEngineConstants):
         valid = bool(state.get("valid", True))
         message = str(state.get("validationMessage") or "").strip()
 
-        # Anlamlı biçimde doğru mu? (Türkiye/Turkey, +90 537.. / +905377..)
+        # Anlamlı biçimde doğru mu? (Türkiye/Turkey, +90 530.. / +905300..)
         if self._value_matches_expected(field, current, answer):
             if valid and not message:
                 print(f"      ~ {field.label}: zaten doğru yazılmış, yeniden yazılmıyor")
@@ -537,8 +537,8 @@ class WriteRecoveryMixin(FormEngineConstants):
                 # before it started.
                 if self._is_phone_dial_field_runtime(target_field):
                     if (
-                        self._dial_control_shows_turkey(target_field)
-                        or self._any_verified_turkey_phone_country()
+                        self._dial_control_shows_home(target_field)
+                        or self._any_verified_home_phone_country()
                     ):
                         self._phone_country_ready = True
                         return
@@ -563,7 +563,7 @@ class WriteRecoveryMixin(FormEngineConstants):
                 # FIRST verification source: the exact live control we just
                 # changed. V46 incorrectly relied on a complete form re-extract
                 # here, so a React wrapper rerender could report the old empty
-                # value even while the browser visibly contained Yigit/email/etc.
+                # value even while the browser visibly contained Zoe/email/etc.
                 if self._wait_for_field_commit(target_field, str(answer)):
                     return
 
@@ -603,9 +603,9 @@ class WriteRecoveryMixin(FormEngineConstants):
                     # retried three times, then handed to the models (Koch).
                     # HIS COUNTRY AND HIS NATIONALITY ARE ONE ANSWER: "Turkey"
                     # committed as "Turkish" (UniCredit Nationality, 2026-11-11).
-                    from ..country_names import is_turkiye_option
-                    if is_turkiye_option(str(answer)) and any(
-                        is_turkiye_option(str(v or "")) or re.search(r"(?i)\bt[uü]rk(?:ish|isch|ç|ce|iye)?\b", str(v or ""))
+                    from ..country_names import is_home_country
+                    if is_home_country(str(answer)) and any(
+                        is_home_country(str(v or "")) or re.search(r"(?i)\bt[uü]rk(?:ish|isch|ç|ce|iye)?\b", str(v or ""))
                         for v in [state.get("value"), *list(state.get("selectedValues") or [])]
                     ):
                         return
@@ -626,7 +626,7 @@ class WriteRecoveryMixin(FormEngineConstants):
                         shown_button = ""
                     if shown_button and (
                         normalize_text(shown_button) == normalize_text(str(answer))
-                        or (is_turkiye_option(str(answer)) and is_turkiye_option(shown_button))
+                        or (is_home_country(str(answer)) and is_home_country(shown_button))
                     ):
                         return
                     code = str(answer).strip()
@@ -692,7 +692,7 @@ class WriteRecoveryMixin(FormEngineConstants):
                     )
                     if (
                         self._is_phone_dial_field_runtime(field)
-                        and self._any_verified_turkey_phone_country()
+                        and self._any_verified_home_phone_country()
                     ):
                         return
                 # A CHOICE THAT TOOK THE QUESTION WITH IT. join.com shows the

@@ -332,7 +332,7 @@ class FormEngineCore(FormEngineConstants):
                 continue
             # A RECORD THE SITE FILLED IS NOT THE OPERATOR'S ANSWER.
             # Workable prefills Address from the visitor's location
-            # ("Balıkesir, Türkiye") and parsers write "Yiğit" from the CV.
+            # ("Balıkesir, Türkiye") and parsers write "Zoë" from the CV.
             # Locked as operator work on resume, the wrong address stayed and
             # the name was never written from the profile. A profile field is
             # locked only if the engine wrote it or the operator changed it
@@ -679,8 +679,8 @@ class FormEngineCore(FormEngineConstants):
         # while the "+90" it displays is slotted beside it. The exact-value
         # test below never matched, so a correct selection was made again on
         # every pass -- 50+ times in one live run. The writer verifies with
-        # _dial_control_shows_turkey; acceptance asks the same question.
-        if key == "phone:dial_country" and self._dial_control_shows_turkey(field):
+        # _dial_control_shows_home; acceptance asks the same question.
+        if key == "phone:dial_country" and self._dial_control_shows_home(field):
             return True
         # One language written into a language list matches its own receipt.
         if self._multi_select_short_of_record(field):
@@ -723,8 +723,8 @@ class FormEngineCore(FormEngineConstants):
             # Structured controls require exact live state.  Extracted wrapper
             # text can contain every option, duplicate chips, or a stale value.
             # A FRESH EXTRACTION EQUAL TO THE ANSWER IS THAT STATE. The jQuery
-            # UI multiselect (Thinkproject "Preferred pronouns") holds he/him in
-            # its hidden <select>, the extractor read exactly "he/him", the live
+            # UI multiselect (Thinkproject "Preferred pronouns") holds the applicant/them in
+            # its hidden <select>, the extractor read exactly "the applicant/them", the live
             # reader did not know the widget, and Submit was blocked on it.
             # Equality only: a wrapper listing every option never equals one.
             if (

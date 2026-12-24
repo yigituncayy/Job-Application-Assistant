@@ -38,6 +38,8 @@ Three things about this page cost a live run each:
 
 from __future__ import annotations
 
+from app import applicant
+
 import re
 
 from playwright.sync_api import Page
@@ -1159,29 +1161,18 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
 def languages_from_profile(preferences: dict, personal: dict) -> list[tuple[str, str, bool]]:
     """The applicant's languages, in the words Workday's list uses.
 
-    Turkish is the applicant's own language and is not written down as a
-    "level" anywhere, so it is stated at the top rung this scale offers and is
-    the one marked fluent.
+    A native language is stated at the top rung this scale offers and is the
+    one marked fluent; every other one sits at its recorded level.
     """
+    del preferences, personal  # the record is read through its single reader
     out: list[tuple[str, str, bool]] = []
-    english = _language_rung(
-        str(preferences.get("english_level") or ""),
-        str(preferences.get("english_cefr") or preferences.get("english_cefr_level") or ""),
-    )
-    if english:
-        out.append(("English", english, False))
-    out.append(("Turkish", "Advanced", True))
-    for name, key in (
-        ("German", "german"), ("Dutch", "dutch"), ("French", "french"),
-        ("Italian", "italian"), ("Spanish", "spanish"),
-        ("Portuguese", "portuguese"), ("Polish", "polish"),
-    ):
-        rung = _language_rung(
-            str(preferences.get(f"{key}_level") or ""),
-            str(preferences.get(f"{key}_cefr") or preferences.get(f"{key}_cefr_level") or ""),
-        )
+    for item in applicant.languages():
+        if item.native:
+            out.append((item.name, "Advanced", True))
+            continue
+        rung = _language_rung(item.level, item.cefr)
         if rung:
-            out.append((name, rung, False))
+            out.append((item.name, rung, False))
     # The shared row writer (repeatables._preferred_language_rows) puts the
     # native language first. Two orders on one page meant every later shared
     # pass rewrote each row into the next one's language -> duplicates.

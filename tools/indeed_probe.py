@@ -17,6 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from app import settings  # noqa: E402
+
 
 def main() -> int:
     from playwright.sync_api import sync_playwright
@@ -30,8 +32,8 @@ def main() -> int:
     ap.add_argument("--endpoint", default="http://127.0.0.1:9332")
     ap.add_argument("--pages", type=int, default=1)
     args = ap.parse_args()
-    config = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
-    ext = json.loads((ROOT / "external_config.json").read_text(encoding="utf-8"))
+    config = settings.load(ROOT / "config.json")
+    ext = settings.load(ROOT / "external_config.json")
     config.update({k: v for k, v in ext.items() if k not in config or not isinstance(v, dict)})
     for k, v in ext.items():
         if isinstance(v, dict) and isinstance(config.get(k), dict):

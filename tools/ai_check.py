@@ -63,7 +63,9 @@ MESSAGES = [
 
 def main() -> int:
     offline = "--offline" in sys.argv
-    raw = json.loads(CONFIG.read_text(encoding="utf-8"))
+    from app import settings
+
+    raw = settings.load(CONFIG)
     section = raw.get("ai") or {}
     if not section.get("enabled"):
         print("AI kapali (ai.enabled = false)")

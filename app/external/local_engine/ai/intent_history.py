@@ -269,7 +269,7 @@ def _work_history_intent(label: str, context: str = "") -> str:
     if own in {"supervisor", "supervisor name", "manager", "manager name"}:
         return "WORK_HISTORY_SUPERVISOR"
     if own in {"phone", "phone number", "telephone", "employer phone", "supervisor phone"}:
-        # Beside his own First / Last Name it is his: Enovos (SuccessFactors)
+        # Beside their own First / Last Name it is their: Enovos (SuccessFactors)
         # puts the whole page in one container and stopped here (2026-12-19).
         if own not in {"employer phone", "supervisor phone"} and applicant_contact_block(context):
             return ""
@@ -425,10 +425,10 @@ _ASKED_PAY_RX = re.compile(r"\b(?:desired|expect\w*|wish\w*|request\w*|target)\b
 
 
 def asks_current_pay(text: str) -> bool:
-    """What he IS paid (a record), not what he asks for (a policy).
+    """What the applicant IS paid (a record), not what the applicant asks for (a policy).
 
     Nadara's "Last remuneration package" and "Latest variable remuneration
-    package (Bonus)" took the expectation figure, 34000 -- a past salary he
+    package (Bonus)" took the expectation figure, 34000 -- a past salary the applicant
     never earned, stated as fact.
     """
     probe = str(text or "").casefold()

@@ -6,6 +6,8 @@ production deployment or borrow another employer's achievement.
 """
 from __future__ import annotations
 
+from app import applicant
+
 import json
 import re
 import unicodedata
@@ -26,7 +28,7 @@ def question_scope(question: str) -> dict[str, Any]:
     outside = bool(re.search(r"\b(outside (?:of )?(?:your |my |the )?(?:job|work|employment)|non work|side projects?|personal projects?|spare time|hobby|is dis\w*|kisisel|bos zaman|hobi|nebenprojekt\w*|ausserhalb.*(?:arbeit|beruf))\b", q))
     academic = bool(re.search(r"\b(university|academic|school|thesis|graduation|universite\w*|akademik|okul\w*|bitirme|hochschule|studium)\b", q))
     professional = bool(re.search(r"\b(professional (?:experience|projects?|work)|work experience|at work|in your job|internship\w*|staj\w*|is hayat\w*|profesyonel)\b", q))
-    employers = [name for name in ("northwind", "contoso", "Fabrikam") if re.search(r"\b" + name + r"\b", q)]
+    employers = [item.key for item in applicant.employers() if re.search(r"\b" + re.escape(item.key) + r"\b", q)]
     contexts = (["personal", "academic"] if outside else ["academic"] if academic else ["professional"] if professional or employers else [])
     if outside and re.search(r"\b(personal|kisisel|hobby|hobi|spare time|bos zaman)\b", q):
         contexts = ["personal"]
@@ -126,7 +128,7 @@ def asks_for_career_example(question: str) -> bool:
 # something done through external people", "when you're juggling a lot at
 # once..." matched no TOPIC above, so no record was selected and the model
 # wrote a story of its own: an outage the applicant never caused, an SSL
-# expiry that never happened, a PIM rollout and certifications he does not
+# expiry that never happened, a PIM rollout and certifications the applicant does not
 # hold (mined from 813 live questions, 2026-10-18). The question is now read
 # for the COMPETENCY it tests and answered from career_knowledge["behavioral"]:
 # stories assembled only from documented evidence, plus explicit rules for
@@ -202,11 +204,19 @@ _BEHAVIOR_RX: dict[str, str] = {
                               r"evaluat\w* (?:vendors?|tools?|solutions?|options?)|compar\w* (?:vendors?|tools?|solutions?)|chose|choose|selected|krav|produktbeslut|anforderung\w*|entscheidung\w*",
 }
 _BEHAVIOR_COMPILED = {name: re.compile(r"\b(?:" + rx + r")\b") for name, rx in _BEHAVIOR_RX.items()}
-#: Asked about the applicant himself or a record: answered even without a story cue.
+#: Asked about the applicant themselves or a record: answered even without a story cue.
 _SELF_KINDS = {"strengths", "weaknesses", "three_words", "good_service", "certifications"}
 #: Subject areas, not behaviours: "a project involving security" is a project question.
 _TOPIC_KINDS = {"security_mindset", "cost_efficiency", "hardware_datacenter", "automation", "ai_usage", "migration"}
-_STORY_CONTEXT = {"Anadolu University": "academic", "Personal project": "personal"}
+
+
+def _story_context(where: Any) -> str:
+    """A story told at a school on record is academic, a personal one personal."""
+    said = _words(where)
+    if "personal project" in said:
+        return "personal"
+    schools = {_words(row.get("school")) for row in applicant.records("education")} - {""}
+    return "academic" if said in schools else ""
 
 
 def behavioral_competencies(question: str) -> set[str]:
@@ -226,7 +236,7 @@ def select_behavioral_evidence(knowledge: Any, question: str, *, max_stories: in
     if not wanted:
         return []
     layer = knowledge["behavioral"]
-    # A question about the applicant himself ("three words", "good service",
+    # A question about the applicant themselves ("three words", "good service",
     # "your strengths") gets no war story unless it also asks for an example.
     story_asked = bool(_STORY_CUE.search(_words(question)))
     # Rare competencies decide: "disagree with a colleague" is a conflict
@@ -241,7 +251,7 @@ def select_behavioral_evidence(knowledge: Any, question: str, *, max_stories: in
     for index, story in enumerate(layer.get("stories") or []):
         if not isinstance(story, dict):
             continue
-        context = _STORY_CONTEXT.get(str(story.get("employer") or ""), "professional")
+        context = _story_context(story.get("employer")) or "professional"
         if scope["contexts"] and context not in scope["contexts"]:
             continue
         if scope["employers"] and not any(name in _words(story.get("employer")) for name in scope["employers"]):
@@ -305,7 +315,7 @@ def unrecorded_products(knowledge: Any, question: str) -> list[str]:
 
     One topical match used to silence the "never claim it" rule: "Slack, Jira,
     Confluence, Okta" matched a SharePoint record on a generic concept, and the
-    model wrote that he configured Okta SSO at NORTHWIND.
+    model wrote that the applicant configured Okta SSO at NORTHWIND.
     """
     if not isinstance(knowledge, dict):
         return []

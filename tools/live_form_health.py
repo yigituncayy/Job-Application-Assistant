@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from playwright.sync_api import sync_playwright
-from app import obs
+from app import obs, settings
 from app.external.database import ExternalDatabase
 from app.external.local_fallback import LocalFallbackProcessor
 from app.external.local_engine.ats.router import build_adapter
@@ -70,8 +70,8 @@ def main() -> None:
     args = parser.parse_args()
     obs.setup("external")
     config = _deep_merge(
-        json.loads((ROOT / "config.json").read_text(encoding="utf-8")),
-        json.loads((ROOT / "external_config.json").read_text(encoding="utf-8")),
+        settings.load(ROOT / "config.json"),
+        settings.load(ROOT / "external_config.json"),
     )
     folder = ROOT / "data" / "live_health" / datetime.now().strftime("%Y%m%d_%H%M%S")
     folder.mkdir(parents=True, exist_ok=True)

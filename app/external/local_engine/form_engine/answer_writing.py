@@ -5,6 +5,8 @@ firewall, required-field checkpoint and optional-field deferral semantics.
 """
 from __future__ import annotations
 
+from app import applicant
+
 import re
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -27,7 +29,7 @@ def _same_row_in_list_words(field, answer: str, left_on: str, off_list: bool) ->
     """The row the list kept says the answer in the list's own words.
 
     Bending Spoons kept "On-site (Madrid)" for "Madrid (Spain)", Malwarebytes
-    "He/him/his" for "He/Him", Oracle "Other" for a school its 399 rows do not
+    "The applicant/them/their" for "The applicant/Him", Oracle "Other" for a school its 399 rows do not
     carry (2026-11-14): each stopped the job as a wrong row.
     """
     from ..ai.semantic_base import is_bare_boolean
@@ -345,7 +347,7 @@ n => {
 
 
 def _drop_foreign_number(engine: FormEngine, field) -> None:
-    """An optional phone box left holding his digits under another country is emptied.
+    """An optional phone box left holding their digits under another country is emptied.
 
     Salute (ADP): the second box is fixed on "+1"; the write was refused three
     times and "+1 530 123 4567" -- nobody's number -- stayed and was sent.
@@ -355,7 +357,7 @@ def _drop_foreign_number(engine: FormEngine, field) -> None:
     try:
         shown = str(engine.field_locator(field.key).input_value(timeout=1_000) or "").strip()
         digits = re.sub(r"\D", "", shown)
-        if shown.startswith("+") and len(digits) >= 9 and not digits.startswith("90"):
+        if shown.startswith("+") and len(digits) >= 9 and applicant.dial() and not applicant.starts_with_dial(digits):
             engine._clear_text_control(field)
             print(f"      [PHONE] {field.label}: yabancı ülke kodlu numara silindi ({shown[:4]}...)")
     except Exception as _obs_exc:  # noqa: BLE001

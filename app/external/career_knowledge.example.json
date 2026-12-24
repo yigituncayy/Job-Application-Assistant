@@ -22,8 +22,8 @@
       "facts": [
         "Recovered an Ubuntu server that no longer booted by repairing its boot loader and mount configuration."
       ],
-      "company": "Northwind",
-      "role": "System & Network Specialist",
+      "company": "Northwind Traders",
+      "role": "Systems Administrator",
       "claim_limits": "One server; no cluster.",
       "classification": {
         "context": "professional",
@@ -49,8 +49,8 @@
       "facts": [
         "Administered Microsoft 365 and Active Directory accounts, groups and mailboxes."
       ],
-      "company": "Northwind",
-      "role": "System & Network Specialist",
+      "company": "Northwind Traders",
+      "role": "Systems Administrator",
       "claim_limits": "No tenant migration.",
       "classification": {
         "context": "professional",
@@ -77,8 +77,8 @@
         "Provisioned virtual machines with Terraform and configured them with Ansible."
       ],
       "company": "Contoso",
-      "role": "System Engineering Intern",
-      "claim_limits": "Internship scope.",
+      "role": "Service Technician",
+      "claim_limits": "One small environment.",
       "classification": {
         "context": "professional",
         "activity": "implementation",
@@ -104,7 +104,7 @@
         "Ran internal services with Docker and Docker Compose and worked with a small Kubernetes cluster."
       ],
       "company": "Contoso",
-      "role": "System Engineering Intern",
+      "role": "Service Technician",
       "claim_limits": "No large production cluster.",
       "classification": {
         "context": "professional",

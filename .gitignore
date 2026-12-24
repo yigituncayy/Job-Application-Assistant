@@ -9,6 +9,7 @@ data/
 # The applicant: identity, passwords, record, CVs. Copy the *.example.json files.
 app/external/profile.json
 app/external/career_knowledge.json
+my_settings.json
 assets/
 output/
 tmp/

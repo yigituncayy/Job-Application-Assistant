@@ -27,6 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from app import applicant, settings  # noqa: E402
 from app.external.database import ExternalDatabase  # noqa: E402
 
 OUT = ROOT / "data" / "email_applications"
@@ -40,15 +41,15 @@ def _force_utf8() -> None:
 
 
 def _profile() -> dict:
-    data = json.loads((ROOT / "app" / "external" / "profile.json").read_text(encoding="utf-8"))
-    return dict(data.get("personal") or {})
+    return dict(applicant.profile().get("personal") or {})
 
 
 def _resume(turkish: bool) -> Path | None:
-    names = (["Candidate_CV_TR.pdf"] if turkish else []) + ["Candidate_CV.pdf"]
+    resumes = dict((settings.load(ROOT / "config.json").get("linkedin") or {}).get("resumes") or {})
+    names = [str(resumes.get(key) or "") for key in ((("turkish_filename",) if turkish else ()) + ("default_filename",))]
     for name in names:
         for folder in (Path.home() / "Desktop", ROOT / "assets"):
-            if (folder / name).is_file():
+            if name and (folder / name).is_file():
                 return folder / name
     return None
 

@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from playwright.sync_api import sync_playwright
 from external_main import _deep_merge
-from app import obs
+from app import obs, settings
 from app.external.database import ExternalDatabase
 from app.external.local_fallback import LocalFallbackProcessor
 from app.external.local_engine.form_engine import FormEngine
@@ -34,8 +34,8 @@ def main() -> None:
                         help="Run as mode 3: no prompt waits, stuck states end or go to the page agent.")
     args = parser.parse_args()
     obs.setup("external")
-    config = _deep_merge(json.loads((ROOT / "config.json").read_text(encoding="utf-8")),
-                         json.loads((ROOT / "external_config.json").read_text(encoding="utf-8")))
+    config = _deep_merge(settings.load(ROOT / "config.json"),
+                         settings.load(ROOT / "external_config.json"))
     folder = ROOT / "data" / "live_audit" / (datetime.now().strftime("%Y%m%d_%H%M%S_") + args.job_id)
     folder.mkdir(parents=True, exist_ok=True)
     db = ExternalDatabase(ROOT / "data" / "external_apply.db")

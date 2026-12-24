@@ -16,7 +16,7 @@ _LEGAL_AGE_RX = re.compile(
     r"|\bminimum (?:working |legal )?age(?: requirements?)?\b|\bage requirements?\b"
 )
 # "If you do not meet the minimum age ..., do you have the relevant work
-# authorization?" asks about authorization; he is of age, the answer is No.
+# authorization?" asks about authorization; the applicant is of age, the answer is No.
 _UNDER_AGE_FOLLOWUP_RX = re.compile(r"\bif you (?:do not|don t|dont|are not|aren t) (?:meet|of)\b")
 from .intent_history import (
     _FORMER_EMPLOYEE_MARKERS,
@@ -111,7 +111,7 @@ def classify_intent(
         return "APPLICATION_PRIVACY_CONSENT"
     # "Which internal employee recommended you? Enter the first and last name"
     # is long, so it took the lexicon branch and came back UNKNOWN; the name
-    # rules then typed his own surname as the referrer (Schwarz, 2026-12-20).
+    # rules then typed their own surname as the referrer (Schwarz, 2026-12-20).
     if intent == "UNKNOWN" and str(kind or "").casefold() not in {"radio", "checkbox", "checkbox_group"} \
             and re.search(r"(?i)\b(?:who|which|name of the|name of)\b.{0,40}\b(?:recommended|referred) you\b", str(label or "")):
         return "EMPLOYEE_REFERRAL_DETAIL"
@@ -443,7 +443,7 @@ def _classify_intent(
     # THE PARENTHESIS IS A NOTE. Ørsted: "Nationality (Not applicable for US
     # based roles, please choose “Prefer not to say” below)" fell to the long-
     # label guard; a model followed the note and chose "Prefer not to say"
-    # for a Turkish applicant (2026-11-28).
+    # for an applicant from Türkiye (2026-11-28).
     if re.match(r"^\W*(?:your\s+)?nationalit(?:y|ies)\s*(?:[(:\-–]|$)", str(label or "").strip(), re.I):
         return "NATIONALITY"
     # A BARE "Yes" TICK IS ANSWERED BY ITS OWN SENTENCE, the first segment of
@@ -476,7 +476,7 @@ def _classify_intent(
                 # country you are applying to" is the pay question (TD SYNNEX,
                 # 2026-12-20: "Canada" went into a number box).
                 # "Are you legally authorized to work in the country you are
-                # applying to?" is about him, not a request to name a country.
+                # applying to?" is about them, not a request to name a country.
                 and not re.search(r"\b(?:are|do|will|would|have|can|could) you\b.{0,120}\bcountry (?:you are|you re) applying\b"
                                   r"|\b(?:authori[sz]\w*|permit|visa|sponsor\w*|eligib\w*|right to work|citizen\w*|notice|relocat\w*)\b", own)
                 and not re.search(r"\b(?:salar\w*|compensation|remuneration|pay|wage\w*|currency|rate)\b", own)) \
@@ -558,7 +558,7 @@ def _classify_intent(
         "wohnort", "aktueller wohnort", "woonplaats", "lieu de residence",
     } and _norm_kind(kind) in {"", "text", "textarea"}:
         return "CURRENT_LOCATION"
-    # "Work Authorization Country" names a COUNTRY (where he may work: Türkiye),
+    # "Work Authorization Country" names a COUNTRY (where the applicant may work: Türkiye),
     # not a Yes/No; Wipro stopped on it as WORK_AUTHORIZATION (2026-10-31).
     if re.fullmatch(r"\W*(?:work authori[sz]ation country|country of work authori[sz]ation"
                     r"|country (?:where )?you are authori[sz]ed to work(?: in)?)\W*", own):
@@ -820,7 +820,7 @@ def _classify_intent(
     # appropriate, or an optional field is skipped.
     # A box named only "Note" ("Note / Megjegyzés") is the same invitation.
     # Under Randstad's language rows the context made it LANGUAGE_FLUENCY and
-    # the model wrote a paragraph about his German into it.
+    # the model wrote a paragraph about their German into it.
     if _norm_kind(kind) not in {"checkbox", "radio", "checkbox_group"} and all(
         re.fullmatch(
             r"(?:notes?|comments?|remarks?|megjegyzes(?:ek)?|bemerkung(?:en)?|anmerkung(?:en)?|notiz(?:en)?"
@@ -851,7 +851,7 @@ def _classify_intent(
     # causing First Name/Last Name/Email/Phone all to become ``Yes``).  Resolve
     # any explicit current-field wording before context is allowed to contribute.
     # "If you do not meet the minimum age ..., do you have the relevant work
-    # authorization?" asks whether he HOLDS authorization (Equinix said Yes).
+    # authorization?" asks whether the applicant HOLDS authorization (Equinix said Yes).
     if _UNDER_AGE_FOLLOWUP_RX.search(own) and re.search(r"authori[sz]\w*|permit|eligib\w*|right to work", own):
         return "WORK_AUTHORIZATION"
     own_intent = _own_high_confidence_intent(label, kind, options)
@@ -901,7 +901,7 @@ def _classify_intent(
     # HOLDING ANOTHER COUNTRY'S ID NUMBER IS A RECORD TOO, AND IT IS NO.
     # Morningstar: "Do you currently have a Numero de Identidad de Extranjero
     # (N.I.E)? Please simply answer yes/no." went to the model with every
-    # route limited and the job stopped. The question asks whether he HOLDS
+    # route limited and the job stopped. The question asks whether the applicant HOLDS
     # one, not for the number.
     if re.search(r"\b(?:do|does) you (?:currently |already )?(?:have|hold|possess|own)\b", own) and re.search(
         r"\b(?:n ?i ?e|nie number|nif|numero de identidad|identidad de extranjero|pesel|bsn|burgerservicenummer"
@@ -942,7 +942,7 @@ def _classify_intent(
             # Revolut: "Have you participated in any Academic Olympiads ...
             # (e.g., during high school or university)?" got "Anadolu
             # University", and the failed write left "Winner of STEM-related
-            # olympiads" selected -- a record he does not have.
+            # olympiads" selected -- a record the applicant does not have.
             r"^\W*(?:\d+\W+)?(?:have|has|did|do|are|were|was)\s+you\b|\b(olympiad|competition|participat|award|prize)", own
         ):
             return "EDUCATION_SCHOOL"
@@ -958,12 +958,12 @@ def _classify_intent(
     # Ashby search box went to a human (OpenAI).
     if re.match(r"^\W*where (?:are you|do you)\b[^?]{0,30}\b(?:located|based|live|living|reside|residing)\b", own):
         return "CURRENT_LOCATION"
-    # "Which country are you currently located in?" is his country (Emirates
+    # "Which country are you currently located in?" is their country (Emirates
     # sent "United Arab Emirates", 2026-11-19).
     if re.match(r"^\W*(?:which|what|in which) country (?:are you|do you)\b[^?]{0,25}\b(?:located|based|live|living|reside|residing)\b", own):
         return "RESIDENCE_COUNTRY"
     # "IF YOU ATTENDED OUR JOB FAIR, PLEASE PROVIDE ITS NAME AND DATE" is a
-    # record he does not have: he applied online from Istanbul. ActioNet
+    # record the applicant does not have: the applicant applied online from Istanbul. ActioNet
     # stopped on it for a human (2026-11-21).
     if re.search(r"\b(?:job|career|hiring|recruit\w*) (?:fair|event|day)s?\b|\bopen house\b|\bjob expo\b", own) \
             and re.search(r"\bif (?:you|yes)\b|\bplease (?:provide|list|specify|name|enter)\b|\bwhich\b|\bname of\b", own):
@@ -1062,7 +1062,7 @@ def _classify_intent(
     # legally authorized to work in the Netherlands", degree check, good
     # conduct -- and asks only "I read and understood * Yes / No". Read with
     # that context the legal reader made it a right-to-work claim and ticked
-    # No: the applicant declared he had NOT read the rules. The label is an
+    # No: the applicant declared the applicant had NOT read the rules. The label is an
     # acknowledgement; its answer is the affirmative, which claims no status.
     if _is_read_acknowledgement(own):
         return "APPLICATION_PRIVACY_CONSENT"
@@ -1142,7 +1142,7 @@ def _classify_intent(
     # The name box was answered from the profile; the date box carried nothing
     # but the word "Date" and inherited the section's meaning -- it reached a
     # model, which signed the form with the applicant's date of birth: a 2000
-    # signature on a form he was filling in today.
+    # signature on a form the applicant was filling in today.
     if own in {
         "date", "date signed", "today s date", "todays date", "current date",
         "signature date", "date of signature", "tarih", "datum",
@@ -1689,7 +1689,7 @@ def asks_for_detail(question: str) -> bool:
         # "Please provide a brief explanation" does not contain "explain":
         # explanation is spelled with an n. The box that asked for it received
         # a bare "Yes" from the sponsorship policy, and the applicant read as
-        # authorized in a country he has never lived in.
+        # authorized in a country the applicant has never lived in.
         "explanation", "clarify", "clarification", "in your own words",
         "share more", "provide context", "more detail", "further detail",
         "if yes please", "if so please", "if applicable please",

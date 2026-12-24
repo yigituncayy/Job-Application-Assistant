@@ -94,7 +94,7 @@ class FieldActionMixin:
             from ..utils import canonical_country_option
             options += [
                 x[:180] for x in live_options[120:]
-                if canonical_country_option(x) == "turkiye"
+                if canonical_country_option(x)
             ]
         intent = classify_intent(
             str(getattr(field, "label", "") or ""),

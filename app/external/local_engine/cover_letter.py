@@ -123,8 +123,8 @@ def extract_docx_text(path: Path) -> str:
 
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
     paragraphs: list[str] = []
-    # A line break inside a paragraph is text too: "Kind regards,<w:br/>Yiğit
-    # Tuncay" reached every textarea as "Kind regards,Yiğit Tuncay".
+    # A line break inside a paragraph is text too: "Kind regards,<w:br/>Zoë
+    # Sample" reached every textarea as "Kind regards,Zoë Sample".
     tag = "{" + ns["w"] + "}"
     for para in root.findall(".//w:p", ns):
         parts: list[str] = []

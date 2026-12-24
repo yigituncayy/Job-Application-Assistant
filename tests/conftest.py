@@ -11,6 +11,7 @@ Two things every test in this suite needs:
   same failure that kept this project from ever capturing a run to a file.
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -18,11 +19,12 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# A fresh clone has no applicant yet: the tests run on the example one.
-for _name in ("profile", "career_knowledge"):
-    _real = ROOT / "app" / "external" / f"{_name}.json"
-    if not _real.exists():
-        _real.write_bytes(_real.with_name(f"{_name}.example.json").read_bytes())
+# THE TESTS NEVER READ THE REAL PERSON. They run on an invented applicant from
+# tests/fixtures and on the shipped configuration, so they pass on any computer.
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+os.environ["APPLICANT_PROFILE"] = str(FIXTURES / "applicant_turkiye.json")
+os.environ["APPLICANT_KNOWLEDGE"] = str(ROOT / "app" / "external" / "career_knowledge.example.json")
+os.environ["APPLICANT_SETTINGS"] = str(FIXTURES / "settings_empty.json")
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 

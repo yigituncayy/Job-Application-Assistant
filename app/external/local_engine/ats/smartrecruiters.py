@@ -317,7 +317,7 @@ class SmartRecruitersAdapter(GenericAdapter):
             return
         for draft in drafts:
             # A DEGREE HE DOES NOT HAVE IS CANCELLED, NOT SAVED. The parser
-            # opened a second Education editor (Major "Research Office CRM", his
+            # opened a second Education editor (Major "Research Office CRM", their
             # graduation project) under the saved Anadolu card; saved, it sent
             # the same university twice on some twenty applications, or stopped
             # on its empty Institution (InPost, Ubisoft, CBRE).

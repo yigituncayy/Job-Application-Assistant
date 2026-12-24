@@ -252,7 +252,7 @@ class MailTriage:
             # All Mail holds what was SENT as well as what arrived, and a
             # reply of one's own is not an incoming request: "Re: Cyber
             # Security Specialist", written by the applicant, was ranked at 80
-            # as something he had to act on.
+            # as something the applicant had to act on.
             own = (reader.address or "").casefold()
             mails = [m for m in mails if not (own and m.from_email == own)]
             standing = {}

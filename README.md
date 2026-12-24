@@ -121,13 +121,13 @@ A guided window then asks for everything the program needs. The [setup guide](do
 
 | Step | What you give it | Where it is kept |
 |---|---|---|
-| 1. Your details | Name, contact, work permits, languages | `app/external/profile.json` |
+| 1. Your details | Name, contact, countries where you may work, languages | `app/external/profile.json` |
 | 2. CV and documents | Drag your CV into the window; photo and cover letter are optional | `assets/` |
 | 3. AI keys | At least one free key, for example from [Groq](https://console.groq.com/keys). Each key is tested at once. | Windows user settings |
 | 4. Experience | With your consent, an AI service reads your jobs and education from the CV. You check the result. | `app/external/career_knowledge.json` |
 | 5. Portal password | A new password for employers' account pages | `app/external/profile.json`, as plain text |
 | 6. Gmail (optional) | An app password, to read codes and replies | Windows user settings |
-| 7. Job search | Roles, regions, and whether to wait for your approval before sending | `external_config.json` |
+| 7. Job search | Roles, regions, titles to skip, expected pay, and whether to wait for your approval before sending | `my_settings.json` |
 
 ENTER skips a step or keeps the current value. Run `setup.bat` again at any time to change one thing, or `setup.bat --check` to see what is ready.
 
@@ -148,7 +148,8 @@ Run the tests with `.venv\Scripts\python -m pytest`.
 setup.bat  start.bat            install and start
 run_*.bat                       direct shortcuts
 easy_main.py  external_main.py  mail_main.py
-config.json  external_config.json  mail_config.json
+config.json  external_config.json  mail_config.json   neutral defaults
+my_settings.json                your own choices (ignored by Git)
 app/                            the three engines, setup and logging
 tools/                          diagnosis and maintenance commands
 tests/                          regression tests
@@ -158,11 +159,35 @@ assets/  data/                  your documents and local databases (ignored by G
 
 ## Configuration
 
-Most behaviour is set in [`external_config.json`](external_config.json).
+No personal fact or preference lives in the code. The program reads them from three files that Git ignores:
+
+| File | Holds |
+|---|---|
+| `app/external/profile.json` | Who you are: contact, citizenship, work permits, languages, jobs, education |
+| `app/external/career_knowledge.json` | What you have done, record by record |
+| `my_settings.json` | What you want: roles, countries, titles to skip, pay, CV and letter file names |
+
+`setup.bat` writes all three. Each has an `.example.json` beside it to copy by hand. [`app/applicant.py`](app/applicant.py) is the only reader of the profile, and [`app/settings.py`](app/settings.py) puts your settings on top of the shipped defaults.
+
+`my_settings.json` repeats only the values you want to change, under the name of the file they belong to:
+
+```json
+{
+  "external_config.json": {
+    "external": {"skip_locations": ["Greece"]},
+    "salary_policy": {"by_country": {"germany": 60000}}
+  }
+}
+```
+
+Useful keys of [`external_config.json`](external_config.json):
 
 | Setting | Effect |
 |---|---|
-| `external.search_rotation` | Roles and regions to search, in order |
+| `external.search_rotation` | Roles and regions to search, in order. Without roles, the job titles on your profile |
+| `external.skip_locations` | Countries or cities to skip |
+| `salary_policy.home`, `salary_policy.by_country` | Yearly pay to ask for. Other countries use the table in `app/country_pay.py` |
+| `local_fallback.required_title_words` | Words of which a title must contain one. Without a list, IT profiles use an IT list and others none |
 | `local_fallback.skip_title_words` | Titles to skip |
 | `local_fallback.skip_support_roles` | Skip help desk and support roles |
 | `external.linkedin_budget` | Waiting time between LinkedIn page loads |
@@ -191,7 +216,8 @@ Most behaviour is set in [`external_config.json`](external_config.json).
 - Job sites may restrict automated use in their terms. This is a personal engineering project. Check a site's rules before using it there.
 - When an application form shows a CAPTCHA, the tab is left open for a person. The Indeed scanner has its own handling, which tries to tick a verification checkbox before it waits.
 - Forms change, and some still cannot be completed.
-- Work-permit rules were built for an applicant living in Türkiye. There is one answer for Türkiye and one for all other countries, so review these questions if your situation is different.
+- Work-permit answers follow your profile: your country, your citizenship, the EU for EU citizens, and any country you list. Everywhere else the program says that you need a permit. Check these answers before you send your first applications.
+- The program was built for IT jobs and tested mostly by one applicant in that field. Other fields work from the same records, but review the answers more closely.
 - You are responsible for every answer sent in your name. Review them.
 
 ## About this repository

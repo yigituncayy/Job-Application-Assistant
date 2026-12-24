@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app import applicant
+
 import hashlib
 import json
 import re
@@ -102,14 +104,6 @@ GENDER_CANONICAL: dict[str, set[str]] = {
     },
 }
 
-COUNTRY_OPTION_CANONICAL: dict[str, set[str]] = {
-    "turkiye": {
-        "turkiye", "türkiye", "turkey", "turkei", "turquie", "turchia",
-        "turquia", "turquía", "turkije", "turcja", "turecko", "turkiet",
-        "tyrkiet", "turkki", "türgi", "turcija", "turkija",
-    },
-}
-
 #: A PLACES LIST SPEAKS THE FORM'S LANGUAGE. SmartRecruiters in Portuguese
 #: answered "Istanbu" with exactly one row, "Istambul, Turquia"; no alias
 #: named it, so the required city stayed empty. Exonyms of the applicant's
@@ -166,23 +160,24 @@ def canonical_gender(value: str) -> str | None:
 _COUNTRY_ROW_DECORATION_RX = re.compile(r"[+()\[\]{}\d/|-]+")
 
 
-def is_turkish_demonym(row: str) -> bool:
+def is_home_demonym(row: str) -> bool:
     """"Turkish" and its spellings: the applicant's row in a nationality list.
 
     Never a country name, so only a nationality/citizenship question may use it.
     """
-    word = re.sub(r"\s+", "", str(row or "")).strip(" .*").casefold().replace("\u0307", "")
-    return word in {
-        "turkish", "turk", "t\u00fcrk", "t\u00fcrkisch", "tuerkisch", "turc", "turque", "turco", "turca",
-        "turks", "turkse", "tyrkisk", "turkisk", "turkkilainen", "turecka", "tureck\u00e1", "tureckie",
-    }
+    word = applicant.fold(re.sub(r"\s+", "", str(row or "")))
+    return bool(word) and any(
+        word == applicant.fold(name) for item in applicant.citizenships()
+        for name in (*item.demonyms, *(item.language_names if item.demonym == item.language else ()))
+    )
 
 
 def canonical_country_option(value: str) -> str | None:
+    """The applicant's own country a row spells out ("turkiye"), or None."""
     normalized = normalize_text(value)
-    for canonical, aliases in COUNTRY_OPTION_CANONICAL.items():
-        if normalized == canonical or normalized in {normalize_text(x) for x in aliases}:
-            return canonical
+    own = applicant.own_country_key(value) or applicant.own_country_key(normalized)
+    if own:
+        return own
 
     # A PICKER DECORATES ITS ROWS, AND THE ROW IS STILL THE COUNTRY.
     #
@@ -200,10 +195,7 @@ def canonical_country_option(value: str) -> str | None:
     ).strip()
     if not stripped or stripped == normalized:
         return None
-    for canonical, aliases in COUNTRY_OPTION_CANONICAL.items():
-        if stripped == canonical or stripped in {normalize_text(x) for x in aliases}:
-            return canonical
-    return None
+    return applicant.own_country_key(stripped)
 
 
 
@@ -353,13 +345,10 @@ def semantic_search_terms(value: str) -> list[str]:
     add(raw)
 
     country = canonical_country_option(raw)
-    if country == "turkiye":
+    if country:
         # English first because most international ATS option datasets use it,
         # followed by local/common European spellings.
-        add(
-            "Turkey", "Türkiye", "Turkiye", "Turkei", "Turquie",
-            "Turchia", "Turquía", "Turquia", "Turkije", "Turcja",
-        )
+        add(*applicant.country(country).spellings[:10])
 
     boolean = bool_value(raw)
     if boolean is True:
@@ -720,7 +709,7 @@ def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> 
     if re.fullmatch(r"\d{4,10}", raw.strip()):
         whole = [o for o in options if re.search(rf"(?<!\d){re.escape(raw.strip())}(?!\d)", str(o))]
         if whole:
-            home = [o for o in whole if re.search(r"(?i)\b(turkey|t[uü]rkiye|turkei|turquie|turqu[ií]a|turchia|turcja|turkije)\b", str(o))]
+            home = [o for o in whole if applicant.home().named_in(o)]
             return (home or whole)[0]
     # THE ROW THAT SAYS THE ANSWER IS THE ANSWER. "A2" read as a CEFR level
     # matched the first row on that rung, and a driving-licence list
@@ -789,10 +778,10 @@ def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> 
             if canonical_country_option(option) == wanted_country:
                 return option
         # A LIST OF ISO CODES (Randstad: AD, AE, AF ...) is matched by code.
-        if wanted_country == "turkiye":
-            for option in options:
-                if normalize_text(option) in {"tr", "tur", "792"}:
-                    return option
+        own = applicant.country(wanted_country)
+        for option in options:
+            if normalize_text(option) in {own.iso2.lower(), own.iso3.lower(), own.numeric}:
+                return option
         if sum(1 for o in options if re.fullmatch(r"[A-Z]{2,3}", str(o).strip())) >= max(5, len(options) // 2):
             return None
 

@@ -14,9 +14,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from app import applicant
+
 
 def _profile() -> dict:
-    return json.loads(Path("app/external/profile.json").read_text(encoding="utf-8"))
+    return applicant.profile()
 
 
 def _facts() -> dict:
@@ -225,7 +227,7 @@ def test_a_live_value_is_only_trusted_from_the_right_control(label, identity, sa
 
 
 def test_a_checkbox_never_receives_a_text_fact():
-    """"I have a preferred name" was filled with "Yigit", which ticked it."""
+    """"I have a preferred name" was filled with "Zoe", which ticked it."""
     from app.external.local_engine.form_engine import FormEngine
 
     box = SimpleNamespace(

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app import applicant
+
 import json
 import re
 import unicodedata
@@ -65,21 +67,21 @@ _DEMANDED_LANGUAGES = {
     "finnish": "fi", "greek": "el", "bulgarian": "bg", "croatian": "hr", "serbian": "sr", "slovenian": "sl",
     "lithuanian": "lt", "latvian": "lv", "estonian": "et", "russian": "ru", "ukrainian": "uk",
     "japanese": "ja", "korean": "ko", "mandarin": "zh", "chinese": "zh", "cantonese": "zh", "arabic": "ar",
-    "hebrew": "he", "luxembourgish": "lb",
+    "hebrew": "he", "luxembourgish": "lb", "turkish": "tr",
 }
 
 
 def title_demands_language(title: str) -> str:
-    """A language the title requires that he does not speak, "" otherwise.
+    """A language the title requires that the applicant does not speak, "" otherwise.
 
     D-ploy's "IT Service Desk Analyst (Remote, German, French)" and "IT
     Onsite Technician (Warszawa, ... English, Polish)" were opened, filled
     and failed (2026-12-11): the title already said no. A title naming a
-    language names its requirement; he speaks Turkish and English."""
+    language names its requirement."""
     text = str(title or "")
     for word in re.findall(r"[A-Za-zÀ-ÿ]+", text):
         code = _DEMANDED_LANGUAGES.get(word.casefold())
-        if code:
+        if code and code not in applicant.working_language_codes():
             return code
     return ""
 
@@ -684,15 +686,11 @@ class ExternalLinkedInScanner:
         print("[FİLTRE] tüm sonuçlar görüldü; arama artık en yeni ilanlar önce sıralanıyor (sortBy=DD).")
         return True
 
-    #: The roles the applicant's record fits (IT infrastructure, 3 years).
-    #: Overridden by external.search_rotation.keywords in external_config.json.
-    DEFAULT_ROTATION_KEYWORDS = (
-        "system administrator", "network engineer", "IT support", "systems engineer",
-        "infrastructure engineer", "cloud engineer", "devops engineer",
-        "IT specialist", "linux administrator", "IT administrator",
-        "help desk", "data center technician", "network administrator",
-        "IT operations", "service desk", "azure engineer", "microsoft 365",
-    )
+    #: Used only when external.search_rotation.keywords is empty: the roles
+    #: the applicant has held.
+    @property
+    def DEFAULT_ROTATION_KEYWORDS(self) -> tuple[str, ...]:
+        return applicant.role_titles()
 
     #: LinkedIn geoIds, in order; overridden by
     #: external.search_rotation.regions ([[name, geoId], ...]).
@@ -2445,7 +2443,7 @@ class ExternalLinkedInScanner:
                     if twin_status in {"EASY_APPLY_SKIPPED","LANGUAGE_SKIPPED"}:
                         self.db.set_status(job_id,twin_status,f"Aynı şirket+başlık: {twin}")
                     elif twin_status == "ACCOUNT_IMPOSSIBLE":
-                        self.db.set_status(job_id,"LOCAL_SKIPPED",f"Aynı ilan {twin}: işveren Türkiye'den kayıt almıyor")
+                        self.db.set_status(job_id,"LOCAL_SKIPPED",f"Aynı ilan {twin}: işveren bu ülkeden kayıt almıyor")
                     elif twin_status == "REGION_CLOSED":
                         self.db.set_status(job_id,"LOCAL_SKIPPED","location blocked (history): yayıncı bu bölgeyi hep reddetti")
                     else:

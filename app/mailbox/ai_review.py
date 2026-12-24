@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app import settings
+
 """The model's second opinion on a mail the rules could not settle.
 
 Coupling note.  This imports ``ai/config.py`` and ``ai/provider.py`` from the
@@ -269,7 +271,7 @@ class MailReviewer:
         is long on purpose and short in practice.
         """
         try:
-            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+            raw = settings.load(path)
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "mail_ai_config_read")
             return []
@@ -302,7 +304,7 @@ class MailReviewer:
     @staticmethod
     def _model_from_config(path: Path, route: str, model_key: str) -> "ModelConfig | None":
         try:
-            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+            raw = settings.load(path)
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "mail_ai_config_read")
             return None

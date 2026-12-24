@@ -22,6 +22,8 @@ done only when EVERY answer is a chip.
 """
 from __future__ import annotations
 
+from app import applicant
+
 import re
 import time
 
@@ -29,7 +31,7 @@ from .... import obs
 from ..ai.form_agent_v2 import classify_intent
 from ..ai.option_matching import _is_job_location_preference
 from ..ai.policy_location import plural_location_value
-from ..ai.skill_checklist import skill_checklist_value
+from ..ai.skill_checklist import engagement_list_value, skill_checklist_value
 from ..models import DetectedField
 from ..utils import find_option
 from ..utils import normalize_text
@@ -275,9 +277,10 @@ class MultiSelectMixin(FormEngineConstants):
             return True
         # A hidden value code for the country: "TR" / "TUR" / "792" is Turkey.
         try:
-            from ..country_names import is_turkiye_option
+            from ..country_names import is_home_country
 
-            if is_turkiye_option(item) and any(str(c).strip().upper() in {"TR", "TUR", "792"} for c in chips):
+            if is_home_country(item) and any(
+                    re.match(applicant.home().value_pattern, str(c), re.I) for c in chips):
                 return True
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_chip_holds.country_code")
@@ -357,8 +360,9 @@ class MultiSelectMixin(FormEngineConstants):
                 classify_intent(field.label, "", kind=field.kind, options=options) == "JOB_LOCATION_PREFERENCE"
                 or _is_job_location_preference(field.label)
             )
+            hiring = engagement_list_value(str(field.label or ""), options, "multiselect")
             written = getattr(self, "_completed_operations", {}).get(self._operation_key(field))
-            if not location and written:
+            if not location and not hiring and written:
                 return False
         try:
             if field.kind == "checkbox_group":
@@ -763,7 +767,7 @@ class MultiSelectMixin(FormEngineConstants):
                     # 11 of ~250 and "TR - Turkish" came only from a search.
                     # Deloitte's Nationality shows ten rows and finds the rest by
                     # typing; "Turkey" was declared missing without a search.
-                    from ..country_names import is_turkiye_option
+                    from ..country_names import is_home_country
 
                     # A SEARCH BOX SAYS THE LIST IS THE SERVER'S. Siemens
                     # (Avature select2 "Start typing the skills that you have")
@@ -777,7 +781,7 @@ class MultiSelectMixin(FormEngineConstants):
                     except Exception:  # noqa: BLE001
                         searchable = False
                     found = self._search_missing_item(target, field, item) if (
-                        self._options_are_partial(options) or is_turkiye_option(str(item))
+                        self._options_are_partial(options) or is_home_country(str(item))
                         or searchable or len(options) >= 20) else None
                     if found:
                         found_rows[item] = found

@@ -81,10 +81,6 @@ class WorkdayAdapter(GenericAdapter):
     #: by hand -- Job Board, then LinkedIn.
     _SOURCE_PATH = ("Job Board", "LinkedIn")
     _DEVICE_TYPE = "Mobile"
-    #: Workday writes the applicant's dial code exactly like this, and the
-    #: search term is the country name it filters on.
-    _DIAL_CODE = "Türkiye (+90)"
-    _DIAL_SEARCH = "Türkiye"
 
     def _answer_workday_widgets(self, depth: int = 0) -> None:
         """Answer My Information from the page's own map, then claim it.

@@ -40,7 +40,9 @@ def load_config() -> tuple[object, Path]:
     if not config_path.is_file():
         print(f"external_config.json not found at {config_path}")
         raise SystemExit(2)
-    data = json.loads(config_path.read_text(encoding="utf-8"))
+    from app import settings
+
+    data = settings.load(config_path)
     return load_ai_config(data.get("ai")), ROOT
 
 

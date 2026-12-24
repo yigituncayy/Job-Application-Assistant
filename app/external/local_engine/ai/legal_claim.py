@@ -21,6 +21,8 @@ module, so a wording that reaches any of them reaches all three.
 
 from __future__ import annotations
 
+from app import applicant as person
+
 import re
 from functools import lru_cache
 from dataclasses import dataclass
@@ -162,11 +164,11 @@ _PERMIT_NOUN_RX = re.compile(
 )
 
 #: "Do you have THE REQUIRED work authorization?" uses the need word as an
-#: adjective for a permit he would already hold. That is the holding question.
+#: adjective for a permit the applicant would already hold. That is the holding question.
 _REQUIRED_AS_ADJECTIVE_RX = re.compile(
     r"\b(?:the|a|an|any|valid|necessary|appropriate)\s+(?:required|requisite|erforderliche\w*)\b"
     # Transcom: "Are you legally authorized and HAVE ALL THE NECESSARY
-    # documents to work ...?" asks what he holds; read as a need, "Yes" was
+    # documents to work ...?" asks what the applicant holds; read as a need, "Yes" was
     # sent as honest (2026-11-20).
     r"|\b(?:have|hold|possess)\s+(?:all\s+)?(?:the\s+)?(?:necessary|required|requisite|needed)\b"
     # "...your right to work WHERE REQUIRED" is an adverb, not a need.
@@ -286,7 +288,7 @@ _AGE_BRACKET_RX = re.compile(
 
 
 def asks_third_state_national(question: str) -> bool:
-    """Does it ask whether he is a citizen of a country OUTSIDE the EU/EEA?
+    """Does it ask whether the applicant is a citizen of a country OUTSIDE the EU/EEA?
 
     Schwarz/Lidl: "Do you hold citizenship of a (another) third State, meaning
     not from an EU Member State ...?" -- the true Yes of a Turkish citizen was
@@ -318,7 +320,7 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     # THE FORM'S "REQUIRED" MARKER IS NOT A NEED. Teamtailor's label reads
     # "Work permit* Required Do you currently have a valid work permit ...
     # in Sweden?"; "required ... work permit" was read as PERMIT_NEEDED and
-    # the applicant claimed a Swedish permit he does not hold.
+    # the applicant claimed a Swedish permit the applicant does not hold.
     question = _UI_REQUIRED_MARK_RX.sub(" ", str(question or ""))
     # THE DOT OF "e.g." ENDS NO SENTENCE. "...require sponsorship for employment
     # visa status (e.g. H-1B visa, work permit) to work for Overland AI in the
@@ -334,7 +336,7 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     # A CONDITIONAL UNDERTAKING CLAIMS NOTHING. Ontario Public Service: "If I've
     # worked in the Ontario Public Service before, I must include that
     # information in my cover letter or resume. ..." closed the job as a
-    # right-to-work statement he cannot tick (2026-12-20).
+    # right-to-work statement the applicant cannot tick (2026-12-20).
     if re.match(r"\s*if i(?:['\u2019]ve| have)\b.{0,120}?,\s*i (?:must|will|shall|need to|agree to)\b", question, re.I):
         return None
     # A BRACKETED NOTE IS NOT THE QUESTION. LSEG: "Are you legally authorized
@@ -348,7 +350,7 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     # AN AGE CONFIRMATION IS NOT A STATUS QUESTION. ABB: "I confirm that I'm
     # 18 years old or elder, or, according to local legislation, I am
     # permitted to work in the job ... even if I am under 18" -- the minor's
-    # work permission read as a right-to-work claim and he said No.
+    # work permission read as a right-to-work claim and the applicant said No.
     age_probe = normalize_text(question)
     if re.search(r"\b1[4-9] (?:years?|yrs?)\b|\blegal (?:working )?age\b|\bvolljahrig\b|\b18 yas", age_probe) and re.search(
             r"\bunder (?:the age of )?1[4-9]\b|\bminors?\b|\blocal legislation\b|\bunter 18\b|\b18 yas(?:indan)? kucuk", age_probe):
@@ -360,7 +362,7 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     if re.search(r"\b(?:confirm|certify|declare|attest)\w*\b.{0,15}\binformation\b.{0,120}\bis (?:accurate|true|correct|complete)\b", age_probe):
         return None
     # "I AUTHORIZE TESLA TO CONSIDER ME..." is the applicant granting the
-    # company something -- consent, never his standing. It went out No as a
+    # company something -- consent, never their standing. It went out No as a
     # work-authorization claim and lost the future-roles opt-in (2026-11-19).
     if re.match(r"\W*(?:i|we)\s+(?:hereby\s+)?(?:authori[sz]e|allow|permit|give\s+(?:my\s+)?(?:consent|permission))\b", age_probe):
         return None
@@ -433,7 +435,7 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
             r"\b(?:i consent|i agree|consent to|process(?:ing)? (?:of )?my (?:personal )?data|store and process|"
             r"data (?:privacy|protection)|privacy (?:policy|notice)|personal data)\b", probe):
         return None
-    # "Are you a third-country national (out of the EU)?" asks whether he LACKS
+    # "Are you a third-country national (out of the EU)?" asks whether the applicant LACKS
     # the standing; "No" here would be the EU claim. Not a standing question.
     if asks_third_state_national(question):
         return None
@@ -446,24 +448,24 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
         r"(are|do|does|have|has|can|could|will|would|is|did|am)\b", probe
     ):
         # "PLEASE STATE YOUR CURRENT RIGHT TO WORK IN IRELAND" names a status
-        # in a named country: he holds none there. Qualtrics got "Istanbul"
+        # in a named country: the applicant holds none there. Qualtrics got "Istanbul"
         # typed into it (2026-11-22).
         named = _named_country(probe)
         status = re.search(r"\b(?:right to work|work authori[sz]ation|work permit status|immigration status|visa status"
                            r"|eligibility to work|permission to work)\b", probe)
-        if status and named and named not in {"turkiye", "turkey"}:
+        if status and named and person.work_authorized_in(named) is not True:
             return LegalClaim(RIGHT_TO_WORK, named, status.group(0), question)
         return None
 
     country = _named_country(probe)
     # THE COUNTRY HE LIVES IN IS A COUNTRY. Sparteo: "authorized to work in the
-    # country where you are currently residing?" went No; he is, in Türkiye.
+    # country where you are currently residing?" went No; the applicant is, in Türkiye.
     if not country and re.search(
         r"\bcountry (?:where|in which) you (?:currently |now )?(?:reside|live|are (?:currently )?(?:residing|living))\b"
         r"|\byour country of residence\b|\bcountry you (?:currently )?(?:reside|live) in\b",
         probe,
     ):
-        country = "turkiye"
+        country = person.home().key
     without = _WITHOUT_RX.search(probe)
     # "Do you require sponsorship?" is the need; "can you work without
     # sponsorship?" is the standing. Read the sentence with the "without"
@@ -475,7 +477,7 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
         and not _REQUIRED_AS_ADJECTIVE_RX.search(remainder)
     )
     # "DO YOU HOLD a valid work permit ... without sponsorship needed?" asks what
-    # he holds; the trailing "needed" made it the need question and OpenText got
+    # the applicant holds; the trailing "needed" made it the need question and OpenText got
     # "yes" (2026-11-03).
     if needs_permit and without and re.search(
         r"\byou (?:currently |already |now )?(?:hold|have|possess)\b", probe
@@ -487,8 +489,8 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
         match = _near(remainder, _NEED_RX, _PERMIT_NOUN_RX)
         return LegalClaim(PERMIT_NEEDED, country, match or "need + permit", question)
 
-    # "ARE YOU CURRENTLY ABLE TO WORK AT THE LOCATION" asks what he can do
-    # TODAY, not what he would do. Service Global (Tongeren): it went Yes as
+    # "ARE YOU CURRENTLY ABLE TO WORK AT THE LOCATION" asks what the applicant can do
+    # TODAY, not what the applicant would do. Service Global (Tongeren): it went Yes as
     # willingness beside "legally authorized ...? No" (2026-11-06). Today, from
     # Istanbul, without a permit, the true answer is No.
     currently = re.search(
@@ -516,7 +518,7 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
 #: An answer that ASSERTS the standing without saying "yes". A status list
 #: has no Yes row: "I have a valid right to work that is not tied to a
 #: specific company" and a bare "Work Permit" were both written into verified
-#: memory, and both say the applicant holds something he does not.
+#: memory, and both say the applicant holds something the applicant does not.
 _ASSERTS_RX = re.compile(
     r"\b(?:i (?:have|hold|possess|am (?:(?:fully|legally|currently|already|also|now) )*(?:authoriz\w*|authoris\w*|eligible|entitled|permitted))"
     r"|holds?|possess\w*|valid|unrestricted|already have|currently (?:hold|have)"
@@ -568,7 +570,7 @@ def answer_asserts_standing(answer: str) -> bool:
         return True
     # A PENDING APPLICATION IS A FACT TOO. Polestar: "No, but I have an ongoing
     # application for a work permit." was sent (2026-11-05); nothing on record
-    # says he applied for any permit. The "No" opening does not excuse it.
+    # says the applicant applied for any permit. The "No" opening does not excuse it.
     if re.search(r"\b(?:ongoing|pending|in progress|in process|submitted|applied for|have applied|already applied|awaiting|"
                  r"under review|being processed)\b", said) \
             and re.search(r"\b(?:permit|visa|authori[sz]ation|residence|residency|blue card|work rights?)\b", said) \
@@ -593,7 +595,7 @@ def names_required_permit(answer: str) -> bool:
 
     CI Financial (Workday): "Will you require work authorization or visa
     sponsorship now or in the future?" offers Not Required / Work Permit /
-    Other. "Work Permit" is what he will require -- the honest row -- but it
+    Other. "Work Permit" is what the applicant will require -- the honest row -- but it
     was refused as claiming a held permit and the job looped (2026-11-19).
     Only a bare noun: "I have a work permit" is still a claim of holding.
     """
@@ -674,21 +676,21 @@ def legal_truth(
     """True when an affirmative answer would be honest, None when unknown.
 
     The country is the sentence's when it names one -- "Can you work in the UK
-    without sponsorship?" on a Türkiye-based role is a question about the UK.
+    without sponsorship?" on a role at home is a question about the UK.
     """
     if claim is None:
         return None
-    from .option_matching import _fact, _job_is_turkiye, _role_scope_covers_turkiye
+    from .option_matching import _fact, _job_is_home, _job_needs_no_permit, _role_scope_covers_home
 
     facts = dict(facts or {})
     applicant = dict(applicant or {})
     country = claim.country
     if country:
-        home = country == "turkiye"
-    elif _role_scope_covers_turkiye(dict(job or {})) or _job_is_turkiye(dict(job or {})):
-        home = True
+        home = country == person.home().key
     else:
-        home = False
+        home = _role_scope_covers_home(dict(job or {})) or _job_is_home(dict(job or {}))
+    # Where no permit is needed: home, an own citizenship, a recorded right.
+    permitted = person.work_authorized_in(country) is True if country else _job_needs_no_permit(dict(job or {}))
 
     if claim.topic == CURRENT_RESIDENCE:
         residence = normalize_text(
@@ -705,13 +707,12 @@ def legal_truth(
             return None
         lives_in = COUNTRY_ALIASES.get(country, ())
         return any(normalize_text(alias) == residence for alias in lives_in) or (
-            country == "turkiye" and residence in {"turkiye", "turkey"}
+            country == person.own_country_key(residence)
         )
     if claim.topic == PERMIT_NEEDED:
-        if home:
+        if permitted:
             return False
-        raw = _fact(facts, applicant, "requires_visa_sponsorship")
-        return bool(raw) if raw is not None else True
+        return person.needs_sponsorship(country or person.job_country(dict(job or {})))
     if claim.topic == CITIZENSHIP:
         # The citizenship reader knows demonyms and groups (EU/EEA) and
         # countries this module's table never priced, so it owns this answer.
@@ -726,17 +727,13 @@ def legal_truth(
             # names the job's country: Nasdaq (Vilnius) got a model's Yes.
             if re.search(r"\b(?:job|posting|position|role|vacancy|located|applying)\b",
                          normalize_text(claim.question or "")):
-                return home
+                place = person.job_country(dict(job or {}))
+                return place in person.citizenships() if place else home
             return None
-        return any(
-            normalize_text(alias) == normalize_text(citizenship)
-            for alias in COUNTRY_ALIASES.get(country, ())
-        )
-    # RIGHT_TO_WORK: he holds it where he lives and nowhere else.
-    if home:
-        raw_local = _fact(
-            facts, applicant, "turkiye_work_authorized", "local_work_authorized",
-        )
-        return bool(raw_local) if raw_local is not None else True
-    raw = _fact(facts, applicant, "eu_work_authorized", "work_authorized_outside_turkiye")
-    return bool(raw) if raw is not None else False
+        return person.country(country) in person.citizenships()
+    # RIGHT_TO_WORK: the applicant holds it where the applicant lives and nowhere else.
+    if permitted:
+        return True
+    if country or person.job_country(dict(job or {})):
+        return False
+    return person.standing_abroad()

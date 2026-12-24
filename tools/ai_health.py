@@ -71,12 +71,12 @@ from app.external.local_engine.ai.runtime import (  # noqa: E402
 #: operator's CV -- a route that fails on 900 characters of profile would fail
 #: on 9,000 too, and the reverse is what payload compaction already covers.
 APPLICANT = {
-    "full_name": "Yigit Tuncay",
-    "citizenship": "Türkiye",
-    "residence_country": "Türkiye",
-    "work_authorization": "Türkiye only; requires sponsorship elsewhere",
+    "full_name": "Alex Sample",
+    "citizenship": "Canada",
+    "residence_country": "Canada",
+    "work_authorization": "Canada only; requires sponsorship elsewhere",
     "education": "B.Sc. Computer Engineering, 2020",
-    "languages": {"Turkish": "native", "English": "C1"},
+    "languages": {"English": "native", "French": "B2"},
     "skills_years": {"Windows Server": 5, "Active Directory": 5, "Microsoft 365": 4},
     "work_experience": [
         {

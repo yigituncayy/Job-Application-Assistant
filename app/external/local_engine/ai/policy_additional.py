@@ -299,8 +299,8 @@ def resolve(
         return None
 
     if intent == "SKILL_ROW_LEVEL":
-        # A skill the CV parser lifted from his own CV: a working skill, never
-        # a certificate (he holds none).
+        # A skill the CV parser lifted from their own CV: a working skill, never
+        # a certificate (the applicant holds none).
         choice = next((o for o in options if re.search(r"skill\W*intermediate", normalize_text(o))), None)
         if not choice:
             return None
@@ -309,7 +309,7 @@ def resolve(
                 "short_reason": "parsed CV skill; working level, not a certificate"}
 
     if intent == "EVENT_ATTENDANCE_DETAIL":
-        # He attended no recruiting event: he applies online from Istanbul.
+        # The applicant attended no recruiting event: the applicant applies online from Istanbul.
         if options:
             choice = next((o for o in options if re.match(
                 r"\W*(?:no\b|none|n/?a\b|not applicable|did not|i did not|have not)", normalize_text(o))), None)

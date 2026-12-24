@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from app import applicant  # noqa: E402
 from app.external.local_engine.ai.answer_truth import expected_yes_no, polarity  # noqa: E402
 from app.external.local_engine.ai.legal_claim import (  # noqa: E402
     PERMIT_NEEDED, answer_asserts_standing, answer_states_permit_need, legal_truth, read_legal_claim,
@@ -30,7 +31,7 @@ def normalize_head(value: str) -> bool:
 
 
 def legal_lie(label: str, value: str, location: str, profile: dict) -> str:
-    """The false statement this sent answer makes about his legal standing, or ""."""
+    """The false statement this sent answer makes about their legal standing, or ""."""
     claim = read_legal_claim(label)
     if claim is None:
         return ""
@@ -60,7 +61,7 @@ def main() -> int:
     ap.add_argument("--all", action="store_true", help="include jobs that were not sent")
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
-    profile = json.loads((ROOT / "app/external/profile.json").read_text(encoding="utf-8"))
+    profile = applicant.profile()
     mem = sqlite3.connect(str(ROOT / "data/external_local_memory.db"))
     jobs = sqlite3.connect(str(ROOT / "data/external_apply.db")).execute(
         "select linkedin_job_id, status, location from external_jobs").fetchall()

@@ -8,6 +8,8 @@ A German title with "(m/w/d)" over an English advert is English.
 """
 from __future__ import annotations
 
+from app import applicant
+
 import re
 
 _STOPWORDS: dict[str, frozenset[str]] = {
@@ -24,7 +26,7 @@ _STOPWORDS: dict[str, frozenset[str]] = {
     "tr": frozenset("ve bir bu ile için olarak olan en da de çok gibi biz siz sizin bizim veya".split()),
     "cs": frozenset("a v na se je pro s z do že jako nebo jsme naše náš vaše".split()),
     # 2026-12-04: a Finnish form (Norlandia) and a Hungarian one (EURO ONE) were
-    # filled and sent in languages he does not speak.
+    # filled and sent in languages the applicant does not speak.
     "fi": frozenset("ja on että tai sekä kanssa meillä meille sinulla sinun olet olemme ovat myös kun jos joka mitä miksi ei".split()),
     "hu": frozenset("és az egy hogy nem vagy van meg mint ezt azt csak kell lesz amely valamint számára munkatárs".split()),
     "no": frozenset("og det som en et for med på er vi du deg vår våre av til ikke har hos".split()),
@@ -81,7 +83,7 @@ def non_english_labels(text: str) -> str:
         if len(found) >= 3 and counts["en"] < 2 * len(found):
             return lang
     best = max(counts, key=counts.get)
-    if counts[best] < 8 or best in {"en", "tr"}:
+    if counts[best] < 8 or best in applicant.working_language_codes():
         return ""
     return best if counts["en"] / max(1, counts[best]) < 0.6 else ""
 
@@ -89,9 +91,8 @@ def non_english_labels(text: str) -> str:
 def non_english(text: str) -> str:
     """The advert's language code when it is clearly not English, else ''."""
     best, en_share = text_language(text)
-    # Turkish is the applicant's own language: a Turkish advert or form is
-    # one he can answer (user, 2026-10-25: applying to Türkiye roles).
-    if not best or best in {"en", "tr"}:
+    # An advert or form in a language the applicant works in can be answered.
+    if not best or best in applicant.working_language_codes():
         return ""
     # Function words overlap ("de", "en", "a", "for"): only a clear margin.
     return best if en_share < 0.6 else ""
@@ -100,7 +101,7 @@ def non_english(text: str) -> str:
 _REQ_LANGS = (
     "german|dutch|flemish|french|polish|italian|spanish|portuguese|czech|slovak|hungarian|romanian|swedish|"
     "danish|norwegian|finnish|greek|bulgarian|croatian|serbian|slovenian|lithuanian|latvian|estonian|"
-    "russian|ukrainian|japanese|korean|mandarin|chinese|cantonese|arabic|hebrew|luxembourgish"
+    "russian|ukrainian|japanese|korean|mandarin|chinese|cantonese|arabic|hebrew|luxembourgish|turkish"
 )
 _REQ_RX = re.compile(
     rf"(?:(?:fluen(?:t|cy)|proficien(?:t|cy)|native|excellent|good|strong|very good|full|professional|business|working)"
@@ -116,15 +117,19 @@ _OPTIONAL_RX = re.compile(r"(?i)\b(?:plus|nice to have|advantage|advantageous|as
 
 
 def required_language(text: str) -> str:
-    """A language the advert REQUIRES that he does not speak, '' otherwise.
+    """A language the advert REQUIRES that the applicant does not speak, '' otherwise.
 
     Atos' English Network Engineer advert (Eindhoven) said "Good command of
     the Dutch language (minimum B2 level)"; it was opened and filled
     (2026-12-11). A language named as a plus/advantage, or as an alternative
-    to English, does not count. He speaks Turkish and English."""
+    to English, does not count."""
     for sentence in re.split(r"(?<=[.!?•\n;])\s+|\s+[•·▪]\s+", str(text or "")):
         match = _REQ_RX.search(sentence)
         if not match or _OPTIONAL_RX.search(sentence) or sentence.rstrip().endswith("?"):
             continue
-        return next(g for g in match.groups() if g).casefold()
+        # "English and Turkish" names two; one the applicant works in is no bar.
+        named = [next(g for g in found.groups() if g).casefold() for found in _REQ_RX.finditer(sentence)]
+        barred = [name for name in named if applicant.language_code(name) not in applicant.working_language_codes()]
+        if barred:
+            return barred[0]
     return ""

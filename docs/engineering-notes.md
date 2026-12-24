@@ -341,7 +341,7 @@ document in a shape this control takes. When only PDF is on offer,
 `pdf_writer.text_to_pdf` renders the letter's own text to one -- no new
 dependency, one of the standard fourteen fonts, and a `/Differences` encoding
 so the applicant's name keeps its Turkish letters instead of being folded to
-`Yigit`. The rendering is cached in `data/converted_uploads/` under the
+`Zoe`. The rendering is cached in `data/converted_uploads/` under the
 source's mtime, so a letter is rendered once and reused.
 
 Two limits are deliberate. Only PDF is synthesised, because it is the one
@@ -909,7 +909,7 @@ screen is showing.
 Two firewall rules that no label can override:
 
 * A **checkbox** never receives a text fact. "I have a preferred name" was
-  filled with "Yigit", which ticked it and opened a preferred-name section
+  filled with "Zoe", which ticked it and opened a preferred-name section
   nobody had asked for.
 * A **"Phone Number"** whose options are Mobile / Telephone / VoIP is a device
   type, not a number. The engine tried to select 5301234566 among them and

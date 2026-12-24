@@ -1,11 +1,14 @@
 """Commit checkbox, radio and combobox selections."""
 from __future__ import annotations
 
+from app import applicant
+
 from dataclasses import replace
 import re
 
 from .... import obs
 from ..ai.form_agent_v2 import classify_intent
+from ..country_names import dial_search_terms
 from ..models import DetectedField
 from ..utils import checkbox_intent
 from ..utils import find_option
@@ -26,12 +29,20 @@ _PROMPT_SYNONYMS: dict[str, tuple[str, ...]] = {
     # chipped "Prefer not to answer" (2026-11-25).
     "no, i do not have a disability": ("No", "I do not have a disability", "No Disability",
                                        "I don't have a disability"),
-    # Medline's "Citizenship Status" prompt lists "Türkiye" only; the search
-    # for "Turkey" came back empty and the job looped (2026-11-21).
-    "turkey": ("Türkiye", "Turkiye", "Turkish", "Türkei"),
-    "turkiye": ("Turkey", "Türkiye", "Turkish"),
-    "turkish": ("Türkiye", "Turkey", "Turkiye"),
 }
+
+
+def _own_country_spellings(answer: str) -> tuple[str, ...]:
+    """The other spellings of the applicant's country or nationality.
+
+    Medline's "Citizenship Status" prompt lists "Türkiye" only; the search for
+    "Turkey" came back empty and the job looped (2026-11-21).
+    """
+    for item in applicant.own_countries():
+        said = normalize_text(answer)
+        if said in {normalize_text(n) for n in (*item.spellings[:3], item.demonym)}:
+            return tuple(n for n in (*item.spellings[:4], item.demonym) if n and normalize_text(n) != said)
+    return ()
 
 
 class ChoiceWriterMixin(FormEngineConstants):
@@ -966,7 +977,8 @@ class ChoiceWriterMixin(FormEngineConstants):
             # Canadian ethnicity list has no "White" row, the search chipped
             # "02 - Asian" and it was accepted as written (2026-11-20). A chip
             # that does not say the answer (or its synonym) is removed.
-            spellings = [str(answer), *_PROMPT_SYNONYMS.get(normalize_text(str(answer)), ())]
+            spellings = [str(answer), *_PROMPT_SYNONYMS.get(normalize_text(str(answer)), ()),
+                         *_own_country_spellings(str(answer))]
             for spelled in spellings:
                 chip = workday_widgets.search_prompt_for(self.page, f'[id="{prompt}"]', spelled)
                 if not chip:
@@ -995,10 +1007,10 @@ class ChoiceWriterMixin(FormEngineConstants):
             # The tenant's word for Türkiye. Saxo, Magnum, U.S. Bank, Maersk: the
             # row reads "Citizen (Türkiye)", a search for "Turkey" returned nothing
             # and the job stopped on Nationality (2026-10..11).
-            from ..country_names import is_turkiye_option
+            from ..country_names import is_home_country
 
-            if is_turkiye_option(str(answer)):
-                for spelled in ("Türkiye", "Turkey", "Turkiye", "Türkei"):
+            if is_home_country(str(answer)):
+                for spelled in applicant.home().spellings[:4]:
                     if normalize_text(spelled) == normalize_text(str(answer)):
                         continue
                     if workday_widgets.search_prompt_for(self.page, f'[id="{prompt}"]', spelled):
@@ -1015,7 +1027,7 @@ class ChoiceWriterMixin(FormEngineConstants):
                     except Exception as _obs_exc:  # noqa: BLE001
                         obs.swallowed(_obs_exc, "_fill_combobox.prompt_job_country")
                         country = ""
-                    if country and normalize_text(country) not in {"turkey", "turkiye"}:
+                    if country and country != applicant.home().key:
                         # Centrica's tenant splits it: "Non Citizen EU (Denmark)"
                         # / "Non Citizen Non-EU (Denmark)" (2026-11-25). The EU
                         # row would claim EU citizenship: never taken.
@@ -1030,7 +1042,7 @@ class ChoiceWriterMixin(FormEngineConstants):
                                 continue
                             if chip and re.search(r"(?i)\bnon[- ]?citizen\b|\bnon[- ]?eu\b", chip) \
                                     and normalize_text(country) in normalize_text(chip):
-                                print(f"      [WORKDAY-PROMPT] {field.label}: Türkiye yok; '{chip}'")
+                                print(f"      [WORKDAY-PROMPT] {field.label}: {applicant.home().name} yok; '{chip}'")
                                 self._SUBSTITUTED_ROWS[(normalize_text(field.label), normalize_text(str(answer)))] = chip
                                 return
                             if chip:
@@ -1055,9 +1067,9 @@ class ChoiceWriterMixin(FormEngineConstants):
             # Exness' Greenhouse form it found +90 in the phone widget beside
             # an EMPTY Country select and the writer returned in 0.2s without
             # touching it (measured with this morning's code too).
-            if self._dial_control_shows_turkey(field) or (
+            if self._dial_control_shows_home(field) or (
                 field.kind not in {"select", "combobox"}
-                and self._any_verified_turkey_phone_country()
+                and self._any_verified_home_phone_country()
             ):
                 self._phone_country_ready = True
                 return
@@ -1073,7 +1085,7 @@ class ChoiceWriterMixin(FormEngineConstants):
             def committed() -> bool:
                 # A picker writes what was clicked on its own schedule; asking
                 # in the same tick is how a good selection was clicked again.
-                return bool(self._await_dial_shows_turkey(field, 600))
+                return bool(self._await_dial_shows_home(field, 600))
 
             # TYPING COMES FIRST WHEN THE CONTROL IS A SEARCH BOX.
             #
@@ -1111,7 +1123,7 @@ class ChoiceWriterMixin(FormEngineConstants):
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_fill_combobox.dial_target")
             if self._text_autocomplete_expected(search_target, field):
-                for term in ("+90", "Turkey", "Türkiye"):
+                for term in dial_search_terms():
                     if not self._commit_text_autocomplete(search_target, field, term):
                         continue
                     # CLOSE THE MENU BEFORE READING THE ANSWER.
@@ -1130,16 +1142,16 @@ class ChoiceWriterMixin(FormEngineConstants):
                     # the rerender, the answer read as missing, and the next
                     # step cleared a control that was already correct.
                     self._phone_country_ready = True
-                    self._record_successful_operation(field, "Turkey +90")
-                    print(f"      ✓ Phone dial country: {term} -> Türkiye +90")
+                    self._record_successful_operation(field, applicant.dial_row())
+                    print(f"      ✓ Phone dial country: {term} -> {applicant.dial_row()}")
                     return
             self._select_virtualized_dropdown(
                 target,
-                answer="Turkey +90",
+                answer=applicant.dial_row(),
                 known_options=field.options,
                 phone_dial=True,
             )
-            if self._dial_control_shows_turkey(field):
+            if self._dial_control_shows_home(field):
                 self._phone_country_ready = True
                 return
             # Secondary structural path for widgets whose click target is a
@@ -1161,7 +1173,7 @@ class ChoiceWriterMixin(FormEngineConstants):
             # search box on this engine.
             # "+90" narrows this list to one row -- confirmed by hand on the
             # live Greenhouse control -- so it is tried first.
-            for term in ("+90", "Turkey", "Türkiye", "Turkey +90"):
+            for term in (*dial_search_terms(), applicant.dial_row()):
                 if self._commit_text_autocomplete(target, field, term) and committed():
                     self._phone_country_ready = True
                     return
@@ -1174,10 +1186,10 @@ class ChoiceWriterMixin(FormEngineConstants):
             # next pass. Ask the control one last time before saying no.
             if committed():
                 self._phone_country_ready = True
-                print("      ✓ Phone dial country: kontrolün kendisi Türkiye +90 gösteriyor")
+                print(f"      ✓ Phone dial country: kontrolün kendisi {applicant.dial_row()} gösteriyor")
                 return
             self._phone_country_ready = False
-            raise RuntimeError("Phone dial selector could not be verified as Türkiye +90")
+            raise RuntimeError(f"Phone dial selector could not be verified as {applicant.dial_row()}")
 
         # EVERY OPTION FIRST, THEN THE DECISION.
         #
@@ -1312,8 +1324,8 @@ class ChoiceWriterMixin(FormEngineConstants):
             # found no row and the page agent looped on it (2026-11-28).
             from ..utils import canonical_country_option
 
-            if intent != "RESIDENCE_COUNTRY" and canonical_country_option(str(answer)) == "turkiye":
-                for demonym in ("Turkish", "Türk", "Türkisch", "Turc", "Turco", "Turks"):
+            if intent != "RESIDENCE_COUNTRY" and canonical_country_option(str(answer)) == applicant.citizenship().key:
+                for demonym in applicant.citizenship().demonyms[:6]:
                     if self._select_virtualized_dropdown(
                         target, answer=demonym, known_options=field.options, phone_dial=False
                     ):
@@ -1323,8 +1335,9 @@ class ChoiceWriterMixin(FormEngineConstants):
             # "OTHER" ONLY WHEN THE COUNTRY IS REALLY ABSENT. Ørsted's Country
             # held Turkey on the first pass; a later write failed under a
             # "Loading..." overlay and Other replaced it, ending the job.
-            if canonical_country_option(str(answer)) == "turkiye" and any(
-                canonical_country_option(str(o)) == "turkiye" for o in (field.options or [])
+            own_country = canonical_country_option(str(answer))
+            if own_country and any(
+                canonical_country_option(str(o)) == own_country for o in (field.options or [])
             ):
                 return
             if self._select_virtualized_dropdown(

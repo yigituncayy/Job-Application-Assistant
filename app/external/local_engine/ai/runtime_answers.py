@@ -1,5 +1,7 @@
 """FieldAnswer responsibilities of RecoveryCoordinator."""
 from __future__ import annotations
+
+from app import applicant, applicant as person
 from .session_health import by_health, rate_limited_for_run
 
 import json
@@ -445,13 +447,12 @@ class FieldAnswerMixin:
                         )
                         if matched is None:
                             aliases = {
-                                "türkiye": ("turkey",),
-                                "turkiye": ("turkey",),
                                 "yes": ("ja", "oui", "si", "sí", "evet"),
                                 "no": ("nein", "non", "hayir", "hayır"),
                             }
                             norm = answer.casefold().strip()
-                            for candidate in aliases.get(norm, ()):
+                            named = person.country(answer)
+                            for candidate in aliases.get(norm, named.spellings if named else ()):
                                 matched = find_option(candidate, options)
                                 if matched:
                                     break
@@ -727,7 +728,7 @@ class FieldAnswerMixin:
             "You see every visible field at once: use that context. "
             "Answer every field you reasonably can from the applicant profile, work history and the job. "
             "For select/radio/combobox fields the answer MUST be exactly one of the supplied options. "
-            "LANGUAGE BOUNDARY: job country/location and applicant country do not choose the answer language. Use only the live field label/question, form UI and visible options; English fields stay English even for jobs in Türkiye. "
+            "LANGUAGE BOUNDARY: job country/location and applicant country do not choose the answer language. Use only the live field label/question, form UI and visible options; English fields stay English whatever the country. "
             "For free-text fields write a concise, specific, first-person answer in the question's language. "
             "For behavioral/scenario free text, use that field's career_evidence first. Never borrow another field's project. If no matching example exists, state the gap briefly; never relabel employment as a personal project. "
             "Match each answer to its own question. Motivation/why-this-company questions "
@@ -953,8 +954,9 @@ class FieldAnswerMixin:
             "You MUST produce an answer; refusing is not an option and there is no "
             "manual fallback. "
             + ANSWERING_DOCTRINE +
-            "The job location/country is never a language instruction. Infer language only from this question and its live form context; an English question always gets an English answer, including jobs located in Türkiye. "
-            "Write in the language of the question when it is English, Turkish or German; any other language gets English. Be concrete and specific to this "
+            "The job location/country is never a language instruction. Infer language only from this question and its live form context; an English question always gets an English answer, whatever the job's country. "
+            f"Write in the language of the question when it is {applicant.joined(applicant.written_languages())}; any other language gets English. "
+            " Be concrete and specific to this "
             "role, first person. "
             "No greeting, no signature, no placeholders like [Name]. "
             "Return only the JSON object."

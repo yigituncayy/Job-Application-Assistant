@@ -16,6 +16,8 @@ refused. The agent never presses Submit: when nothing else blocks it answers
 
 from __future__ import annotations
 
+from app import applicant
+
 import json
 import re
 import time
@@ -175,16 +177,16 @@ _COUNTRY_ROWS = frozenset("""afghanistan|aland islands|albania|algeria|american 
 
 
 def _foreign_country(row: str, asked: str) -> bool:
-    """A country row that is not the applicant's, in his own country's list.
+    """A country row that is not the applicant's, in their own country's list.
 
     dormakaba: the engine did not see the "Country" list; the agent opened it
-    and chose "Algeria" (2026-12-20). Where he wants to WORK is another matter.
+    and chose "Algeria" (2026-12-20). Where the applicant wants to WORK is another matter.
     """
     from .semantic_base import normalize_text as _norm
 
     name = _norm(str(row or "").split(" (in: ", 1)[0])
     question = _norm(str(asked or ""))
-    return name in _COUNTRY_ROWS and bool(re.search(r"\b(?:country|land|pays|pais|paese|ulke)\b", question)) \
+    return (name in _COUNTRY_ROWS or bool(applicant.country(name))) and not applicant.own_country_key(name) and bool(re.search(r"\b(?:country|land|pays|pais|paese|ulke)\b", question)) \
         and not re.search(r"\b(?:work|job|prefer\w*|interested|apply(?:ing)?|position|vacancy|search|filter)\b", question)
 
 
@@ -453,9 +455,9 @@ class PageAgentMixin:
                 asked = " ".join([_scope_text.split(" (in: ", 1)[-1] if " (in: " in _scope_text or name != "click" else "",
                                   str(history[-1].get("did") or "") if history else ""])
                 if _foreign_country(chosen_row, asked):
-                    print(f"      [PAGE-AGENT] reddedildi (başvuranın ülkesi Türkiye): {did[:120]}")
+                    print(f"      [PAGE-AGENT] reddedildi (başvuranın ülkesi {applicant.home().name}): {did[:120]}")
                     history.append({"step": str(step), "did": did[:160],
-                                    "result": "refused: the applicant lives in Türkiye; choose Türkiye / Turkey"})
+                                    "result": f"refused: the applicant lives in {applicant.home().english}; choose that row"})
                     obs.event("ai.page_agent_country_refused", target=chosen_row[:80])
                     previous = None
                     continue
@@ -584,7 +586,7 @@ class PageAgentMixin:
             # A NUMBER OR ADDRESS NOBODY HAS. meteocontrol: the agent typed
             # "+905555555555" into Phone Number -- the target had no detected
             # field, so the profile check above never ran (2026-11-01). The
-            # value's own shape names it: a phone or e-mail must be his.
+            # value's own shape names it: a phone or e-mail must be their.
             if name == "fill" and not locals().get("lie"):
                 typed = str(raw.get("value") or "").strip()
                 personal = dict((getattr(form, "profile_data", None) or {}).get("personal") or {})
@@ -611,7 +613,7 @@ class PageAgentMixin:
             # A BOX THAT DENIES THE RECORD IS A LIE, NOT A SHORTCUT. Bending
             # Spoons: the degree editor was left unfilled, so the agent ticked
             # "I don't have any degrees" to clear the warning (2026-11-09). The
-            # applicant has a degree and work history; this box is never his.
+            # applicant has a degree and work history; this box is never their.
             if name in {"click", "check", "select", "select_option"}:
                 said = f"{did} {raw.get('target') or ''} {raw.get('option_text') or ''} {raw.get('value') or ''}"
                 if re.search(

@@ -17,6 +17,10 @@ question wording, not to have opinions.
 
 from __future__ import annotations
 
+from app import applicant
+
+from app import settings
+
 import json
 import re
 import unicodedata
@@ -219,7 +223,7 @@ def _load_providers() -> list[tuple[str, Any]]:
     if _PROVIDER is not None:
         return list(_PROVIDER or [])
     try:
-        raw = json.loads(_EXTERNAL_CONFIG.read_text(encoding="utf-8"))
+        raw = settings.load(_EXTERNAL_CONFIG)
         section = dict(raw.get("ai") or {})
         if not section.get("enabled") or not bool(
             section.get("easy_apply_answers", True)
@@ -283,7 +287,6 @@ def _ordered_providers(open_ended: bool) -> list[tuple[str, Any]]:
     ]
 
 
-_APPLICANT_PROFILE = _PROJECT_ROOT / "app" / "external" / "profile.json"
 _APPLICANT_CACHE: dict[str, Any] | None = None
 
 
@@ -299,7 +302,7 @@ def _applicant_profile() -> dict[str, Any]:
     global _APPLICANT_CACHE
     if _APPLICANT_CACHE is None:
         try:
-            _APPLICANT_CACHE = json.loads(_APPLICANT_PROFILE.read_text(encoding="utf-8"))
+            _APPLICANT_CACHE = applicant.profile()
         except Exception:  # noqa: BLE001 - stay optional
             _APPLICANT_CACHE = {}
     return _APPLICANT_CACHE
@@ -319,7 +322,7 @@ def _career_facts() -> list[str]:
         if text:
             lines.append(f"- Education: {text}")
     if lines:
-        lines.append("- Holds a completed university degree: Yes")
+        lines.append(f"- Holds a completed university degree: {'Yes' if applicant.degree_level() >= 2 else 'No'}")
 
     for entry in list(data.get("work_experience") or [])[:4]:
         if not isinstance(entry, dict):
@@ -339,7 +342,7 @@ def _career_facts() -> list[str]:
         ).strip()
         if title or company:
             span = f" ({start} - {end})" if start else ""
-            line = f"- Worked as {title or 'IT specialist'} at {company or 'a company'}{span}"
+            line = f"- Worked as {title or 'an employee'} at {company or 'a company'}{span}"
             if description:
                 line += f". Responsibilities: {description[:400]}"
             lines.append(line)
@@ -398,7 +401,7 @@ def _career_facts() -> list[str]:
     preferences = dict(data.get("preferences") or {})
     total = preferences.get("total_years_experience")
     if total not in (None, ""):
-        lines.append(f"- Total professional IT experience: {total} years")
+        lines.append(f"- Total professional experience: {total} years")
         lines.append(
             "- A question about years of experience with a technology the list "
             "above does not mention may be answered with this total, because it "
@@ -416,6 +419,29 @@ def _career_facts() -> list[str]:
     return lines
 
 
+def _legal_lines() -> list[str]:
+    """Citizenship, residence and work permits, stated for any country."""
+    home, held = applicant.home(), applicant.citizenships()
+    if not home and not held:
+        return []
+    free = list(dict.fromkeys(c.name for c in [home, *held] if c and applicant.work_authorized_in(c)))
+    listed = applicant.fact("work_authorized_countries") or []
+    free += [str(c) for c in (listed if isinstance(listed, list) else [listed]) if str(c) not in free]
+    if any(c.bloc for c in held) or applicant.standing_abroad():
+        free.append("every EU / EEA country and Switzerland")
+    where = applicant.joined(free, "and") or "no country on record"
+    return [
+        f"- Citizenship: {applicant.joined([c.demonym for c in held], 'and') or 'not recorded'}. "
+        f"Lives in: {applicant.home_place() or 'not recorded'}.",
+        f"- Authorised to work WITHOUT sponsorship in: {where}. Nowhere else.",
+        f"- Requires visa sponsorship / a work permit for ANY role outside {where} "
+        "(H-1B and similar included). For such a role a question asking whether a permit or "
+        "sponsorship is NEEDED is answered Yes; a question asking whether the applicant IS "
+        "authorised, holds a permit, or is a citizen or permanent resident is answered No. "
+        f"For a role in {where} it is the other way round.",
+    ]
+
+
 _EASY_CONFIG = _PROJECT_ROOT / "config.json"
 _RULES_CACHE: dict[str, Any] | None = None
 
@@ -425,7 +451,7 @@ def _answer_rules() -> dict[str, Any]:
     global _RULES_CACHE
     if _RULES_CACHE is None:
         try:
-            raw = json.loads(_EASY_CONFIG.read_text(encoding="utf-8"))
+            raw = settings.load(_EASY_CONFIG)
             _RULES_CACHE = dict(raw.get("answer_rules") or {})
         except Exception:  # noqa: BLE001 - stay optional
             _RULES_CACHE = {}
@@ -575,19 +601,8 @@ def _facts_block(
     # The two legal keys are named for the EU because that is where this bot
     # started applying. A model reading "authorised to work in the EU: No"
     # learns nothing about a New York role, so the same fact is restated
-    # without a region: a Turkish citizen resident in Istanbul, authorised in
-    # Türkiye and nowhere else.
-    legal_lines = [
-        "- Country of citizenship and residence: Türkiye (Turkish citizen, "
-        "living in Istanbul).",
-        "- Authorised to work WITHOUT sponsorship in: Türkiye only. Not in "
-        "the EU, the United Kingdom, the United States or Canada.",
-        "- Requires visa sponsorship / a work permit for ANY role outside "
-        "Türkiye, including the United States (H-1B and similar) and Canada. "
-        "A question asking whether a permit or sponsorship is NEEDED is "
-        "answered Yes; a question asking whether the applicant IS authorised, "
-        "holds a permit, or is a citizen or permanent resident is answered No.",
-    ]
+    # without a region: where a permit is not needed, and that it is elsewhere.
+    legal_lines = _legal_lines()
     lines = []
     for key, title in readable.items():
         if key not in profile:

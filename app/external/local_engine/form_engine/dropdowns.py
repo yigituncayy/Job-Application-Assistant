@@ -6,6 +6,8 @@ unchanged; only their address is new.
 
 from __future__ import annotations
 
+from app import applicant
+
 from .... import obs
 from ..utils import canonical_city_option
 from ..utils import find_option
@@ -39,7 +41,7 @@ class DropdownMixin(FormEngineConstants):
         # role=menuitemradio rows (bridge351: "Immediately" never committed).
         if meta.get("tag") != "BUTTON" or meta.get("popup") not in {"listbox", "menu"}:
             return None
-        if self._button_flag_shows_turkiye(target, answer):
+        if self._button_flag_shows_home(target, answer):
             return True
         if self._dropdown_choice_committed(target, answer):
             if meta.get("expanded") == "true":
@@ -86,20 +88,20 @@ class DropdownMixin(FormEngineConstants):
                 matching.evaluate("el => el.click()")
         return self._await_dropdown_commit(target, choice)
 
-    def _button_flag_shows_turkiye(self, target: Locator, answer: str) -> bool:
+    def _button_flag_shows_home(self, target: Locator, answer: str) -> bool:
         """A country button drawn as a flag alone already says Türkiye.
 
         Tally's phone country button holds only <img alt="TR flag"
         src="/images/flags/tr.svg">: no text, so the committed +90 read as
         "not accepted" and the run went to a human three times.
         """
-        from ..country_names import is_turkiye_option, turkiye_js
+        from ..country_names import is_home_country, home_country_js
 
-        if not is_turkiye_option(str(answer or "")):
+        if not is_home_country(str(answer or "")):
             return False
         try:
             return bool(target.evaluate(
-                "node => {" + turkiye_js() + r"""
+                "node => {" + home_country_js() + r"""
                   const said = [node.innerText || ''];
                   for (const el of node.querySelectorAll('img,svg,[title],[aria-label]')) {
                     said.push(el.getAttribute('alt') || el.getAttribute('title') || el.getAttribute('aria-label') || '');
@@ -109,12 +111,12 @@ class DropdownMixin(FormEngineConstants):
                   }
                   return said.some(s => {
                     const t = String(s).replace(/\bflag\b/ig, '').trim();
-                    return t && isTurkiye(t, t);
+                    return t && isHomeCountry(t, t);
                   });
                 }"""
             ))
         except Exception as _obs_exc:  # noqa: BLE001
-            obs.swallowed(_obs_exc, "_button_flag_shows_turkiye")
+            obs.swallowed(_obs_exc, "_button_flag_shows_home")
             return False
 
     def _owned_row_hittable(self, target: Locator) -> bool:
@@ -1692,7 +1694,7 @@ class DropdownMixin(FormEngineConstants):
             # "Türkiye (+90)" with "We couldn't find any results" and answers
             # "90" with the row itself, so the digits are typed first -- as the
             # applicant does by hand.
-            aliases = ["90", "+90", *aliases, "Turkey", "Türkiye", "Turkiye"]
+            aliases = [applicant.dial(), applicant.dial_code(), *aliases, *applicant.phone_country().spellings[:3]]
         # Stable unique order.
         terms: list[str] = []
         for item in aliases:

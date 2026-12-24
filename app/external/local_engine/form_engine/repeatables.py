@@ -6,6 +6,8 @@ unchanged; only their address is new.
 
 from __future__ import annotations
 
+from app import applicant
+
 from .... import obs
 from ..ai.form_agent_v2 import STRUCTURED_KINDS
 from ..ai.form_agent_v2 import classify_intent
@@ -174,10 +176,7 @@ class RepeatableSectionMixin(FormEngineConstants):
         if normalize_text(language) == "german":
             return ("German", "Deutsch", "Almanca", "Allemand", "Tedesco", "Alemán",
                     "Tyska", "Tysk", "Saksa", "Niemiecki", "Duits", "Alemão", "Német", "Německý")
-        if normalize_text(language) == "turkish":
-            return ("Turkish", "Türkisch", "Turc", "Turco", "Türkçe", "Turks",
-                    "Turkiska", "Tyrkisk", "Turkki", "Turecki", "Török", "Turecký")
-        return (language,)
+        return applicant.language_spellings(language) or (language,)
 
     def _is_language_list_field(self, field: DetectedField) -> bool:
         """A multi-select whose options are languages ("Languages:", "What
@@ -1092,7 +1091,7 @@ class RepeatableSectionMixin(FormEngineConstants):
         # A CARD THAT NAMES A SCHOOL HE NEVER ATTENDED IS NOT HIS RECORD.
         # Akamai (Oracle): the resume import left "Computer Science, Czech
         # Technical University" with its Degree locked; "fixing" it looped
-        # thirteen times. It is deleted; his own row is added from the profile.
+        # thirteen times. It is deleted; their own row is added from the profile.
         schools = [normalize_text(str(row.get("school") or "")) for row in
                    list((dict(getattr(self, "profile_data", {}) or {})).get("education") or [])
                    if isinstance(row, dict) and str(row.get("school") or "").strip()]

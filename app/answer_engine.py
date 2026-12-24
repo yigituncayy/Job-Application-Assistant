@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from app import applicant
+
 import difflib
 import io
 import math
-import re
+import re
 from .job_cover_letter import role_title
 import struct
 import sys
@@ -734,7 +736,7 @@ class AnswerEngine:
     def __init__(self, db: Database, config: dict[str, Any]) -> None:
         self.db = db
         self.config = config
-        self.profile = config["profile"]
+        self.profile = {**applicant.easy_profile(), **dict(config.get("profile") or {})}
         # What the model said per (job, question), so a retry of the same
         # field never pays for a second call. A set of "already asked" labels
         # was used before: the answer was thrown away, so a re-ask after a
@@ -778,8 +780,8 @@ class AnswerEngine:
         # The disability dropdown on a UKG form took "I do not want to answer"
         # again -- not from policy, from memory: that is what earlier runs had
         # stored for this question, and the learned lookup below runs before
-        # any of the demographic rules. His profile now says he has no
-        # disability, and the profile is the authority for a fact about him.
+        # any of the demographic rules. Their profile now says the applicant has no
+        # disability, and the profile is the authority for a fact about them.
         # Criminal record and "are you related to anyone who works here" are
         # not demographics at all and would never have reached those rules.
         stated = self._stated_demographic_answer(label, question.options)
@@ -1497,7 +1499,7 @@ class AnswerEngine:
             return "Yes" if self.profile["driving_license"] else "No"
 
         # Asked BEFORE both of them: a named citizenship is answered from the
-        # passport he has, never from the permit he needs.
+        # passport the applicant has, never from the permit the applicant needs.
         citizenship_answer = self._claimed_citizenship_answer(label)
         if citizenship_answer:
             return citizenship_answer
@@ -1506,8 +1508,7 @@ class AnswerEngine:
         # "are you authorized to work" share their vocabulary and have
         # opposite answers.
         if self._asks_whether_a_permit_is_needed(label):
-            location = normalize_text(job.location)
-            return "No" if "turkey" in location or "türkiye" in location else "Yes"
+            return "No" if applicant.no_permit_needed_at(job.location) else "Yes"
 
         if self._contains_any(
             q,
@@ -1531,8 +1532,7 @@ class AnswerEngine:
                 "permanent resident",
             ),
         ):
-            location = normalize_text(job.location)
-            return "Yes" if "turkey" in location or "türkiye" in location else "No"
+            return "Yes" if applicant.no_permit_needed_at(job.location) else "No"
 
         if self._contains_any(
             q,
@@ -1555,8 +1555,7 @@ class AnswerEngine:
                 "employment visa status",
             ),
         ):
-            location = normalize_text(job.location)
-            return "No" if "turkey" in location or "türkiye" in location else "Yes"
+            return "No" if applicant.no_permit_needed_at(job.location) else "Yes"
 
         # Hollanda/Felemenkçe, Fransızca, Almanca, İtalyanca ve İspanyolca
         # çalışma izni ifadeleri.
@@ -1578,8 +1577,7 @@ class AnswerEngine:
                 "autorizado a trabajar",
             ),
         ):
-            location = normalize_text(job.location)
-            return "Yes" if "turkey" in location or "türkiye" in location else "No"
+            return "Yes" if applicant.no_permit_needed_at(job.location) else "No"
 
         # İş sözleşmesi / bordrolu çalışma / freelance olmama soruları.
         if self._contains_any(
@@ -2718,11 +2716,18 @@ class AnswerEngine:
         "vatandaşlık", "vatandaslik", "vatandaşı", "vatandasi", "pasaport",
     )
 
-    #: The citizenship he holds. Anything else named beside one of the nouns
-    #: above is a citizenship he does not hold.
-    OWN_CITIZENSHIP_WORDS = (
-        "turkish", "türk", "turk", "türkiye", "turkiye", "turkey", "türkische",
-    )
+    @staticmethod
+    def _own_citizenship(word: str) -> bool:
+        """Does this word name a citizenship the applicant holds?
+
+        Anything else named beside one of the nouns above is one they do not
+        hold. "EU citizen" is held by a citizen of any EU country.
+        """
+        held = applicant.citizenships()
+        if word in {"eu", "european", "eea", "efta", "schengen", "ab", "avrupa"}:
+            return any(country.bloc for country in held)
+        named = applicant.country(word)
+        return bool(named) and named in held
 
     FOREIGN_CITIZENSHIP_WORDS = (
         "eu", "e u", "european", "eea", "efta", "schengen", "ab", "avrupa",
@@ -2778,12 +2783,13 @@ class AnswerEngine:
             ][:5]
             for position in window:
                 word = tokens[position]
-                if word not in cls.OWN_CITIZENSHIP_WORDS and word not in cls.FOREIGN_CITIZENSHIP_WORDS:
+                own = cls._own_citizenship(word)
+                if not own and word not in cls.FOREIGN_CITIZENSHIP_WORDS and not (len(word) > 3 and applicant.country(word)):
                     continue
                 start = max(0, min(position, index) - 3)
                 if any(t in cls.CITIZENSHIP_NEGATORS for t in tokens[start:min(position, index)]):
                     continue
-                if word in cls.OWN_CITIZENSHIP_WORDS:
+                if own:
                     own_found = True
                 else:
                     return "No"
@@ -2794,7 +2800,7 @@ class AnswerEngine:
         """True for "do you NEED a permit", false for "do you HOLD one".
 
         Both used to answer from the work-authorization rule, which says No
-        for a role outside Türkiye. On a need-question that reads as needing
+        for a role abroad. On a need-question that reads as needing
         no sponsorship at all -- the opposite of the truth, told to a real
         employer. The external engine wrote exactly that answer to a Spanish
         application and stored it as VERIFIED.
@@ -2818,7 +2824,7 @@ class AnswerEngine:
                     return original
         return None
 
-    #: Demographic facts the applicant is allowed to state for himself, and the
+    #: Demographic facts the applicant is allowed to state for themselves, and the
     #: words a form uses to ask for each one. The external engine carries the
     #: same table; the two engines are separate on purpose and neither reads
     #: the other's copy.
@@ -2881,9 +2887,9 @@ class AnswerEngine:
     ) -> str | None:
         """The applicant's own recorded answer to a demographic question.
 
-        Nothing is inferred here -- only a fact he wrote down himself is used.
-        Declining on his behalf when he HAS stated it is not privacy, it is a
-        wrong answer he then corrects by hand on every American form.
+        Nothing is inferred here -- only a fact the applicant wrote down themselves is used.
+        Declining on their behalf when the applicant HAS stated it is not privacy, it is a
+        wrong answer the applicant then corrects by hand on every American form.
         """
         # THE OPTIONS SAY WHAT THE QUESTION IS.
         #
@@ -2891,7 +2897,7 @@ class AnswerEngine:
         # labels the control "Please choose one of the options below:". The
         # label carries no topic at all, so matching on it alone found nothing
         # and the dropdown took "I do not want to answer" for an applicant who
-        # has recorded that he has no disability. The rows name the subject.
+        # has recorded that the applicant has no disability. The rows name the subject.
         q = normalize_text(" ".join([str(label or ""), *[str(x) for x in (options or [])]]))
         if not q:
             return None

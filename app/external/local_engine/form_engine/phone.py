@@ -9,7 +9,8 @@ from ..probe.vendor_frames import app_frames
 
 from .... import obs
 from ..probe.deep_dom import deep_script
-from ..country_names import turkiye_js
+from app import applicant
+from ..country_names import dial_search_terms, home_country_js
 from ..utils import find_option, qualification_rows
 from ..probe import eval_deep
 from ..models import DetectedField
@@ -380,17 +381,16 @@ class PhoneNumberMixin(FormEngineConstants):
             return False
 
     @staticmethod
-    def _turkey_dial_option(options: list[str]) -> str | None:
-        """Return the exact visible +90 option from a dial-code list."""
+    def _home_dial_option(options: list[str]) -> str | None:
+        """The visible row carrying the applicant's dial code."""
+        country = applicant.phone_country()
+        plus = rf"\+\s*{country.dial_pattern}\b"
         candidates = [str(x or "").strip() for x in (options or []) if str(x or "").strip()]
         for value in candidates:
-            norm = normalize_text(value)
-            if re.search(r"\+\s*90\b", value) and any(
-                token in norm for token in ("turkey", "turkiye", "turquia")
-            ):
+            if re.search(plus, value) and country.named_in(value):
                 return value
         for value in candidates:
-            if re.search(r"\+\s*90\b", value):
+            if re.search(plus, value):
                 return value
         return None
 
@@ -409,19 +409,21 @@ class PhoneNumberMixin(FormEngineConstants):
 
         The old verifier compared only the last 10 digits.  That made an
         explicitly wrong international value such as ``+53 7...`` look equal
-        to the desired Turkish ``+90 537...`` because both ended with the same
+        to the desired Turkish ``+90 530...`` because both ended with the same
         subscriber digits. Ambiguous local numbers require a separate verified
         Türkiye/+90 selector; an explicit Turkish domestic 0 + 10-digit
         subscriber format is also accepted when it matches the profile number.
         """
         raw_current = str(current or "").strip()
         raw_expected = str(expected or "").strip()
+        size = applicant.national_length()
+        code = applicant.phone_country().dial
         have = re.sub(r"\D", "", raw_current)
         want = re.sub(r"\D", "", raw_expected)
         if not have or not want:
             return False
 
-        # "0090 537..." is the same international claim as "+90 537...".
+        # "0090 537..." is the same international claim as "+90 530...".
         # Only the prefix spelling differs, so remember that it WAS one:
         # without this the value fell through to the domestic branch, hit the
         # ">= 12 digits" guard and a correctly filled field was reported as
@@ -437,7 +439,7 @@ class PhoneNumberMixin(FormEngineConstants):
             # A bare 10-digit number says nothing about its country: Manatal
             # showed "(530) 123-4567" under the US flag and this returned True,
             # so the +90 never went in. Same rule as the local branch below.
-            if len(have) == 10 and not current_is_international and not allow_local:
+            if len(have) == size and not current_is_international and not allow_local:
                 return False
             return True
 
@@ -449,36 +451,36 @@ class PhoneNumberMixin(FormEngineConstants):
             # normalize the subscriber input to a full +90... E.164 value.
             # Accept that exact Turkish international representation when the
             # profile stores the same number in national form.
-            local_want = want[2:] if len(want) >= 12 and want.startswith("90") else want
-            if have.startswith("90") and len(local_want) == 10:
-                return have[2:] == local_want
+            local_want = applicant.strip_dial(want)
+            if code and have.startswith(code) and len(local_want) == size:
+                return have[len(code):] == local_want
             return False
 
         # A full digits-only international value must also match exactly.
-        if len(have) >= 12:
+        if len(have) >= size + 2:
             return False
 
         # National Turkish forms may be 537... or 0537... only when +90/Turkey
         # is verified in the sibling selector.  A leading-zero 11-digit value
         # is already an explicit Turkish domestic representation and can be
         # accepted without a separate selector when its subscriber digits match.
-        local_have = have[1:] if len(have) == 11 and have.startswith("0") else have
-        local_want = want[2:] if len(want) >= 12 and want.startswith("90") else want
-        if len(local_have) != 10 or len(local_want) != 10:
+        explicit_domestic = len(have) == size + 1 and have.startswith("0")
+        local_have = have[1:] if explicit_domestic else have
+        local_want = applicant.strip_dial(want)
+        if len(local_have) != size or len(local_want) != size:
             return False
-        explicit_turkish_domestic = len(have) == 11 and have.startswith("0")
-        if not allow_local and not explicit_turkish_domestic:
+        if not allow_local and not explicit_domestic:
             return False
         return local_have == local_want
 
-    def _named_dial_list_shows_turkey(self, target: Locator) -> bool:
+    def _named_dial_list_shows_home(self, target: Locator) -> bool:
         """A list NAMED as the phone's country code shows Türkiye."""
         # A LIST NAMED AS THE PHONE'S COUNTRY CODE IS ITS DIAL, WHEREVER IT
         # SITS. Schwarz (SAP UI5) asks "Country / Country code" two rows below
         # "Telephone number without 0/+"; the bare 5301234566 was correct and
         # failed verification because no dial sat beside the box (2026-12-21).
         try:
-            return bool(target.evaluate("node => {" + turkiye_js() + r"""
+            return bool(target.evaluate("node => {" + home_country_js(phone=True) + r"""
                   const named=el=>{
                     const by=String(el.getAttribute('aria-labelledby')||'').split(/\s+/).filter(Boolean)
                       .map(i=>(document.getElementById(i)||{}).innerText||'').join(' ');
@@ -492,13 +494,13 @@ class PhoneNumberMixin(FormEngineConstants):
                     if(!rx.test(named(host))) continue;
                     try{
                       const it=window.sap.ui.getCore().byId(host.id).getSelectedItem();
-                      if(it && isTurkiye(it.getText(), String(it.getKey?.()||''))) return true;
+                      if(it && isHomeCountry(it.getText(), String(it.getKey?.()||''))) return true;
                     }catch(_){}
                   }
                   for(const sel of document.querySelectorAll('select')){
                     if(!rx.test(named(sel))) continue;
                     const o=sel.options[sel.selectedIndex];
-                    if(o && isTurkiye(o.text, o.value)) return true;
+                    if(o && isHomeCountry(o.text, o.value)) return true;
                   }
                   return false;
                 }"""))
@@ -513,21 +515,20 @@ class PhoneNumberMixin(FormEngineConstants):
         select/button/combobox/data attributes around the phone control and
         requires Turkey/Türkiye/TR/+90 evidence on the selected country widget.
         """
-        if self._named_dial_list_shows_turkey(target):
+        if self._named_dial_list_shows_home(target):
             return True
         try:
             return bool(target.evaluate(deep_script(
-                "node => {" + turkiye_js() + r"""
+                "node => {" + home_country_js(phone=True) + r"""
                   if(!node) return false;
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD')
                     .replace(/[\u0300-\u036f]/g,'').toLowerCase();
-                  const turkey=v=>{
+                  const ownCountry=v=>{
                     const t=norm(v);
-                    return isTurkiye(v,'')
-                      || /(^|[^a-z])tr([^a-z]|$)/.test(t);
+                    return isHomeCountry(v,'')
+                      || (!!homeIso && new RegExp('(^|[^a-z])'+homeIso+'([^a-z]|$)').test(t));
                   };
-                  const dial90=v=>/(^|\D)\+?\s*90(\D|$)/.test(clean(v));
                   const selectedEvidence=el=>{
                     if(!el || el===node) return false;
                     if(el.matches?.('select')){
@@ -535,8 +536,8 @@ class PhoneNumberMixin(FormEngineConstants):
                       // The row's VALUE is the ISO code; its text is in the
                       // page's language ("Turkije") and matched nothing.
                       return !!selected && (
-                        isTurkiye(selected.text, selected.value)
-                        || dial90(selected.text)
+                        isHomeCountry(selected.text, selected.value)
+                        || dialAnywhere(selected.text)
                       );
                     }
                     if(el.querySelector?.('select,[role="listbox"],ul,ol')) return false;
@@ -548,7 +549,7 @@ class PhoneNumberMixin(FormEngineConstants):
                        && el.getAttribute?.('aria-selected')!=='true') return false;
                     // A flag button that names ANOTHER country is decisive.
                     const own=clean(el.getAttribute?.('data-country'));
-                    if(own && el.matches?.('button,[role="combobox"]')) return /^tr$/i.test(own);
+                    if(own && el.matches?.('button,[role="combobox"]')) return own.toLowerCase()===homeIso;
                     const attrs=[
                       el.innerText, el.textContent, el.value,
                       el.getAttribute?.('aria-label'), el.getAttribute?.('title'),
@@ -557,7 +558,7 @@ class PhoneNumberMixin(FormEngineConstants):
                       el.getAttribute?.('data-dial-code'),
                       el.getAttribute?.('data-phone-code')
                     ].filter(Boolean).join(' ');
-                    return turkey(attrs) || dial90(attrs);
+                    return ownCountry(attrs) || dialAnywhere(attrs);
                   };
 
                   // THE PHONE'S OWN ROW, NOT ITS SECTION. Climbing six parents
@@ -636,7 +637,7 @@ class PhoneNumberMixin(FormEngineConstants):
                       || sel.getAttribute('aria-label') || sel.name || sel.id || '');
                     if(!/country ?code|dial|phone ?code|calling code|vorwahl|landesvorwahl|indicatif|prefijo|prefisso|landcode|[uü]lke kodu|telefon kodu/i.test(lab)) continue;
                     const opt=sel.options?.[sel.selectedIndex];
-                    if(opt && dial90(opt.text || '') ) return true;
+                    if(opt && dialAnywhere(opt.text || '') ) return true;
                   }
                   // The same, drawn as a prompt with a chosen pill: Workday's
                   // "Country Phone Code*  [x Türkiye (+90)]" (Nadara). Unseen,
@@ -646,7 +647,7 @@ class PhoneNumberMixin(FormEngineConstants):
                     let box=lab.parentElement;
                     for(let d=0; box && d<3 && !box.querySelector('input,[role="combobox"],[data-automation-id="selectedItem"]'); d++) box=box.parentElement;
                     const picked=box?.querySelector?.('[data-automation-id="selectedItem"],[class*="selected" i],[class*="single-value" i],[class*="chip" i],[class*="pill" i]');
-                    if(picked && dial90(picked.innerText||picked.textContent||'')) return true;
+                    if(picked && dialAnywhere(picked.innerText||picked.textContent||'')) return true;
                   }
                   return false;
                 }
@@ -655,14 +656,14 @@ class PhoneNumberMixin(FormEngineConstants):
         except Exception:
             return False
 
-    _DIAL_SHOWS_TURKEY = "(el) => {" + turkiye_js() + r"""
+    _DIAL_SHOWS_HOME = "(el) => {" + home_country_js(phone=True) + r"""
           const NS = window.__EAA;
           const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
           const norm = v => clean(v).normalize('NFKD')
             .replace(/[\u0300-\u036f]/g, '').toLowerCase();
           const good = (v, val) => {
             const raw = clean(v);
-            return /\+?\s*90\b/.test(raw) || isTurkiye(raw, val || '');
+            return dialWord(raw) || isHomeCountry(raw, val || '');
           };
           if (String(el.tagName || '').toLowerCase() === 'select') {
             const option = el.options ? el.options[el.selectedIndex] : null;
@@ -674,9 +675,9 @@ class PhoneNumberMixin(FormEngineConstants):
           // every pass and each pick wiped the number.
           {
             const code = clean(el.getAttribute && el.getAttribute('data-country'));
-            if (code) return /^tr$/i.test(code);
+            if (code) return code.toLowerCase()===homeIso;
             const title = clean(el.getAttribute && el.getAttribute('title'));
-            if (title && !clean(el.innerText) && isTurkiye(title, '')) return true;
+            if (title && !clean(el.innerText) && isHomeCountry(title, '')) return true;
           }
           // A painted box over a hidden <select> (dselect, select2, chosen,
           // bootstrap-select): the select is what the form posts.
@@ -741,7 +742,7 @@ class PhoneNumberMixin(FormEngineConstants):
           for (const flag of [el, ...(el.querySelectorAll?.('[class*="flag" i]') || [])]) {
             const iso = (String(flag.className?.baseVal ?? flag.className ?? '').match(
               /(?:^|\s)(?:iti__|flag-icon-|fi-|flag-|flag--|fflag-)([a-z]{2})(?=\s|$)/i) || [])[1] || '';
-            if (iso && isTurkiye('', iso)) return true;
+            if (iso && isHomeCountry('', iso)) return true;
           }
           const evidence = [
             NS.deepTextOf(el, 120), shown, el.value, el.getAttribute?.('title'),
@@ -769,17 +770,18 @@ class PhoneNumberMixin(FormEngineConstants):
                 options = []
         if not options:
             return False
-        choice = find_option("+90", options)
+        country = applicant.phone_country()
+        choice = find_option(country.dial_code, options)
         if choice is None:
-            choice = find_option("Turkey", options)
+            choice = find_option(country.english, options)
         if choice is None:
             return False
         print(f"      [DIAL] listede bulundu: {str(choice)[:40]}")
         if self._select_virtualized_dropdown(
             target, answer=choice, known_options=options, phone_dial=True,
-        ) and self._await_dial_shows_turkey(field):
+        ) and self._await_dial_shows_home(field):
             return True
-        if self._await_dial_shows_turkey(field, 400):
+        if self._await_dial_shows_home(field, 400):
             return True
         return self._typeahead_dial_row(target, field, str(choice))
 
@@ -824,13 +826,13 @@ class PhoneNumberMixin(FormEngineConstants):
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_typeahead_dial_row.type")
             return False
-        if self._await_dial_shows_turkey(field):
+        if self._await_dial_shows_home(field):
             print(f"      ✓ Phone dial country: listede yazarak seçildi ({row})")
             obs.event("phone.dial_typeahead", row=row[:60])
             return True
         return False
 
-    def _await_dial_shows_turkey(self, field, budget_ms: int = 1400) -> bool:
+    def _await_dial_shows_home(self, field, budget_ms: int = 1400) -> bool:
         """Give the picker a moment to show what was just clicked.
 
         A CLICKED ROW READ TOO EARLY IS A ROW CLICKED TWICE. Measured on
@@ -842,7 +844,7 @@ class PhoneNumberMixin(FormEngineConstants):
 
         deadline = _time.monotonic() + max(0.2, budget_ms / 1000.0)
         while True:
-            if self._dial_control_shows_turkey(field):
+            if self._dial_control_shows_home(field):
                 return True
             if _time.monotonic() >= deadline:
                 return False
@@ -855,7 +857,7 @@ class PhoneNumberMixin(FormEngineConstants):
         .find(o => { const r = o.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
     }"""
 
-    def _open_dial_and_type(self, field, terms=("+90", "Turkey", "Türkiye")) -> bool:
+    def _open_dial_and_type(self, field, terms=None) -> bool:
         """Open the country picker and type into whatever it focuses.
 
         WHY THE KEYBOARD AND NOT THE INPUT.
@@ -889,7 +891,9 @@ class PhoneNumberMixin(FormEngineConstants):
                 return False
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_open_dial_and_type.tag")
-        for term in terms:
+        country = applicant.phone_country()
+        named = [f"{name} {country.dial_code}" for name in (country.english, country.name)]
+        for term in (terms or dial_search_terms()):
             try:
                 target.click(timeout=4_000, force=True)
                 # Keys go to the focused element: wait until the picker is
@@ -915,13 +919,13 @@ class PhoneNumberMixin(FormEngineConstants):
                 if not options:
                     continue
                 picked = self._click_visible_dropdown_choice(
-                    target, "Turkey +90",
-                    ["Turkey +90", "Türkiye +90", "Turkey", "Türkiye", term],
+                    target, named[0],
+                    [*named, country.english, country.name, term],
                 )
-                # _await_dial_shows_turkey polls; it only needs a first beat.
+                # _await_dial_shows_home polls; it only needs a first beat.
                 self.page.wait_for_timeout(120)
-                if picked and self._await_dial_shows_turkey(field, 900):
-                    print(f"      ✓ Phone dial country: '{term}' yazıldı, Türkiye +90 seçildi")
+                if picked and self._await_dial_shows_home(field, 900):
+                    print(f"      ✓ Phone dial country: '{term}' yazıldı, {country.name} {country.dial_code} seçildi")
                     obs.event("phone.dial_typed", term=term)
                     return True
             except Exception as _obs_exc:  # noqa: BLE001
@@ -929,7 +933,7 @@ class PhoneNumberMixin(FormEngineConstants):
                 continue
         return False
 
-    def _dial_control_shows_turkey(self, field) -> bool:
+    def _dial_control_shows_home(self, field) -> bool:
         """Does THIS picker display the applicant's own country?
 
         The page-wide check answers "is there a control here that says +90",
@@ -966,28 +970,29 @@ class PhoneNumberMixin(FormEngineConstants):
                     target = self.field_locator(relocated.key)
                     if not target.count():
                         return False
-            if eval_deep(target, self._DIAL_SHOWS_TURKEY, default=False):
+            if eval_deep(target, self._DIAL_SHOWS_HOME, default=False):
                 return True
             # THE NUMBER CAN CARRY ITS OWN COUNTRY. Tally's picker button says
-            # "Country" while the tel box beside it holds "+90 537 ..."; read
+            # "Country" while the tel box beside it holds "+90 530 ..."; read
             # as an empty prefix, Turkey was picked again and the widget
             # appended "90" to the number ("+90 530 123 45 6790").
             return bool(target.evaluate(
-                r"""node => {
+                r"""(node, code) => {
                   let cur = node.parentElement;
                   for (let d = 0; cur && d < 5; d++, cur = cur.parentElement) {
                     const tels = [...cur.querySelectorAll('input[type="tel"]')];
                     if (tels.length > 1) return false;
-                    if (tels.length === 1) return /^\s*\+\s*90[\s\d]{9,}$/.test(tels[0].value || '');
+                    if (tels.length === 1) return !!code && new RegExp('^\\s*\\+\\s*'+code+'[\\s\\d]{7,}$').test(tels[0].value || '');
                   }
                   return false;
-                }"""
+                }""",
+                applicant.phone_country().dial,
             ))
         except Exception as _obs_exc:  # noqa: BLE001
-            obs.swallowed(_obs_exc, "_dial_control_shows_turkey")
+            obs.swallowed(_obs_exc, "_dial_control_shows_home")
             return False
 
-    def _any_verified_turkey_phone_country(self) -> bool:
+    def _any_verified_home_phone_country(self) -> bool:
         """Return True only when a live phone widget visibly stores Türkiye/+90."""
         scopes = [self.page, *[
             frame for frame in app_frames(self.page)
@@ -1005,7 +1010,7 @@ class PhoneNumberMixin(FormEngineConstants):
                     if tel.is_visible(timeout=100) and self._phone_country_verified_near_target(tel):
                         return True
             except Exception as _obs_exc:
-                obs.swallowed(_obs_exc, "_any_verified_turkey_phone_country")
+                obs.swallowed(_obs_exc, "_any_verified_home_phone_country")
 
             # Oracle HCM can render the number as a plain text input. Verify the
             # visible Country-code control directly rather than requiring a TEL
@@ -1020,12 +1025,12 @@ class PhoneNumberMixin(FormEngineConstants):
             # re-selected the country on every single pass and finally reported
             # the field as unfillable. The control was correct the whole time.
             try:
-                if bool(eval_deep(scope, "() => {" + turkiye_js() + r"""
+                if bool(eval_deep(scope, "() => {" + home_country_js(phone=True) + r"""
                       const NS=window.__EAA;
                       const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                       const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
                       const visible=el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>1&&r.height>1&&s.display!=='none'&&s.visibility!=='hidden';};
-                      const good=(v,val)=>{const raw=clean(v);return /\+?\s*90\b/.test(raw)||isTurkiye(raw,val||'');};
+                      const good=(v,val)=>{const raw=clean(v);return dialWord(raw)||isHomeCountry(raw,val||'');};
                       for(const el of NS.deepQueryAll('select,[role="combobox"],[aria-haspopup="listbox"],button,input,[data-country-code],[data-dial-code]').filter(visible)){
                         const own=norm([el.getAttribute?.('aria-label'),el.getAttribute?.('placeholder'),el.getAttribute?.('title'),el.name,el.id].filter(Boolean).join(' '));
                         let wrap=''; let cur=el;
@@ -1138,14 +1143,14 @@ class PhoneNumberMixin(FormEngineConstants):
         ), None)
         if dial is None:
             return False
-        if self._dial_control_shows_turkey(dial):
+        if self._dial_control_shows_home(dial):
             return True
         try:
-            self._fill_field_with_recovery(dial, "+90")
+            self._fill_field_with_recovery(dial, applicant.phone_country().dial_code)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_answer_dial_field_first.write")
             return False
-        return bool(self._dial_control_shows_turkey(dial))
+        return bool(self._dial_control_shows_home(dial))
 
     def _revalidate_phone_number_after(self, field: DetectedField) -> None:
         """Drop an accepted phone number the widget clobbered on country change."""
@@ -1264,8 +1269,8 @@ class PhoneNumberMixin(FormEngineConstants):
         self._scope = self._select_scope()
         try:
             return bool(self._scope.evaluate(
-                r"""
-                () => {
+                "() => {" + home_country_js(phone=True)
+                + f"const minDigits={applicant.national_length()};" + r"""
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD')
                     .replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -1295,7 +1300,7 @@ class PhoneNumberMixin(FormEngineConstants):
                     });
                   for(const el of candidates){
                     const digits=String(el.value||'').replace(/\D/g,'');
-                    if(digits.length<10||digits.length>15)continue;
+                    if(digits.length<minDigits||digits.length>15)continue;
                     if(el.validity && !el.validity.valid)continue;
                     if(clean(el.validationMessage||''))continue;
                     let widget=el.parentElement;
@@ -1307,7 +1312,7 @@ class PhoneNumberMixin(FormEngineConstants):
                         dial.options?.[dial.selectedIndex]?.text
                         ||dial.value||dial.getAttribute?.('aria-valuetext')||dial.innerText||''
                       );
-                      if(!/(\+\s*90\b|turkey|turkiye|türkiye)/i.test(selected))return false;
+                      if(!isHomeCountry(selected,''))return false;
                       break;
                     }
                     return true;
@@ -1335,7 +1340,7 @@ class PhoneNumberMixin(FormEngineConstants):
             self._check_cancelled()
             try:
                 status = scope.evaluate(
-                    "(vocab) => {" + turkiye_js() + r"""
+                    "(vocab) => {" + home_country_js(phone=True) + r"""
                       const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                       const norm=v=>clean(v).normalize('NFKD')
                         .replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -1346,7 +1351,6 @@ class PhoneNumberMixin(FormEngineConstants):
                           && st.visibility!=='hidden';
                       };
                       const phoneRx=new RegExp('(?:'+vocab.phone+')');
-                      const dial90=/\+?\s*90\b/;
                       document.querySelectorAll('[data-eaa-global-phone-trigger]').forEach(
                         el=>el.removeAttribute('data-eaa-global-phone-trigger')
                       );
@@ -1427,12 +1431,12 @@ class PhoneNumberMixin(FormEngineConstants):
 
                         if(tag==='select'){
                           const opts=[...(el.options||[])];
-                          const wanted=opts.find(o=>dial90.test(clean(o.text)) && isTurkiye(o.text,''))
-                            || opts.find(o=>dial90.test(clean(o.text)))
-                            || opts.find(o=>isTurkiye(o.text,o.value));
+                          const wanted=opts.find(o=>dialWord(o.text) && isHomeCountry(o.text,''))
+                            || opts.find(o=>dialWord(o.text))
+                            || opts.find(o=>isHomeCountry(o.text,o.value));
                           if(wanted){
                             const cur=el.options?.[el.selectedIndex];
-                            if(cur && isTurkiye(cur.text,cur.value)){
+                            if(cur && isHomeCountry(cur.text,cur.value)){
                               return {status:'ready'};
                             }
                             const setter=Object.getOwnPropertyDescriptor(
@@ -1451,7 +1455,7 @@ class PhoneNumberMixin(FormEngineConstants):
                           el.getAttribute?.('aria-valuetext'),el.getAttribute?.('data-value'),
                           el.getAttribute?.('title')
                         ].filter(Boolean).join(' '));
-                        if(dial90.test(current) && isTurkiye(current,'')){
+                        if(dialWord(current) && isHomeCountry(current,'')){
                           return {status:'ready'};
                         }
                         el.setAttribute('data-eaa-global-phone-trigger','1');
@@ -1468,7 +1472,7 @@ class PhoneNumberMixin(FormEngineConstants):
             state = str(status.get("status") or "")
             if state in {"ready", "changed"}:
                 self.page.wait_for_timeout(80)
-                if self._any_verified_turkey_phone_country():
+                if self._any_verified_home_phone_country():
                     self._phone_country_ready = True
                     return state == "changed"
             if state != "trigger":
@@ -1485,7 +1489,7 @@ class PhoneNumberMixin(FormEngineConstants):
 
             # Search/typeahead is deterministic and bounded. Oracle JET, MUI,
             # React-Select and many custom listboxes all respond to one of these.
-            for term in ("Turkey", "Türkiye", "+90", "90"):
+            for term in (*(t for t in dial_search_terms() if t[0] != "+"), applicant.phone_country().dial_code, applicant.phone_country().dial):
                 self._check_cancelled()
                 try:
                     searches = scope.locator(
@@ -1511,7 +1515,7 @@ class PhoneNumberMixin(FormEngineConstants):
 
                 try:
                     clicked = bool(scope.evaluate(
-                        "() => {" + turkiye_js() + r"""
+                        "() => {" + home_country_js(phone=True) + r"""
                           const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                           const norm=v=>clean(v).normalize('NFKD')
                             .replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -1525,9 +1529,9 @@ class PhoneNumberMixin(FormEngineConstants):
                           )].filter(visible);
                           const score=el=>{
                             const raw=clean((el.innerText||el.textContent||'')+' '+(el.getAttribute?.('aria-label')||''));
-                            const named=isTurkiye(raw, el.getAttribute?.('data-value')||'');
-                            if(named && /\+?\s*90\b/.test(raw)) return 4;
-                            if(/^\+?\s*90\b/.test(raw) || /\(\+?\s*90\)/.test(raw)) return 3;
+                            const named=isHomeCountry(raw, el.getAttribute?.('data-value')||'');
+                            if(named && dialWord(raw)) return 4;
+                            if(new RegExp('^\\+?\\s*'+homeDial+'\\b|\\(\\+?\\s*'+homeDial+'\\)').test(raw)&&homeDial) return 3;
                             if(named) return 2;
                             return 0;
                           };
@@ -1541,7 +1545,7 @@ class PhoneNumberMixin(FormEngineConstants):
                     clicked = False
                 if clicked:
                     self.page.wait_for_timeout(120)
-                    if self._any_verified_turkey_phone_country():
+                    if self._any_verified_home_phone_country():
                         self._phone_country_ready = True
                         return True
 
@@ -1571,7 +1575,7 @@ class PhoneNumberMixin(FormEngineConstants):
         so the same 200+ country widget is never scanned again.
         """
         if self._phone_country_ready:
-            if self._any_verified_turkey_phone_country():
+            if self._any_verified_home_phone_country():
                 return False
             self._phone_country_ready = False
 
@@ -1587,7 +1591,7 @@ class PhoneNumberMixin(FormEngineConstants):
             self._check_cancelled()
             try:
                 result = scope.evaluate(
-                    "(vocab) => {" + turkiye_js() + r"""
+                    "(vocab) => {" + home_country_js(phone=True) + r"""
                       const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                       const norm=v=>clean(v).normalize('NFKD')
                         .replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -1598,7 +1602,6 @@ class PhoneNumberMixin(FormEngineConstants):
                           && st.display!=='none' && st.visibility!=='hidden';
                       };
                       const phoneRx=new RegExp('(?:'+vocab.phone+')');
-                      const dialRx=/\+\s*90\b/;
 
                       const tels=[...document.querySelectorAll(
                         'input[type="tel"], input[autocomplete="tel"], '
@@ -1656,10 +1659,10 @@ class PhoneNumberMixin(FormEngineConstants):
                           if(dialCount < 8 && !namedPhoneCountry && !isoList) continue;
                           if(addressBlock && dialCount < 8) continue;
                           const wanted=opts.find(o=>
-                            dialRx.test(clean(o.text)) && isTurkiye(o.text,'')
-                          ) || opts.find(o=>dialRx.test(clean(o.text)))
+                            dialPlus(o.text) && isHomeCountry(o.text,'')
+                          ) || opts.find(o=>dialPlus(o.text))
                             || ((namedPhoneCountry||isoList)
-                                && opts.find(o=>isTurkiye(o.text,o.value)));
+                                && opts.find(o=>isHomeCountry(o.text,o.value)));
                           if(!wanted) continue;
                           const current=sel.options?.[sel.selectedIndex];
                           const already=current
@@ -1704,7 +1707,7 @@ class PhoneNumberMixin(FormEngineConstants):
                           // +90 is Türkiye's code alone: Oracle's combobox
                           // shows just "+90", and reopening it to re-pick the
                           // row left the list open over the form.
-                          if(dialRx.test(txt) && (isTurkiye(txt,'') || /^\+\s*90$/.test(clean(node.value)))){
+                          if(dialPlus(txt) && (isHomeCountry(txt,'') || clean(node.value).replace(/\s+/g,'')==='+'+homeDial)){
                             return {status:'ready'};
                           }
                           // A control that NAMES itself the calling code and
@@ -1712,7 +1715,7 @@ class PhoneNumberMixin(FormEngineConstants):
                           // Recruitee's "Select country calling code: Türkiye"
                           // was reopened and its selected row clicked again.
                           if(/(calling|dial|country)[\s-]*code|vorwahl/i.test(node.getAttribute('aria-label')||'')
-                             && isTurkiye(txt,'')){
+                             && isHomeCountry(txt,'')){
                             return {status:'ready'};
                           }
                         }
@@ -1753,7 +1756,7 @@ class PhoneNumberMixin(FormEngineConstants):
                 if status == "changed":
                     self.page.wait_for_timeout(55)
                     self.page.evaluate("() => new Promise(requestAnimationFrame)")
-                if self._any_verified_turkey_phone_country():
+                if self._any_verified_home_phone_country():
                     self._phone_country_ready = True
                     return status == "changed"
                 # A framework may ignore raw select.value/change on a styled
@@ -1787,7 +1790,7 @@ class PhoneNumberMixin(FormEngineConstants):
                 self._check_cancelled()
                 try:
                     walk = scope.evaluate(
-                        "() => {" + turkiye_js() + r"""
+                        "() => {" + home_country_js(phone=True) + r"""
                           const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                           const norm=v=>clean(v).normalize('NFKD')
                             .replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -1803,8 +1806,8 @@ class PhoneNumberMixin(FormEngineConstants):
                           )].filter(visible);
                           const score=el=>{
                             const raw=el.innerText||el.textContent||'';
-                            const named=isTurkiye(raw,el.getAttribute?.('data-value')||'');
-                            const dial=/\+\s*90\b/.test(clean(raw));
+                            const named=isHomeCountry(raw,el.getAttribute?.('data-value')||'');
+                            const dial=dialPlus(raw);
                             if(named && dial) return 3;
                             if(dial) return 2;
                             if(named) return 1;
@@ -1867,7 +1870,7 @@ class PhoneNumberMixin(FormEngineConstants):
                         obs.swallowed(_obs_exc, "_ensure_phone_country_selector.wrap")
                 if clicked:
                     self.page.wait_for_timeout(90)
-                    if self._any_verified_turkey_phone_country():
+                    if self._any_verified_home_phone_country():
                         self._phone_country_ready = True
                         return True
                     # Click happened, but the widget did not actually select
@@ -2004,17 +2007,12 @@ class PhoneNumberMixin(FormEngineConstants):
         if not digits:
             return str(answer or "")
 
-        # Canonical Turkish subscriber digits.
-        if digits.startswith("90") and len(digits) >= 12:
-            subscriber = digits[2:]
-        elif digits.startswith("0") and len(digits) >= 11:
-            subscriber = digits[1:]
-        else:
-            subscriber = digits[-10:] if len(digits) >= 10 else digits
+        # The national subscriber digits, without dial code or trunk zero.
+        subscriber = applicant.strip_dial(digits)[-applicant.national_length():]
 
         if split_prefix:
             return ("0" + subscriber) if leading_zero else subscriber
-        return "+90" + subscriber
+        return applicant.phone_country().dial_code + subscriber
 
     def _phone_candidates_for_target(
         self,
@@ -2092,7 +2090,7 @@ class PhoneNumberMixin(FormEngineConstants):
         pattern = str(state.get("pattern") or "")
         max_length = int(state.get("maxLength") or 0)
 
-        # Turkish local examples like 0501 234 56 78 are a strong signal that
+        # Local examples like 0501 234 56 78 are a strong signal that
         # the widget expects the domestic trunk 0 after a separate +90 selector.
         zero_hint = (
             split
@@ -2150,7 +2148,7 @@ class PhoneNumberMixin(FormEngineConstants):
         # national number, whatever a CV parser left in it (Schwarz typed the
         # parser's "+905301234566" and the site refused it, 2026-12-21).
         named_list = not str(state.get("placeholder") or "").strip().startswith("+") \
-            and self._named_dial_list_shows_turkey(target)
+            and self._named_dial_list_shows_home(target)
         if named_list:
             ordered = [re.sub(r"\D", "", local), re.sub(r"\D", "", local_zero)]
         elif state.get("plusLabel") and not state.get("noLead"):

@@ -31,7 +31,7 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
         # URL" was handed the profile URL as a path (https:\www.linkedin...).
         return ""
     # SOMEONE ELSE'S NAME. "Name, Vorname Mitarbeiterempfehlung" (rexx/ACP)
-    # asks for the referring employee and received the applicant's own "Yigit".
+    # asks for the referring employee and received the applicant's own "Zoe".
     if re.search(r"(?i)empfehl|referr|referenc|recommend|geworben|aanbevel|parrain|segnalat|recomend|polecaj|tavsiye", str(label or "")):
         return ""
     german_name = german_profile_name_kind(label)

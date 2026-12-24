@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app import applicant
+
 from .utils import german_profile_name_kind, is_name_prefix
 
 import io
@@ -761,12 +763,12 @@ class AnswerEngine:
 
         # "Academic title" is Dr./Prof., never the form of address.
         if q in {"title", "form of address"}:
-            return str(personal.get("title", "Mr."))
+            return str(personal.get("title") or personal.get("honorific") or "") or None
 
         if is_name_prefix(q, context):
             return None
         if "phone country" in q or "country code" in q or "prefix" in q or "landervorwahl" in q or "ländervorwahl" in q:
-            return str(personal.get("phone_country_code", "+90"))
+            return str(personal.get("phone_country_code") or applicant.dial_code())
 
         if self._contains(q, CONSENT_MARKERS):
             if self._is_marketing(q) or _DECLINED_CONSENT_RX.search(q):
@@ -828,19 +830,19 @@ class AnswerEngine:
         country = self.profile.country_from_text(
             f"{job.location} {label} {request.context_text[:800]}"
         )
-        turkey_job = country == "turkiye"
+        may_work_there = bool(country) and applicant.work_authorized_in(country)
         if self._contains(q, NEEDS_WORK_PERMIT_MARKERS):
             if not country:
                 return None
-            return "No" if turkey_job else "Yes"
+            return "No" if may_work_there else "Yes"
         if self._contains(q, WORK_AUTH_MARKERS):
             if not country:
                 return None
-            return "Yes" if turkey_job else "No"
+            return "Yes" if may_work_there else "No"
         if self._contains(q, SPONSORSHIP_MARKERS):
             if not country:
                 return None
-            return "No" if turkey_job else "Yes"
+            return "No" if may_work_there else "Yes"
 
         repeated = self._repeated_section_answer(q, context)
         if repeated is not None:

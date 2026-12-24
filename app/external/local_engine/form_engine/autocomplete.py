@@ -555,7 +555,7 @@ class AutocompleteMixin(FormEngineConstants):
             # closes its panel on "Türkiye" and opens it on "Turkey"/"Tur"; the
             # typed "Türkiye" was kept and the required Country stayed empty.
             try:
-                from ..country_names import is_turkiye_option as _is_tr
+                from ..country_names import is_home_country as _is_tr
                 country_term = bool(_is_tr(str(term))) and len(terms) > 1
             except Exception:  # noqa: BLE001
                 country_term = False

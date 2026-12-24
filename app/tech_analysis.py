@@ -20,6 +20,8 @@ counts for nothing at all.
 
 from __future__ import annotations
 
+from app import applicant
+
 import json
 import re
 import sqlite3
@@ -38,7 +40,6 @@ _EXTERNAL_DB = _ROOT / "data" / "external_local_memory.db"
 #: sent two thirds of them into the "Other" family and made the per-role view
 #: useless. Every one of those 128 is described here.
 _TRACKING_DB = _ROOT / "data" / "external_apply.db"
-_PROFILE = _ROOT / "app" / "external" / "profile.json"
 
 #: The vocabulary lives in its own module so it can be edited - and extended
 #: from the GUI - without touching the analysis.  ``TECHNOLOGIES`` is kept as a
@@ -1215,10 +1216,7 @@ def _declared_skills() -> dict[str, float]:
         for name in find_technologies(text):
             out[name] = max(out.get(name, 0.0), years)
 
-    try:
-        data = json.loads(_PROFILE.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
-        data = {}
+    data = applicant.profile()
 
     for raw, years in dict(data.get("skills_years") or {}).items():
         try:
