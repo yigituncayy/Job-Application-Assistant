@@ -2,18 +2,31 @@
 from __future__ import annotations
 from .session_health import by_health, rate_limited_for_run
 
+import contextvars
 import json
 import re
 import hashlib
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import field, replace
 from typing import Any
 from .cascade import RELAXED_GATE_ROLES, TEXT_CASCADE_ROLES
 from .observer import sanitize_known_facts
 from .provider import ProviderBadRequest, ProviderError, ProviderInvalidResponse
-from .prose_truth import untrue_prose
+from .prose_truth import untrue_prose, without_untrue_sentences
 from .form_contract import PROSE_TEMPERATURE, FORM_SYSTEM_PROMPT, compact_json, grounding_references, leaked_evidence_key, prose_box_brief, provider_identity, scalar_answer, strip_stock_lines
 from .intent_classification import asks_for_detail, open_question
+
+#: A healthy route answers a short question in 2-5 s. One that has not is left
+#: running and the next is asked beside it; the first answer wins. One after
+#: the other, 230 timeouts of 12 s cost 45 minutes in a day (2026-12-25).
+_ROUTE_PATIENCE_SECONDS = 4.5
+_ROUTE_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ai-route")
+
+
+class _StillRunning(Exception):
+    """The route has not answered yet; its answer is still welcome later."""
+
 
 #: Questions whose box wants a number or a short fact, however they are worded.
 _NUMERIC_ANSWER_INTENTS = frozenset({
@@ -42,6 +55,15 @@ from .runtime_contract import (
 
 
 class FieldActionMixin:
+    def _route_waits_its_turn(self, role: str, attempted: set) -> bool:
+        """Would the cascade still ask this route?"""
+        model = self.config.model_for(role)
+        if model is None or not str(self.config.routing.get(role, role) or "").strip():
+            return False
+        if "replace_me" in f"{getattr(model, 'model', '')} {getattr(model, 'base_url', '')}".casefold():
+            return False
+        return provider_identity(model) not in attempted and not rate_limited_for_run(model)
+
     def resolve_field_action(
         self,
         field: Any,
@@ -399,6 +421,31 @@ class FieldActionMixin:
                 time_budget_seconds=remaining,
             )
 
+        racing: list[tuple[Any, str, Any, Any]] = []
+
+        def _first_answer(role: str, route: str, model: Any, identity: Any, more: bool) -> tuple[str, Any, Any, Any]:
+            """(role, model, identity, response) of whichever asked route answers first."""
+            if self._transport is not None or prose_brief:
+                return role, model, identity, _call_form_provider(role, route, model)
+            mine = _ROUTE_POOL.submit(contextvars.copy_context().run, _call_form_provider, role, route, model)
+            racing.append((mine, role, model, identity))
+            patience_until = time.monotonic() + (_ROUTE_PATIENCE_SECONDS if more else 14.0)
+            own_error: BaseException | None = None
+            while True:
+                for entry in [item for item in racing if item[0].done()]:
+                    racing.remove(entry)
+                    error = entry[0].exception()
+                    if error is None:
+                        return entry[1], entry[2], entry[3], entry[0].result()
+                    if entry[0] is mine:
+                        own_error = error
+                left = patience_until - time.monotonic()
+                if own_error is not None and (more or not racing or left <= 0):
+                    raise own_error
+                if left <= 0:
+                    raise _StillRunning(role)
+                wait([item[0] for item in racing], timeout=left, return_when=FIRST_COMPLETED)
+
         cascade_budget = self._cascade_budget_seconds()
         if not prose_brief:
             cascade_budget = min(cascade_budget, 40.0)
@@ -461,7 +508,14 @@ class FieldActionMixin:
             used_relaxed_retry = False
             try:
                 try:
-                    response = _call_form_provider(role, route, model)
+                    more = any(
+                        self._route_waits_its_turn(later, attempted_providers)
+                        for later in cascade_roles[cascade_roles.index(role) + 1:]
+                    )
+                    role, model, identity, response = _first_answer(role, route, model, identity, more)
+                except _StillRunning:
+                    self.log(f"[FORM-AGENT] {role} {_ROUTE_PATIENCE_SECONDS:.0f} sn'de cevap vermedi; sıradaki rota yanında soruluyor")
+                    continue
                 except ProviderBadRequest as first_error:
                     message = str(first_error).casefold()
                     json_contract_error = (
@@ -547,6 +601,14 @@ class FieldActionMixin:
                             f"[FORM-AGENT] {role} action={action!r} read as {synonym}"
                         )
                         action = synonym
+                # {"answer": "..."} IS THE SAME ANSWER UNDER ANOTHER NAME. Z.ai's
+                # reply was "unusable" for it and EOS' vendor question walked
+                # eight routes, 60 s (2026-12-25).
+                if data.get("value") in (None, ""):
+                    for name in ("answer", "text", "response"):
+                        if isinstance(data.get(name), (str, int, float)) and str(data[name]).strip():
+                            data["value"] = data[name]
+                            break
                 value = scalar_answer(data.get("value"))
                 # A BARE VALUE IS AN ANSWER. Plain-JSON routes often return only
                 # {"value": "..."}; read as "unusable", a motivation box walked
@@ -705,8 +767,12 @@ class FieldActionMixin:
                 untrue = untrue_prose(value, str(getattr(field, "label", "") or ""), job) if (
                     action == "fill_text" and not options) else ""
                 if untrue:
-                    self.log(f"[FORM-AGENT] {role} answer kayda aykırı ({untrue[:140]}); escalating")
-                    continue
+                    pruned = without_untrue_sentences(value, str(getattr(field, "label", "") or ""), job)
+                    if not pruned:
+                        self.log(f"[FORM-AGENT] {role} answer kayda aykırı ({untrue[:140]}); escalating")
+                        continue
+                    self.log(f"[FORM-AGENT] {role} kayda aykırı cümle çıkarıldı ({untrue[:100]})")
+                    value = pruned
                 # A BARE "NO" IS THE WRONG ANSWER TO A TOOL QUESTION (doctrine).
                 # Dustin's "Have you worked with Intune and Entra ID in your
                 # work?" is a text box; "No" went in, with Microsoft 365 and

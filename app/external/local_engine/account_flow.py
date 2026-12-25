@@ -17,7 +17,7 @@ from .account_registry import AccountRegistry
 from .credential_vault import CredentialVault
 from .email_code import fetch_verification_code, fetch_verification_link, remember_opened
 from .dom_utils import (
-    _active_captcha_dom, _captcha_solution_present, find_clickable, has_security_challenge,
+    _active_captcha_dom, _captcha_solution_present, capture_png, find_clickable, has_security_challenge,
     page_text, safe_click,
 )
 from .probe import control_census, deep_script
@@ -207,6 +207,11 @@ class AccountFlowManager:
         r"^log p[aå]$", r"^logga in$", r"^logg inn$", r"^kirjaudu(?: sis[aä][aä]n)?$",
         r"^log ?in\s*/\s*se connecter$", r"^sign in\s*/\s*(?:se connecter|connexion)$",
         r"^zaloguj(?: si[eę])?$", r"^p[rř]ihl[aá]sit(?: se)?$", r"^bejelentkez[eé]s$", r"^giri[sş] yap$",
+        # Workday in Canadian French, Dutch, Spanish, Portuguese (TMX: the open
+        # sign-in form was not seen and the account "verified" by a mail that
+        # never comes, 2026-12-25).
+        r"^ouvrir (?:une |la )?session$", r"^(?:me |s')?connexion$", r"^aanmelden$", r"^acceder$",
+        r"^(?:fazer login|entrar|iniciar sess[aã]o)$",
         # SuccessFactors register page (Fujitsu): "Have an account already?" --
         # unmatched, "Email already exists" was submitted three times (2026-11-17).
         r"^(?:already have an account|have an account already|already registered)\s*\??\s*(?:(?:sign|log) ?in)?\s*\??$",
@@ -217,7 +222,7 @@ class AccountFlowManager:
     #: CREATE_PATTERNS -- this one is clicked with a filled form behind it --
     #: but it has the same word-order problem, so the same shape is used.
     SUBMIT_CREATE_PATTERNS = (
-        r"^\s*create\b.{0,24}\baccount\s*$", r"^\s*register\s*$",
+        r"^\s*create\b.{0,24}\baccount\s*$", r"^\s*register\s*$", r"^\s*create\s*$",
         # Compugen (Salesforce fRecruit): "Register/Registre" (2026-11-18).
         r"^\s*register\s*/\s*\w+\s*$",
         # Welcome to the Jungle: "Agree and create profile".
@@ -449,6 +454,8 @@ class AccountFlowManager:
                   };
                   const newCaption=/\bnew password\b|choose (?:a )?password|create (?:a )?password|neues passwort|nouveau mot de passe|nueva contrase|yeni (?:sifre|şifre|parola)/;
                   const newPasswords=passwords.filter(el=>String(el.getAttribute('autocomplete')||'').toLowerCase()==='new-password'
+                    // ...or NAMED for a sign-up (NEOGOV: signUpPassword).
+                    || /sign.?up|register|create.?(?:account.?)?password|new.?password/i.test(`${el.name} ${el.id}`)
                     || newCaption.test(captionOf(el)));
                   const currentPasswords=passwords.filter(el=>String(el.getAttribute('autocomplete')||'').toLowerCase()==='current-password');
                   return {
@@ -721,6 +728,34 @@ class AccountFlowManager:
         except Exception:
             return True
 
+    @staticmethod
+    def _write_secret(loc, value: str, *, timeout: float = 4_000) -> None:
+        """Write into this very box, whoever holds the keyboard focus.
+
+        ``fill()`` focuses the box and then inserts text into whatever has the
+        focus: a support chat that opened by itself took it, and the e-mail
+        and the portal password were typed into the chat (NEOGOV, 2026-12-25).
+        """
+        written = loc.evaluate(
+            """(el, value) => {
+              if (!('value' in el)) return false;
+              const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+              const set = Object.getOwnPropertyDescriptor(proto, 'value').set;
+              el.dispatchEvent(new FocusEvent('focus'));
+              el.dispatchEvent(new FocusEvent('focusin', {bubbles: true}));
+              set.call(el, value);
+              el.dispatchEvent(new InputEvent('input', {bubbles: true, composed: true, inputType: 'insertText', data: value}));
+              el.dispatchEvent(new KeyboardEvent('keyup', {bubbles: true, composed: true}));
+              el.dispatchEvent(new Event('change', {bubbles: true}));
+              el.dispatchEvent(new FocusEvent('blur'));
+              el.dispatchEvent(new FocusEvent('focusout', {bubbles: true}));
+              return el.value === value;
+            }""",
+            value, timeout=timeout,
+        )
+        if not written:
+            raise ValueError("login box did not take the value")
+
     def _fill_first(self, selectors: tuple[str, ...], value: str) -> bool:
         if not value:
             return False
@@ -755,7 +790,7 @@ class AccountFlowManager:
                     except Exception as _obs_exc:
                         obs.swallowed(_obs_exc, "_fill_first")
                     if not current.strip():
-                        loc.fill(value)
+                        self._write_secret(loc, value)
                     return True
                 except Exception:
                     continue
@@ -779,8 +814,11 @@ class AccountFlowManager:
                         current = loc.input_value()
                     except Exception as _obs_exc:
                         obs.swallowed(_obs_exc, "_fill_all")
+                    if current.strip() and "@" in value and re.search(
+                            r"(?i)user.?name", f"{loc.get_attribute('name') or ''} {loc.get_attribute('id') or ''}"):
+                        continue  # the semantic pass already chose this username
                     if current.strip() != value:
-                        loc.fill(value)
+                        self._write_secret(loc, value)
                     total += 1
                 except Exception:
                     continue
@@ -909,6 +947,10 @@ class AccountFlowManager:
         invisible even though the main FormEngine could understand them.
         """
         text = normalize_text(hint)
+        # A username that may hold only letters and digits is not the e-mail
+        # (NEOGOV, 2026-12-25); any other username box keeps taking it.
+        if re.match(r"\W*user ?names?\b", text) and re.search(r"special character|alphanumeric", text):
+            return "username"
         # Siemens (Avature Register): "Current / Last position title *" is
         # required on the account form; left empty, the account was never
         # created and the run loops on the login page (2026-11-10).
@@ -948,6 +990,12 @@ class AccountFlowManager:
             "sifre", "şifre", "parola",
         )):
             return "confirm_password" if confirm else "password"
+        # "First / Last Name:" labels TWO boxes; each box's own id says which one
+        # it is (UCSD got the surname in both, 2026-12-24).
+        if re.search(r"\bfirst\W+(?:and\W+|or\W+)?last name\b", text):
+            own = re.sub(r"\bfirst\W+(?:and\W+|or\W+)?last name\b", " ", text).replace(" ", "")
+            if ("firstname" in own) != ("lastname" in own):
+                return "first_name" if "firstname" in own else "last_name"
         # "Full name" is one box for both halves. It matched neither below, so
         # MailerMen's required name stayed empty and the gate asked a human.
         if any(token in text for token in (
@@ -1061,7 +1109,14 @@ class AccountFlowManager:
                   };
                   const errorFor=node=>{
                     const ids=clean(node.getAttribute?.('aria-describedby')).split(' ').filter(Boolean);
+                    // A node that names itself a description is the question's
+                    // own text, not a complaint, while the control is not
+                    // marked invalid (Avature: the privacy notice beside a
+                    // ticked "I Acknowledge" stopped the account, 2026-12-25).
+                    const flagged=node.getAttribute?.('aria-invalid')==='true';
                     const direct=ids.map(id=>document.getElementById(id)).filter(Boolean)
+                      .filter(el=>{const own=`${el.id||''} ${el.getAttribute('class')||''}`;
+                        return flagged||/error|invalid|alert|warn/i.test(own)||!/description|hint|help/i.test(own);})
                       .map(el=>clean(el.innerText||el.textContent||'')).filter(Boolean);
                     if(direct.length) return clean(direct.join(' '));
                     const wrap=node.closest?.('[data-automation-id*=field i],[class*=field i],fieldset,div,li,tr');
@@ -1144,6 +1199,7 @@ class AccountFlowManager:
         full_phone = f"+{dial_digits}{local}" if local and dial_digits else local
         values = {
             "email": email,
+            "username": re.sub(r"\W", "", email.split("@")[0]),
             "confirm_email": email,
             "password": password,
             "confirm_password": password,
@@ -1243,7 +1299,7 @@ class AccountFlowManager:
                                 continue
                         loc.select_option(label=choice, timeout=1_500)
                     else:
-                        loc.fill(target_value, timeout=1_500)
+                        self._write_secret(loc, target_value, timeout=1_500)
                 except Exception:
                     # Controlled React/legacy fallback: native setter + full
                     # input/change/blur event sequence, never keystroke spam.
@@ -1306,10 +1362,17 @@ class AccountFlowManager:
                     const wrap=el.closest?.('[data-automation-id*=field i],[class*=field i],fieldset,div,li,tr');
                     const local=wrap?.querySelector?.('label,legend,[data-automation-id*=label i],[class*=label i]');
                     bits.push(local?.innerText||local?.textContent||'',wrap?.innerText||'');
+                    // The drawn box stands alone and its sentence is the sibling:
+                    // "[ ] I agree to the ... Privacy Statement" (Taleo Business,
+                    // Milestone 2026-12-25). Read the box's own nearest text.
+                    for(let n=el.parentElement,i=0;n&&i<4&&!norm(bits.filter(Boolean).join(' '));i++,n=n.parentElement){
+                      if(n.querySelectorAll('input[type=checkbox],[role=checkbox]').length>1) break;
+                      bits.push(n.innerText||'');
+                    }
                     return norm(bits.filter(Boolean).join(' ')).slice(0,1800);
                   };
                   let changed=0;
-                  const boxes=[...__EAA.deepQueryAll('input[type=checkbox],[role=checkbox]')].filter(b=>visible(b)||visible(b.closest?.('label')));  // a 0x0 box drawn by its <label> (wherewework.bg terms)
+                  const boxes=[...__EAA.deepQueryAll('input[type=checkbox],[role=checkbox]')].filter(b=>visible(b)||visible(b.closest?.('label'))||(/checkbox|ckbx/i.test(b.parentElement?.className||'')&&visible(b.parentElement)));  // a 0x0 box drawn by its <label> (wherewework.bg terms)
                   for(const box of boxes){
                     const text=textFor(box);
                     const required=!!box.required||box.getAttribute?.('aria-required')==='true'||/\*/.test(text)||strongLegal.test(text)||/\b(agree|consent|accept|confirm|einverstanden|zustimm|akkoord|acepto)\w*/.test(text);  // Workday: "I hereby provide my consent and agree to proceeding..."; Global Payments: "Check the box to confirm you wish to move forward with creating an account" (2026-11-25)
@@ -1563,6 +1626,14 @@ class AccountFlowManager:
                     # site's blur check from before the value arrived
                     # (SuccessFactors' dial select: "Country/Region Code is
                     # required" under Türkiye (+90)). The submit re-validates.
+                    # A HINT THE VALUE FITS IS NO COMPLAINT: "Postal Code Format
+                    # = NNNNN" under five digits stopped MetLife's account (2026-12-25).
+                    mask = re.search(r"(?i)\bformat\s*[=:]\s*([NA9#X -]{3,12})\s*$", str(info.get("error") or ""))
+                    if value and mask and re.fullmatch("".join(
+                        r"\d" if c in "N9#nx" else "[A-Za-z]" if c in "Aa" else r"\w" if c == "X" else re.escape(c)
+                        for c in mask.group(1).strip()
+                    ), value):
+                        continue
                     if value and re.search(
                         r"\b(required|mandatory|erforderlich|pflichtfeld|obligatoire|obligatorio|obbligatorio|verplicht|zorunlu)\b",
                         normalize_text(str(info.get("error") or "")),
@@ -1902,6 +1973,112 @@ class AccountFlowManager:
             obs.swallowed(_obs_exc, "_code_senders.tenant")
         return [s for s in [host, ".".join(host.split(".")[-2:])] + parts[:1] + extra if s]
 
+    def _agree_to_employer_policy(self) -> bool:
+        """Press Agree on the privacy window that follows an accepted code.
+
+        ADP myjobs covers the code page with "Employer Privacy Policy --
+        Disagree / Agree" once the code is right; it was read as "code not
+        accepted" and the application was dropped (2026-12-25). Only a window
+        offering BOTH answers, naming a privacy policy, drawn on top.
+        """
+        try:
+            marked = self.page.evaluate(deep_script(r"""() => {
+              const name=el=>String(el.innerText||el.textContent||el.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim();
+              const up=el=>el.assignedSlot||el.parentElement||(el.getRootNode&&el.getRootNode().host)||null;
+              const all=[...__EAA.deepQueryAll('button,[role=button],sdf-button')].filter(el=>{
+                const b=el.getBoundingClientRect(); return b.width>2&&b.height>2&&__EAA.visible(el);});
+              const no=all.find(el=>/^(?:disagree|decline|i do not agree)$/i.test(name(el)));
+              if(!no) return false;
+              for(const yes of all.filter(el=>/^(?:i )?agree$|^accept$/i.test(name(el)))){
+                const b=yes.getBoundingClientRect(), hit=__EAA.hitAt(b.left+b.width/2,b.top+b.height/2);
+                let on=false; for(let n=hit;n;n=up(n)) if(n===yes||yes.contains(n)){on=true;break;}
+                if(!on) continue;
+                let box=yes; while(box&&!(box.contains(no)&&/privacy (?:policy|notice|statement)|datenschutz/i.test(box.textContent||''))) box=up(box);
+                if(!box||box===document.body||box===document.documentElement) continue;
+                // Some keep Agree dead until the text is read to its end.
+                for(const n of [box,...__EAA.deepQueryWithin(box,'*')]) if(n.scrollHeight>n.clientHeight+40) n.scrollTop=n.scrollHeight;
+                yes.setAttribute('data-eaa-policy-agree','1');
+                return true;
+              }
+              return false;
+            }"""))
+            if not marked:
+                return False
+            self.page.wait_for_timeout(400)
+            self.page.locator('[data-eaa-policy-agree="1"]').first.click(timeout=4_000)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_agree_to_employer_policy")
+            return False
+        print("      -> işverenin gizlilik politikası onaylandı")
+        obs.event("account.employer_policy_agreed")
+        return True
+
+    def _photograph_code_step(self, tag: str) -> None:
+        """What the site shows around the mailed code (password boxes draw dots)."""
+        try:
+            folder = Path(__file__).resolve().parents[3] / "data" / "external_debug" / "local"
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / f"{time.strftime('%Y%m%d_%H%M%S')}_account_code_{tag}.png"
+            if capture_png(self.page, str(path)):
+                print(f"      [SS] kod adımı ({tag}): {path.name}")
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_photograph_code_step")
+
+    def _create_after_code(self) -> bool:
+        """Press Create Account when the accepted code left its form open.
+
+        SuccessFactors verifies the e-mail INSIDE the account form; the account
+        exists only after the form's own button. Without it the next step
+        signed in to an account that was never made (Volkswagen, 2026-12-25).
+        """
+        try:
+            self.page.wait_for_timeout(800)
+            self._photograph_code_step("accepted")
+            if not self._registration_form_visible():
+                return False
+            if _active_captcha_dom(self.page) and not _captcha_solution_present(self.page):
+                return False
+            # The code round trip comes back with the password boxes, the profile
+            # visibility and the terms empty again: fill them before the press.
+            self._fill_registration(self._credentials())
+            issues = self._registration_required_issues()
+            if issues and self.question_filler is not None:
+                print("      [ACCOUNT-GATE] kod sonrası boşalan alanlar: " + ", ".join(issues[:6]))
+                self.question_filler()
+            try:
+                from .ats.flow.action import _close_notice_modal
+                _close_notice_modal(self)
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "_create_after_code.policy_dialog")
+            button = find_clickable(self.page, self.SUBMIT_CREATE_PATTERNS, prefer_bottom=True)
+            if button is None:
+                return False
+            print("      -> kod kabul edildi; kayıt formunun kendi düğmesi basılıyor")
+            obs.event("account.create_after_code", url=str(self.page.url)[:200])
+            self._photograph_code_step("before_create")
+            safe_click(button, timeout=6_000)
+            for _ in range(25):
+                self.page.wait_for_timeout(400)
+                if not self._registration_form_visible():
+                    self._photograph_code_step("after_create")
+                    return True
+            # Still open: say what the page complains about (never a value).
+            state = self.page.evaluate(r"""() => {
+              const vis = el => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2; };
+              const said = [...document.querySelectorAll('[role=alert],[class*=error i],[id*=error i],[aria-live]')]
+                .filter(vis).map(e => (e.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 8);
+              const boxes = [...document.querySelectorAll('input:not([type=hidden]),select')].filter(vis)
+                .map(e => `${e.type}:${e.id || e.name}:${e.type === 'checkbox' ? e.checked : (e.value ? 'filled' : 'EMPTY')}${e.disabled ? ':disabled' : ''}`).slice(0, 25);
+              const buttons = [...document.querySelectorAll('button,input[type=submit],input[type=button],a[role=button]')].filter(vis)
+                .map(e => `${(e.innerText || e.value || '').trim().slice(0, 30)}${e.disabled || e.getAttribute('aria-disabled') === 'true' ? ':disabled' : ''}`).slice(0, 15);
+              return {said, boxes, buttons};
+            }""")
+            print(f"      ! kayıt formu açık kaldı: {str(state)[:900]}")
+            obs.event("account.create_after_code_open", state=str(state)[:1500])
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_create_after_code")
+        return False
+
     def _clear_verification_step(
         self, since: float, *, timeout_seconds: float = 90.0, code: str = "",
     ) -> bool:
@@ -2017,9 +2194,12 @@ class AccountFlowManager:
             safe_click(submit, timeout=5_000)
         for _ in range(15):
             self.page.wait_for_timeout(400)
+            if self._agree_to_employer_policy():
+                self.page.wait_for_timeout(2_500)
             if not self._verification_step_visible():
                 print("      -> e-posta doğrulama adımı geçildi")
                 obs.event("account.email_code_accepted")
+                self._create_after_code()
                 return True
         print("      ! doğrulama kodu kabul edilmedi")
         return False
@@ -2059,13 +2239,13 @@ class AccountFlowManager:
 
     _UNVERIFIED_RX = re.compile(
         r"verify your account before|account (?:is )?not (?:yet )?verified|request a verification email"
-        r"|verifica(?:re)? (?:il tuo|tu) (?:account|cuenta)|konto (?:noch )?nicht (?:best\u00e4tigt|verifiziert)"
+        r"|verifica(?:re)? (?:il tuo |tu |l['\u2019])(?:account|cuenta)|konto (?:noch )?nicht (?:best\u00e4tigt|verifiziert)"
         r"|confirmez votre compte|bevestig (?:je|uw) account",
         re.I,
     )
     _RESEND_RX = re.compile(
         r"resend (?:account )?verification|resend (?:the )?(?:email|link)|send (?:the )?verification (?:email|again)"
-        r"|request a verification email|erneut senden|reinvia|reenviar|renvoyer|opnieuw verzenden",
+        r"|request a verification email|erneut senden|reinvia|rinvia (?:la )?verifica|reenviar|renvoyer|opnieuw verzenden",
         re.I,
     )
 
@@ -2230,7 +2410,8 @@ class AccountFlowManager:
                         str(box.get_attribute("id") or ""), str(box.get_attribute("name") or ""),
                         str(box.get_attribute("aria-label") or ""),
                     ])))
-                    box.fill(code if re.search(r"old|current|access|temporar", hint) else password, timeout=3_000)
+                    self._write_secret(
+                        box, code if re.search(r"old|current|access|temporar", hint) else password, timeout=3_000)
                 save = find_clickable(self.page, (
                     r"^\s*(?:save|submit|ok|continue|change password|confirm)\s*$",
                 ), prefer_bottom=True)
@@ -3114,7 +3295,7 @@ class AccountFlowManager:
     _FORGOT_RX = (
         r"forgot\s+(?:your\s+)?password", r"reset\s+(?:your\s+)?password", r"trouble\s+signing\s+in",
         r"passwort\s+vergessen", r"passwort\s+zur[üu]cksetzen", r"mot\s+de\s+passe\s+oubli",
-        r"olvid\w*\s+(?:tu\s+|su\s+)?contrase", r"password\s+dimenticat", r"wachtwoord\s+vergeten",
+        r"olvid\w*\s+(?:tu\s+|su\s+)?contrase", r"password\s+dimenticat", r"recuper\w*\s+(?:la\s+)?password", r"wachtwoord\s+vergeten",
         r"glemt\s+(?:dit\s+)?(?:adgangskode|passord|lösenord)", r"şifremi\s+unuttum",
     )
 
@@ -3247,6 +3428,14 @@ class AccountFlowManager:
             # not one reset mail in the box). The database stops claiming one,
             # so the next advert there registers instead of resetting again.
             self.registry.record(url, email, "reset_no_mail")
+            # ...and it registers HERE too: "Password Help" has no way to a new
+            # account, so the page goes back to the sign-in it came from (VW).
+            try:
+                if not self._login_form_visible():
+                    self.page.goto(url, wait_until="domcontentloaded", timeout=45_000)
+                    self.page.wait_for_timeout(2_000)
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "_reset_password.no_mail_back")
             return False
         try:
             remember_opened(link)
@@ -3275,7 +3464,7 @@ class AccountFlowManager:
             if visible:
                 for box in visible:
                     try:
-                        box.fill(password, timeout=3_000)
+                        self._write_secret(box, password, timeout=3_000)
                         filled += 1
                     except Exception as exc:  # noqa: BLE001
                         obs.swallowed(exc, "_reset_password.fill")
@@ -3287,7 +3476,7 @@ class AccountFlowManager:
             save = find_clickable(self.page, (
                 r"reset\s+password", r"change\s+password", r"set\s+password", r"save", r"submit", r"confirm",
                 r"update", r"continue", r"speichern", r"[äa]ndern", r"best[äa]tigen", r"enregistrer", r"guardar",
-                r"opslaan", r"kaydet", r"next",
+                r"opslaan", r"kaydet", r"salva", r"conferma", r"imposta", r"cambia", r"invia", r"next",
             ), prefer_bottom=True)
             if save is None:
                 return False
@@ -3571,7 +3760,7 @@ class AccountFlowManager:
               const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
                 return r.width > 2 && r.height > 2 && s.display !== 'none' && s.visibility !== 'hidden'; };
               const boxes = [...document.querySelectorAll('[role=dialog],[role=alertdialog],[aria-modal=true],.modal,.sapMDialog')].filter(vis);
-              const rx = /(not found|create (a|an) (profile|account)|invalid|incorrect|wrong|error logging|login failed|nicht gefunden|ungültig|ungultig|fehler bei der anmeldung)/i;
+              const rx = /(not found|already (exists|registered|in use|taken)|existiert bereits|bereits registriert|create (a|an) (profile|account)|invalid|incorrect|wrong|error logging|login failed|nicht gefunden|ungültig|ungultig|fehler bei der anmeldung)/i;
               for (const box of boxes) {
                 if (!rx.test(box.innerText || '')) continue;
                 if (box.querySelector('input[type=password]')) continue;
@@ -3592,11 +3781,75 @@ class AccountFlowManager:
             if not marked.count():
                 return False
             safe_click(marked, timeout=3_000)
-            marked.evaluate("el => el.removeAttribute('data-eaa-auth-error-close')")
+            try:
+                # Gone with its window is the good outcome, not an error
+                # (PeopleSoft: three seconds of waiting, then "not closed").
+                marked.evaluate("el => el.removeAttribute('data-eaa-auth-error-close')", timeout=300)
+            except Exception:  # noqa: BLE001
+                pass
             return True
         except Exception as exc:  # noqa: BLE001
             obs.swallowed(exc, "_dismiss_auth_error_dialog.click")
             return False
+
+    def _login_dialog_frame(self):
+        """The frame of an open dialog that is a sign-in form of this same site.
+
+        PeopleSoft draws every window as an iframe over the page: "Sign In"
+        (User Name, Password) lay over the registration form, whose two password
+        boxes were the only ones the page itself showed (2026-12-25).
+        """
+        host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+        try:
+            for frame in self.page.frames:
+                if frame is self.page.main_frame or not host \
+                        or (urlsplit(str(frame.url or "")).hostname or "").casefold() != host:
+                    continue
+                holder = frame.frame_element()
+                if not holder.is_visible() or not holder.evaluate(
+                        "el => !!el.closest('[role=dialog],[role=alertdialog],[aria-modal=true]')"):
+                    continue
+                boxes = frame.locator("input[type=password]:visible")
+                if boxes.count() == 1 and str(boxes.first.get_attribute("autocomplete") or "") != "new-password" \
+                        and frame.locator("input[type=text]:visible,input[type=email]:visible").count() == 1:
+                    return frame
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_login_dialog_frame")
+        return None
+
+    def _login_in_dialog_frame(self, frame, credentials: dict[str, str]) -> bool:
+        """One sign-in with the stored password; True once the window is gone."""
+        email = str((credentials or {}).get("email") or "").strip()
+        password = str((credentials or {}).get("password") or "")
+        host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+        tried = getattr(self, "_login_attempted_hosts", None)
+        if not isinstance(tried, set):
+            tried = self._login_attempted_hosts = set()
+        if not email or not password or host in tried:
+            return False
+        tried.add(host)
+        try:
+            self._write_secret(
+                frame.locator("input[type=text]:visible,input[type=email]:visible").first, email, timeout=4_000)
+            box = frame.locator("input[type=password]:visible").first
+            self._write_secret(box, password, timeout=4_000)
+            name = re.compile(r"^\s*(?:sign ?in|log ?in|login|anmelden)\s*$", re.I)
+            for role in ("button", "link"):
+                button = frame.get_by_role(role, name=name)
+                if button.count():
+                    button.first.click(timeout=4_000)
+                    break
+            else:
+                box.press("Enter", timeout=3_000)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_login_in_dialog_frame")
+            return False
+        for _ in range(30):
+            self.page.wait_for_timeout(400)
+            if self._login_dialog_frame() is None:
+                self.page.wait_for_timeout(800)
+                return self._login_dialog_frame() is None
+        return False
 
     def sign_in_via_page_link(self, reason: str) -> bool:
         """Open the page's own sign-in link and log in with the stored password.
@@ -3624,6 +3877,9 @@ class AccountFlowManager:
                 signed_in = self._login_with_stored(self._credentials())
                 print(f"      [ACCOUNT] giriş {'başarılı' if signed_in else 'olmadı'}")
                 return bool(signed_in)
+            # PeopleSoft's "User Name already exists [OK]" lies over the page and
+            # took the click on its own "Sign In Now" (2026-12-25).
+            self._dismiss_auth_error_dialog()
             # The sentence beside the form first: SuccessFactors' header "Log in"
             # opens another tab, "Already a registered user? Please sign in"
             # the login window over this form (Alstom, 2026-12-12).
@@ -3663,6 +3919,11 @@ class AccountFlowManager:
                 self.page.wait_for_timeout(400)
                 if self._login_form_visible():
                     break
+                frame = self._login_dialog_frame()
+                if frame is not None:
+                    signed_in = self._login_in_dialog_frame(frame, self._credentials())
+                    print(f"      [ACCOUNT] pencere içi giriş {'başarılı' if signed_in else 'olmadı'}")
+                    return signed_in
             else:
                 print("      [ACCOUNT] giriş formu açılmadı")
                 return False
@@ -3677,6 +3938,21 @@ class AccountFlowManager:
         if signed_in:
             self._back_to_application(url)
         return bool(signed_in)
+
+    def _leave_candidate_panel(self) -> None:
+        """Signed in onto the portal's own menu: reopen the posting."""
+        posting = str(getattr(self, "job_url", "") or "")
+        now = str(self.page.url or "")
+        if not posting or not re.search(r"(?i)candidateuser|opmode=candidate|dashboard|myaccount|my-account|candidatehome", now):
+            return
+        if urlsplit(posting).hostname != urlsplit(now).hostname:
+            return
+        print("      [ACCOUNT] giriş panele indi; ilanın kendi sayfası açılıyor")
+        try:
+            self.page.goto(posting, wait_until="domcontentloaded", timeout=45_000)
+            self.page.wait_for_timeout(2_500)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "leave_candidate_panel")
 
     def _back_to_application(self, url: str) -> None:
         """Signed in onto a dashboard: reopen the job's own apply page."""
@@ -4024,6 +4300,13 @@ class AccountFlowManager:
                     f"{_host}: bu e-postayla eski bir hesap var ve kayıtlı parola tutmuyor; parolayı sitede sen sıfırla.",
                     code="account_password_mismatch", recoverable=False,
                 )
+            # AN ACCOUNT NEVER ACTIVATED HAS NO PASSWORD YET. Zucchetti
+            # (intervieweb) answers the sign-in with "the activation link has
+            # expired", and its new link is a "choose your new password" mail:
+            # the site's own reset finishes the account.
+            if self._login_form_visible() and self._reset_password(credentials):
+                self._leave_candidate_panel()
+                return True
             raise ManualCheckpoint(
                 "Hesap bu ilanda zaten açıldı ama giriş tutmuyor (e-posta doğrulaması ya da eski parola); döngü durduruldu.",
                 code="account_wall_loop", recoverable=False,

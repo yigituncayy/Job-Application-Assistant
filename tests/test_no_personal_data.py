@@ -48,7 +48,7 @@ def test_the_code_names_nobody() -> None:
     for path in files:
         text = path.read_text(encoding="utf-8").casefold()
         # The value itself is not printed: a test log is not private.
-        count = sum(1 for value in wanted if re.search(rf"(?<!\w){re.escape(value)}(?!\w)", text))
+        count = sum(1 for value in wanted if value in text and re.search(rf"(?<!\w){re.escape(value)}(?!\w)", text))
         if count:
             found.append(f"{path.relative_to(ROOT)} ({count})")
     assert not found, "personal data of the real applicant in: " + ", ".join(found)

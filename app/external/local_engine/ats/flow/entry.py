@@ -128,6 +128,22 @@ _ALREADY_APPLIED = re.compile(
     r"|vous avez (?:déjà )?postulé (?:à|pour) (?:ce poste|cet emploi|cette offre))")
 
 
+def _leave_account_deletion(adapter: Any) -> None:
+    """The site put us on its delete-my-account page: nothing here is ours to press.
+
+    GovernmentJobs sends an account whose new Terms of Use were declined from
+    every application to AccountSettings#delete (2026-12-25). Accepting those
+    terms is the applicant's decision, so the job ends here, untouched.
+    """
+    url = str(getattr(adapter.page, "url", "") or "")
+    if not re.search(r"(?i)account-?_?settings[^#]*#delete|/(?:delete|close|deactivate)[-_]?(?:my[-_]?)?account\b", url):
+        return
+    obs.event("entry.account_deletion_page", level="WARNING", url=url[:200])
+    raise SkipCurrentJob(
+        "Site hesap silme sayfasına yönlendirdi; hiçbir şeye basılmadı. Siteye girip yeni kullanım şartlarını "
+        "kendin kabul etmen gerekiyor, sonra başvurular açılır.")
+
+
 def _stop_if_already_applied(adapter: Any) -> None:
     """The second card of a sent job (Airbus, 2026-12-20): "You applied for this
     job on ..." and "View Application", which was opened and filled as a form."""
@@ -139,6 +155,48 @@ def _stop_if_already_applied(adapter: Any) -> None:
     found = _ALREADY_APPLIED.search(text)
     if found:
         raise SkipCurrentJob(f"Bu ilana zaten başvurulmuş: {found.group(0).strip()}")
+
+
+def _pass_terms_step(adapter: Any, body: str) -> bool:
+    """A wizard's first step that holds only "I agree to the terms" and Next.
+
+    PeopleSoft (a university's portal, 2026-12-25): one ticked box, a step list
+    and "Next" in the header. One box is no form and Next is no Apply button,
+    so the page was read as a posting without a way in. Once per page text.
+    """
+    page = adapter.page
+    seen = getattr(adapter, "_terms_steps_passed", None)
+    if not isinstance(seen, set):
+        seen = adapter._terms_steps_passed = set()
+    if not body.strip() or body in seen:
+        return False
+    try:
+        boxes = page.locator("input[type=checkbox]:visible")
+        others = page.locator(
+            "input[type=text]:visible, input[type=email]:visible, input[type=password]:visible,"
+            " input[type=radio]:visible, input[type=file]:visible, select:visible, textarea:visible")
+        if boxes.count() != 1 or others.count():
+            return False
+        box = boxes.first
+        label = str(box.evaluate(
+            "e => [e.title, e.getAttribute('aria-label'), ...[...(e.labels || [])].map(l => l.innerText)].join(' ')") or "")
+        if not re.search(r"(?i)\b(?:i|we)\s+(?:\w+\s+){0,3}(?:agree|accept|acknowledge)\b", label):
+            return False
+        nexts = page.get_by_role("button", name=re.compile(r"^\s*(?:next|continue|proceed)\s*$", re.I))
+        target = next((nexts.nth(i) for i in range(min(nexts.count(), 6)) if nexts.nth(i).is_visible()), None)
+        if target is None:
+            return False
+        seen.add(body)
+        if not box.is_checked() and box.get_attribute("aria-checked") != "true":
+            box.click(timeout=4_000)
+            page.wait_for_timeout(700)
+        print(f"      [ENTRY] şartlar adımı: '{label.strip()[:60]}' işaretli, Next basılıyor")
+        obs.event("entry.terms_step_passed", label=label.strip()[:120])
+        adapter.click_and_wait(target, "entry")
+        return True
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "entry.terms_step")
+        return False
 
 
 def _leaves_the_open_form(adapter: Any, starter: Any) -> bool:
@@ -160,6 +218,40 @@ def _leaves_the_open_form(adapter: Any, starter: Any) -> bool:
         return False
 
 
+def _unreachable_embed(frame: Any) -> str:
+    """The embed's own address when the page around it lets no click through.
+
+    neros.tech scrolls with its own script: the browser cannot bring the
+    Greenhouse frame's buttons into view, every click timed out and the CV and
+    phone country were never set (2026-12-25). The same form opens by itself.
+    """
+    if not re.search(r"greenhouse\.io/(?:[^?]*/)?embed/job_app", str(frame.url or "")):
+        return ""
+    probe = frame.locator("button:visible, input[type=text]:visible")
+    try:
+        probe.first.wait_for(state="visible", timeout=6_000)
+    except Exception:  # noqa: BLE001 - not drawn: the normal path waits for it
+        return ""
+    # A page whose scrolling is driven by a script passes this probe at rest and
+    # fails later, in the middle of the form (same page, second run).
+    try:
+        if frame.page.evaluate(
+            "() => !!(window.lenis || window.ScrollTrigger || window.ScrollSmoother || window.LocomotiveScroll"
+            " || [...document.scripts].some(s => /lenis|ScrollTrigger|ScrollSmoother|locomotive-scroll/i.test(s.src)))"
+        ):
+            return str(frame.url)
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "entry.scripted_scroll")
+    last = probe.nth(min(probe.count() - 1, 8))
+    for _ in range(2):
+        try:
+            last.click(trial=True, timeout=1_800)
+            return ""
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "entry.unreachable_embed")
+    return str(frame.url)
+
+
 def _board_form(adapter: Any) -> str:
     """The Greenhouse/Ashby form behind an employer page that did not draw it."""
     from ....board_lookup import direct_form, names_board_job
@@ -172,14 +264,72 @@ def _board_form(adapter: Any) -> str:
     try:
         # The embedded form arrives after the shell: give it its few seconds.
         for _ in range(8 if "_jid=" in url else 1):
-            if any(re.search(r"greenhouse\.io|ashbyhq\.com", str(f.url or "")) for f in adapter.page.frames) \
-                    or adapter.application_form_already_open():
+            frame = next((f for f in adapter.page.frames
+                          if re.search(r"greenhouse\.io|ashbyhq\.com", str(f.url or ""))), None)
+            if frame is not None:
+                return _unreachable_embed(frame)
+            if adapter.application_form_already_open():
                 return ""
             adapter.page.wait_for_timeout(500)
-        return direct_form(url, str(getattr(job, "company", "") or ""), str(getattr(job, "title", "") or ""))
+        # The company's own social links name its board when its name does not
+        # (Branch's board is "branchmetrics"); the job id and title still decide.
+        handles = adapter.page.evaluate("""() => [...new Set([...document.querySelectorAll('a[href]')].map(a =>
+            (a.href.match(/(?:linkedin\\.com\\/company|(?:twitter|x|facebook|instagram|github)\\.com)\\/([\\w-]+)/i) || [])[1])
+            .filter(Boolean))].slice(0, 8)""")
+        return direct_form(url, str(getattr(job, "company", "") or ""), str(getattr(job, "title", "") or ""),
+                           list(handles or []))
     except Exception as exc:  # noqa: BLE001
         obs.swallowed(exc, "entry.board_form")
         return ""
+
+
+def _resume_taleo_draft(adapter: Any) -> bool:
+    """A started Taleo application is continued from "My Jobpage".
+
+    Signed in with a draft, the posting carries no Apply button at all, only
+    the tab "My Jobpage"; the page agent pressed skip links instead (Raymond
+    James, 2026-12-25). There the job's own row offers "Finish ...".
+    """
+    page = adapter.page
+    if ".taleo.net" not in str(getattr(page, "url", "") or ""):
+        return False
+    try:
+        tab = page.locator('a[id$="myJobPageTabAction"]:visible')
+        if not tab.count() or page.locator(
+                'a[id*="applyOnline" i]:visible, input[id*="applyOnline" i]:visible, input[value*="Apply" i]:visible').count():
+            return False
+        title = str(getattr(adapter.job, "title", "") or "")
+        tab.first.click(timeout=8_000)
+        page.wait_for_load_state("domcontentloaded", timeout=30_000)
+        page.wait_for_timeout(2_500)
+        target = page.evaluate_handle("""title => {
+          const clean = s => String(s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+          const rx = /\\b(finish|complete|continue|resume)\\b.*\\b(submission|draft|application|profile)\\b|^(finish|continue|resume)$/i;
+          const links = [...document.querySelectorAll('a,input[type=button],input[type=submit],button')]
+            .filter(a => a.offsetParent && rx.test(clean(a.innerText || a.value || a.title)));
+          const words = clean(title).split(/[^a-z0-9]+/).filter(w => w.length > 2);
+          for (const link of links) {
+            let row = link;
+            for (let i = 0; i < 8 && row; i++, row = row.parentElement) {
+              const text = clean(row.innerText);
+              if (words.length && words.every(w => text.includes(w))) return link;
+              if (text.length > 900) break;
+            }
+          }
+          return null;
+        }""", title).as_element()
+        if target is None:
+            said = " ".join(str(page.inner_text("body") or "").split())
+            print(f"      [ENTRY] Taleo taslağı listede bulunamadı: {said[:500]}")
+            return False
+        print("      [ENTRY] Taleo taslağı 'My Jobpage' üzerinden sürdürülüyor")
+        target.click(timeout=8_000)
+        page.wait_for_load_state("domcontentloaded", timeout=30_000)
+        page.wait_for_timeout(2_500)
+        return True
+    except Exception as exc:  # noqa: BLE001 - the normal entry path still runs
+        obs.swallowed(exc, "entry.taleo_draft")
+        return False
 
 
 def open_from_landing(run: Any) -> None:
@@ -190,6 +340,7 @@ def open_from_landing(run: Any) -> None:
     know a click happened and the page they are about to read is a NEW one.
     """
     adapter = run.adapter
+    _leave_account_deletion(adapter)
     if run.step != 1:
         return
     # THE EMPLOYER'S OWN ADVERT DECIDES TOO. adesso's LinkedIn card read as
@@ -231,6 +382,9 @@ def open_from_landing(run: Any) -> None:
                 break
     print(f"[PERF] Apply fast-find: {int((time.perf_counter() - started) * 1000)}ms")
     if starter is None:
+        if _resume_taleo_draft(adapter):
+            run.starter_clicked = True
+            run.safe_url = str(adapter.page.url or run.safe_url)
         return
     # APPLY IS A TOGGLE ON SOME PAGES. Eneco draws its form under the banner
     # until Apply is pressed (the button shares the form's container, so it
@@ -311,6 +465,11 @@ def _feed_hidden_resume_input(run: Any) -> bool:
         )
         trigger = trigger.filter(visible=True)
         if not trigger.count():
+            # Avature names its choice as each employer likes ("Upload CV",
+            # "With resume"); the trigger's own class/id says what it is
+            # (Deloitte, Kyndryl, 2026-12-25).
+            trigger = adapter.page.locator("a.uploadResumeTriggerFile, #methodButton--file").filter(visible=True)
+        if not trigger.count():
             return False
         fed.add(url)
         print(f"      [ENTRY] başvuru yöntemi: CV cihazdan yükleniyor ({resume.split(chr(92))[-1]})")
@@ -318,6 +477,16 @@ def _feed_hidden_resume_input(run: Any) -> bool:
             trigger.first.click(timeout=5_000)
         chooser.value.set_files(resume)
         adapter.page.wait_for_timeout(2_000)
+        # Avature then shows this door's own Continue, next to the login box
+        # that would otherwise be taken for the page's question (Kyndryl).
+        go_on = adapter.page.locator("#uploadFileResume").filter(visible=True)
+        if go_on.count() == 1:
+            here = str(adapter.page.url or "")
+            go_on.first.click(timeout=5_000)
+            for _ in range(60):
+                if str(adapter.page.url or "") != here:
+                    break
+                adapter.page.wait_for_timeout(250)
         adapter.mark_progress()
         return True
     except Exception as exc:  # noqa: BLE001
@@ -556,12 +725,83 @@ def applies_gate(run: Any) -> bool:
     return not run.form_is_open and not run.form_started
 
 
+def _open_menu_way_in(adapter: Any) -> Any:
+    """The open menu's own row that leads to the application, if there is one."""
+    try:
+        rows = adapter.page.locator('[role="menuitem"]:visible').filter(has_text=re.compile(
+            r"^\s*(?:proceed|continue|go)\s+to\s+(?:the\s+|your\s+)?application|"
+            r"^\s*apply\s+(?:on|at|via)\s+(?:the\s+)?(?:company|employer)(?:'?s)?\s+(?:web)?site\b", re.I))
+        return rows.first if rows.count() else None
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "entry.open_menu")
+        return None
+
+
+def _pass_consent_window(run: Any) -> bool:
+    """Apply opened a window: tick its consent, then take "fill out manually".
+
+    Digital Recruiters (SEGULA, 2026-12-25): Apply opens an iframe with one
+    data-consent tick over "Upload your CV" / "Fill out the CV manually", both
+    dead until it is ticked. Nothing there is a form, so Apply was pressed
+    again and the job was dropped. Once per address.
+    """
+    from ...probe.vendor_frames import app_frames
+
+    page = run.adapter.page
+    passed = getattr(run, "consent_windows_passed", None)
+    if not isinstance(passed, set):
+        passed = run.consent_windows_passed = set()
+    before = str(page.url or "")
+    if before in passed:
+        return False
+    door_rx = re.compile(
+        r"^\s*(?:fill (?:out|in) (?:the |your |my )?(?:cv|resume|form|application)? ?manually|remplir (?:le |mon |votre )?(?:cv|formulaire)?.{0,20}manuellement"
+        r"|(?:lebenslauf |formular )?manuell ausf(?:ü|u)llen|rellenar .{0,20}manualmente|compila(?:re)? .{0,20}manualmente)\s*$", re.I)
+    for frame in app_frames(page):
+        if frame == page.main_frame:
+            continue
+        try:
+            boxes = frame.locator("input[type=checkbox]")
+            door = frame.locator("a, button, [role=button]").filter(has_text=door_rx).filter(visible=True)
+            if boxes.count() != 1 or not door.count():
+                continue
+            box_id = boxes.first.get_attribute("id") or ""
+            caption = frame.locator(f'label[for="{box_id}"]').first if box_id else frame.locator("label").first
+            said = caption.inner_text(timeout=2_000) if caption.count() else ""
+            if not re.search(r"(?i)personal data|privacy|terms|gdpr|rgpd|donn(?:é|e)es|datenschutz|datos|dati", said):
+                continue
+            passed.add(before)
+            if not boxes.first.is_checked():
+                caption.click(timeout=4_000)
+                page.wait_for_timeout(400)
+            if not boxes.first.is_checked():
+                continue
+            print(f"      [ENTRY] başvuru penceresi: onay işaretlendi, elle doldurma seçiliyor ({said.strip()[:60]})")
+            obs.event("entry.consent_window", url=before[:200])
+            door.first.click(timeout=5_000)
+            for _ in range(40):
+                if str(page.url or "") != before:
+                    break
+                page.wait_for_timeout(250)
+            run.adapter.mark_progress()
+            return True
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "entry.consent_window")
+    return False
+
+
 def require_entry(run: Any) -> PhaseResult:
     """Move to the application, or stop and say what the page offered instead."""
     adapter = run.adapter
-    starter = adapter.find_application_starter()
-    if starter is not None and not adapter._starter_is_inside_active_form(starter):
-        label = adapter._action_label(starter)
+    if _pass_consent_window(run):
+        return restart("başvuru penceresinin onayı verildi")
+    # "APPLY NOW" CAN OPEN A MENU, NOT THE FORM. TalentHop offers "Step 1:
+    # Analyze Resume Match" and "Proceed to Application" (a div role=menuitem);
+    # pressing the button again only closed it (2026-12-25).
+    proceed = _open_menu_way_in(adapter)
+    starter = proceed or adapter.find_application_starter()
+    if starter is not None and (proceed or not adapter._starter_is_inside_active_form(starter)):
+        label = "Proceed to application" if proceed else adapter._action_label(starter)
         obs.event(
             "form.entry_transition",
             step=run.step, label=label, url=str(adapter.page.url),
@@ -773,6 +1013,10 @@ def require_entry(run: Any) -> PhaseResult:
                 return restart("sayfanın adını verdiği düğme basıldı")
         except Exception as exc:  # noqa: BLE001
             obs.swallowed(exc, "entry.page_named_button")
+
+    if _pass_terms_step(adapter, body):
+        run.form_started = adapter._application_form_started = True
+        return restart("sihirbazın şartlar adımı geçildi")
 
     for row in (run.state.refused_entries if run.state else [])[:4]:
         print(f"      [ENTRY-VETO] {row['refused']}: {row['text'][:60]}")

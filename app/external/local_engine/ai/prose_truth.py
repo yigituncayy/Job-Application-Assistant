@@ -40,7 +40,11 @@ _CERT_CLAIM = re.compile(
     r"\b(?:certif\w+|ccna|ccnp|mcsa|mcse|az ?\d{3}|comptia|security\+|network\+|a\+|itil|rhcsa|rhce|pmp|lpic|vcp|nse ?\d)\b"
 )
 _CERT_HONEST = re.compile(r"\b(?:not (?:yet )?(?:taken|sat|passed)|without taking|studied|preparing|plan to take|working towards)\b")
-_METRIC = re.compile(r"\b\d{1,3}(?:[.,]\d+)?\s?%|\b(?:saved|saving|reduced|cut|increased|improved)\b[^.]{0,30}\b(?:by )?\d+")
+_METRIC = re.compile(r"\b(?:sav(?:ed|ing)|reduc(?:ed|ing)|cut(?:ting)?|increas(?:ed|ing)|improv(?:ed|ing)|boost(?:ed|ing))\b[^.]{0,30}\b(?:by )?\d+"
+                     r"|\b(?:zero|no|without(?: any)?) downtime\b")
+#: normalize_text drops "%", so a percentage is read from the text as written:
+#: "improving scalability by 300%" and "zero downtime" were sent (2026-12-25).
+_PERCENT = re.compile(r"\b\d{1,4}(?:[.,]\d+)?\s?(?:%|percent\b)", re.I)
 _DEGREE = re.compile(r"\b(?:my |a |an )?(?:master s|masters|msc|m sc|mba|ph ?d|doctorate)\b(?! program)")
 _DEGREE_TITLE = re.compile(
     r"\b(?:msc|m sc|ms|master s|masters|master|mba|ph ?d|meng|m eng)\s+(?:degree\s+)?(?:in\s+|of\s+)?"
@@ -159,7 +163,12 @@ def findings(answer: str, question: str, profile_data: Any, *, company: str = ""
                 out.append(("wrong_level", f"{lang} {level.upper()} (record {own})"))
         if _CAUTIOUS.search(s):
             out.append(("cautious", sentence.strip()[:120]))
-        if _CERT_CLAIM.search(s) and not _CERT_HONEST.search(s) and not profile.get("certifications"):
+        held = _CERT_CLAIM.search(s)
+        # "I have no experience as a certified officer" claims no certificate;
+        # refused by the filter, it cost Atlanta 50 s of models (2026-12-25).
+        if held and not re.search(r"\b(?:no|not|never|zero|none|without)\b",
+                                      re.split(r"\b(?:but|however|although|though|while)\b", s[:held.end()])[-1]) \
+                and not _CERT_HONEST.search(s) and not profile.get("certifications"):
             out.append(("invented_cert", sentence.strip()[:120]))
         if _DEGREE.search(s) and re.search(r"\bi (?:have|hold|earned|completed|obtained|graduated)\b", s) and not re.search(
                 r"\b(?:not|no|never|plan|planning|consider\w*|future|pursue|pursuing|would like)\b", s):
@@ -171,6 +180,9 @@ def findings(answer: str, question: str, profile_data: Any, *, company: str = ""
                 and not re.search(r"master|msc|phd|doctor", normalize_text(str(
                     dict(profile.get("facts") or {}).get("highest_education") or ""))):
             out.append(("invented_degree", sentence.strip()[:120]))
+    if _PERCENT.search(text) and not re.search(r"%|percent|how much|how many|number|travel|relocat|availab", str(question or ""), re.I) \
+            and not re.search(r"\b\d{1,3}\s?%\s+(?:travel|remote|on.?site|hybrid|willing|committed|available)", text, re.I):
+        out.append(("invented_metric", _PERCENT.search(text).group(0)))
     if _METRIC.search(normalize_text(text)) and not re.search(r"%|percent|how much|how many|salary|budget|number", q):
         m = _METRIC.search(normalize_text(text))
         # Salary figures, years and dates are not metrics.
@@ -207,6 +219,23 @@ def rejection(answer: str, question: str, profile_data: Any, *, company: str = "
         if kind in REJECT:
             return f"{kind}: {evidence}"
     return ""
+
+
+def without_untrue_sentences(answer: str, question: str, job: Any = None) -> str:
+    """The same prose minus the sentences the record contradicts, "" when too little is left.
+
+    One invented product in the third sentence threw away a whole good answer
+    and the next free model took another 20 s (EOS, 2026-12-25).
+    """
+    sentences = _sentences(answer)
+    if len(sentences) < 3:
+        return ""
+    kept = [s for s in sentences if not untrue_prose(s, question, job)]
+    text = " ".join(s.strip() for s in kept)
+    if len(kept) < 2 or len(text) < 0.5 * len(answer) or re.match(
+            r"(?i)\W*(?:additionally|also|furthermore|moreover|however|this|these|that|it|there)\b", text):
+        return ""
+    return "" if untrue_prose(text, question, job) else text
 
 
 def untrue_prose(answer: str, question: str, job: Any = None) -> str:

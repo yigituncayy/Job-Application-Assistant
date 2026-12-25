@@ -98,6 +98,15 @@ def classify_intent(
     if intent in {"SENSITIVE_MANUAL", "VOLUNTARY_DEMOGRAPHICS", "UNKNOWN"} and re.fullmatch(
             r"(?i)[\s*]*(?:data|privacy|gdpr|data (?:privacy|processing|retention|protection)) consent[\s*:]*", str(label or "")):
         return "APPLICATION_PRIVACY_CONSENT"
+    # A RELATIVE AT THE COMPANY IS ASKED IN THE FIRST SENTENCE. The definition
+    # under it ("Personal Relationship refers to any ... sexual relationship")
+    # made it a sensitive fact and stopped the job (Metrolinx, 2026-12-25).
+    asked, mark, _ = str(label or "").partition("?")
+    if mark and intent in {"SENSITIVE_MANUAL", "VOLUNTARY_DEMOGRAPHICS"} and re.search(
+        r"(?i)\b(?:family members?|relatives?|personal relationship|related to)\b.{0,80}\b(?:employees?|employed|staff|works? (?:for|at))\b",
+        asked,
+    ) and not re.search(r"(?i)government|politic|public official", asked):
+        return "UNKNOWN"
     # A RATE'S TYPE IS ITS PERIOD. "Rate type (hourly / daily / monthly)" went
     # to the model, which sent a monthly 16800 as "Daily" (Jit, 2026-12-19).
     if intent == "UNKNOWN" and re.match(r"(?i)[\s*]*(?:rate|salary|pay|compensation|remuneration) (?:type|period|basis|frequency)\b", str(label or "")):
@@ -124,6 +133,24 @@ def classify_intent(
         rows = [normalize_text(str(o)) for o in options]
         if any(r.startswith("skill") and "intermediate" in r for r in rows) and any("certif" in r for r in rows):
             return "SKILL_ROW_LEVEL"
+    own_words = normalize_text(str(label or ""))
+    # THE PRODUCT ASKED ABOUT IS NOT WHERE THE JOB WAS SEEN. "Which
+    # observability platform(s) have you used extensively?" was sent
+    # "LinkedIn" (Rent The Runway, 2026-12-23).
+    if intent == "REFERRAL_SOURCE" and re.search(
+            r"\b(?:have you (?:used|worked|managed|administered|operated)|experienced? (?:with|in)|do you use|proficient)\b", own_words) \
+            and not re.search(r"\b(?:hear|heard|find|found|learn|job board|vacancy|position|posting|advert\w*|apply|applied)\b", own_words):
+        return "UNKNOWN"
+    # A PAST JOB'S DATE IS NOT WHEN HE CAN START. "Previous Yale employment
+    # start date" was sent as today (2026-12-25).
+    if intent in {"START_AVAILABILITY", "NOTICE_PERIOD"} and re.search(
+            r"\b(?:previous|prior|former|past|last)\b.{0,60}\b(?:employment|job|position|assignment|service)\b", own_words) \
+            and not re.search(r"\b(?:you|available|availability|earliest)\b", own_words):
+        return "UNKNOWN"
+    # "What date are you available?" took the last job's start date from the
+    # row beside it (Dolce&Gabbana, 2026-12-22).
+    if intent == "UNKNOWN" and re.match(r"(?:what|which) dates? (?:are|would|will) you (?:be )?available\b", own_words):
+        return "START_AVAILABILITY"
     # "WHERE ARE YOU LOCATED AND ARE YOU AVAILABLE TO WORK FROM OUR OFFICE 5
     # DAYS A WEEK?" asks two things; a free-text box got only "Istanbul"
     # (Dyflexis, 2026-11-20). The model answers both in a sentence.
@@ -191,6 +218,13 @@ def classify_intent(
             head_intent = _classify_intent(head, context, kind=kind, options=options)
         if head_intent in _LEGAL_FAMILY and head_intent != intent:
             intent = head_intent
+    # "Desired Salary Type" [Hourly, Yearly] asks the period, not a figure;
+    # it cost two model timeouts (Paylocity, 2026-12-25).
+    if intent == "SALARY_EXPECTATION" and options and re.fullmatch(
+        r"(?:desired |expected |preferred )?(?:salary|pay|compensation|wage|rate) (?:type|period|basis)(?: required)?",
+        normalize_text(str(label or "")).strip(" *:()"),
+    ) and any(normalize_text(str(o)) in {"yearly", "annual", "annually", "year", "per year"} for o in options):
+        intent = "SALARY_FREQUENCY"
     # THE FIRST SENTENCE ASKS, THE LAST ONE INVITES. Saab: "Please provide us
     # with your desired gross annual salary. ... You may also include any
     # additional comments" was ADDITIONAL_INFORMATION and 2900 was typed.
@@ -312,7 +346,8 @@ def _consent_intent(text: str) -> str:
         return "MARKETING_CONSENT"
     # Cpl: "I would like to receive other relevant Cpl communications in
     # future." (required Yes/No) -- a model said Yes.
-    if re.search(r"\b(?:like|wish|want|agree|consent)\s+to\s+receive\b.{0,60}\b(?:communications?|messages?|updates|news|information|emails?)\b", text) and not re.search(r"\b(?:application|status|interview)\b", text):
+    # ("... agree to receiving text and email communications": Workday)
+    if re.search(r"\b(?:like|wish|want|agree|consent)\s+to\s+receiv(?:e|ing)\b.{0,60}\b(?:communications?|messages?|updates|news|information|emails?)\b", text) and not re.search(r"\b(?:application|status|interview)\b", text):
         return "MARKETING_CONSENT"
     if _contains_any(text, (
         "marketing", "newsletter", "promotional", "promotions", "commercial email",
@@ -341,7 +376,7 @@ def _consent_intent(text: str) -> str:
         # Recruiting?" went Yes from a saved answer (2026-11-13). A messaging
         # opt-in is optional unless the form makes the box required.
         "whatsapp messages", "messages via whatsapp", "via whatsapp", "by whatsapp", "on whatsapp",
-        "sms or whatsapp", "whatsapp or sms", "sms messages", "text messages", "via sms", "by sms",
+        "text me updates", "text me about", "sms or whatsapp", "whatsapp or sms", "sms messages", "text messages", "via sms", "by sms",
         # 2026-11-15/16 runs, all sent Yes by a model: Capgemini "contacted via
         # WhatsApp", Qoria/Trane "text message updates" / "communication via
         # text", Oracle "Use SMS for communication", In The Pocket "stay
@@ -598,6 +633,11 @@ def _classify_intent(
     # as unknown, a model picked TRY for a role in Dortmund. The rows decide.
     if options and _currency_code_list(options):
         return "SALARY_CURRENCY"
+    # The second half of "How did you hear?": CACI's "Which job board?" was left
+    # to a model, which answered "Indeed" for a LinkedIn job.
+    if re.match(r"^\W*(?:(?:if so |please )?(?:which|what|name(?: of)?(?: the)?|specify(?: the)?)) (?:online |other )?"
+                r"(?:job ?(?:board|site|portal|website)|social (?:media|network))\b", own):
+        return "REFERRAL_SOURCE"
     # Oracle's work preferences name it in two words: "Travel Domestically",
     # "International Travel Frequency" (Yes/No and 25%..100%).
     if options and re.search(r"(^|\s)travel(ling|ing)?(\s|$)", own) and len(own.split()) <= 5:
@@ -934,9 +974,10 @@ def _classify_intent(
     if len(own.split()) <= 24 and re.search(r"\b(select|which|what|name|enter|choose)\b", own):
         # FIMBank: "what is your major competency ..." is not a subject.
         if re.search(r"\b(faculty|field of study|area of study|study area|academic field|discipline)\b"
-                     r"|\byour major\b(?!\s+(?!field|subject|area|or\b)\w)", own):
+                     r"|\byour major\b(?!\s+(?!field|subject|area|or\b|in\b|at\b|during\b)\w)", own):
             return "EDUCATION_DISCIPLINE"
-        if re.search(r"\b(university|college)\b", own) and not re.search(
+        # Ciena: "What school are you graduating from and or attending?"
+        if re.search(r"\b(university|college)\b|\bschool\b.{0,30}\b(?:graduat\w+ from|attend\w*)\b", own) and not re.search(
             r"\b(year|date|when|degree|gpa|grade|faculty|major|country|city|rank)\b", own
         ) and not re.search(
             # Revolut: "Have you participated in any Academic Olympiads ...
@@ -1333,7 +1374,7 @@ def _classify_intent(
         return "EMPLOYEE_REFERRAL_DETAIL"
 
     if _contains_any(text, (
-        "how did you hear", "where did you hear", "source of application",
+        "how were you referred", "how did you hear", "where did you hear", "source of application",
         "how did you find this job", "how did you find out about this job",
         "how did you find out about this vacancy",
         "how did you find out about this position",
@@ -1443,6 +1484,10 @@ def _classify_intent(
     if not yes_no and _contains_any(text, ("phone country", "country code", "dial code", "calling code", "phone code")):
         return "PHONE_COUNTRY_CODE"
 
+    # "How much notice do you need to provide your current employer?" asks for
+    # the notice, not the employer's name (Teleflex, 2026-12-25).
+    if re.search(r"\bnotice\b.{0,60}\b(?:current|present) (?:employer|company)\b", text):
+        return "NOTICE_PERIOD"
     if _contains_any(text, ("current company", "current employer", "present employer", "employer name")):
         return "CURRENT_COMPANY"
 
@@ -1642,7 +1687,7 @@ def dependency_hint(label: str, context: str = "") -> dict[str, str]:
     # information" follows "Are you requesting an accommodation?" and exists
     # only for its Yes. Greenhouse's box got the closing paragraph under a No.
     if re.match(
-        r"\W*if\s+you\s+(?:are|were|have|had|do|did|require|need|answered\s+yes|selected\s+yes|chose\s+yes)\b",
+        r"\W*if\s+you\s+(?:are|were|have|had|do|did|require|need|(?:answered|responded|replied|said|indicated|selected|chose|checked)\W+yes)\b",
         _text(label),
     ):
         return {"condition": "PARENT_YES", "effect": "FOLLOWUP_REQUIRED"}
@@ -1779,7 +1824,12 @@ def _currency_code_list(options) -> bool:
             or _CURRENCY_NAME_RX.search(row)
         )
     )
-    return hits >= 4 and hits >= 0.6 * len(rows)
+    # DOD, CIA, DIA, NSA are three capitals too: CACI's "which agency sponsored
+    # the clearance?" was answered "USD" (2026-12-25). A currency list holds
+    # at least two currencies anybody knows.
+    known = sum(1 for row in rows if _CURRENCY_NAME_RX.search(row) or any(
+        code in _ISO_CURRENCIES for code in _re.findall(r"(?<![A-Za-z])[A-Z]{3}(?![a-z])", row)))
+    return hits >= 4 and hits >= 0.6 * len(rows) and known >= 2
 
 
 _CURRENCY_NAME_RX = re.compile(

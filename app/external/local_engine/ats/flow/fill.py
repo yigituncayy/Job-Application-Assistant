@@ -86,13 +86,23 @@ def execute(run: Any) -> PhaseResult:
     # and pressed "Save and continue" three times. It is closed first.
     from .action import _close_notice_modal
 
-    if _close_notice_modal(adapter):
+    if _close_notice_modal(adapter) or adapter.form.accept_ticked_privacy_dialog():
+        run.fields_before = None
+    if adapter.form.fix_parsed_education_card() + adapter.form.fill_weekly_hours():
         run.fields_before = None
     _fill_t0 = time.perf_counter()
     filled = adapter.form.fill_visible_form(initial_fields=run.fields_before)
+    # The CV parser redraws the form and empties the week written above
+    # (Dayforce, 2026-12-25); only blank days are written again.
+    filled += adapter.form.fill_weekly_hours() + adapter.form.fix_parsed_education_card()
     fill_ms = int((time.perf_counter()-_fill_t0)*1000)
     if fill_ms >= 250 or run.starter_clicked:
         print(f"[PERF] ordered field fill: {fill_ms}ms filled={filled}")
+    from .action import _decline_login_offer
+
+    if _decline_login_offer(adapter.page):
+        adapter.mark_progress()
+        return restart("giriş önerisi kapatıldı; formun kalanı okunacak")
     # A truthful answer can close the form ("You have to meet these
     # requirements to be able to apply"); stop here instead of fighting the
     # disabled controls it leaves behind.
@@ -149,8 +159,12 @@ def _history_may_advance(adapter: Any) -> bool:
     same number of controls gets two advances; then the form is filled.
     """
     try:
-        controls = int(adapter.page.evaluate(
-            "() => document.querySelectorAll('input:not([type=hidden]),select,textarea').length") or 0)
+        # A CARD FEWER TO FIX IS PROGRESS. Oracle refused three cards; after
+        # two were repaired the page had the same controls again and the
+        # school's card was never opened (KIK, 2026-12-25).
+        controls = tuple(adapter.page.evaluate(
+            "() => [document.querySelectorAll('input:not([type=hidden]),select,textarea').length,"
+            " document.querySelectorAll('[data-profile-item-invalid=\"true\"]').length]") or (0, 0))
     except Exception:  # noqa: BLE001
         return True
     key = (str(adapter.page.url or "").split("#")[0], controls)
@@ -186,9 +200,43 @@ def _skip_non_english_form(adapter: Any) -> None:
         if demanded:
             obs.event("job.language_required", language=demanded, url=str(adapter.page.url or "")[:200])
             raise SkipCurrentJob(f"İlan konuşmadığı bir dili şart koşuyor ({demanded}); atlandı")
+    if language and _open_english_version(adapter):
+        return _skip_non_english_form(adapter)
     if language:
         obs.event("job.language_skipped", language=language, url=str(adapter.page.url or "")[:200])
         raise SkipCurrentJob(f"Form dili İngilizce değil ({language}); yerel alım, atlandı")
+
+
+def _open_english_version(adapter: Any) -> bool:
+    """The advert's own English page, when the site publishes one.
+
+    LinkedIn linked the German address of an advert whose head names an
+    English alternate (Telekom, 2026-12-25). Once per job, same site only,
+    and never while a form is being filled; the page is judged again there.
+    """
+    if getattr(adapter, "_english_version_tried", False):
+        return False
+    adapter._english_version_tried = True
+    try:
+        link = str(adapter.page.evaluate("""() => {
+            if (document.querySelector('input[type=file], input[type=email], input[type=password]')) return '';
+            const a = [...document.querySelectorAll('link[rel~="alternate"][hreflang]')]
+                .find(l => /^en\\b/i.test(l.hreflang));
+            if (!a) return '';
+            const to = new URL(a.href, location.href);
+            return to.host === location.host && to.pathname !== location.pathname && to.pathname.length > 4
+                ? to.href : '';
+        }""") or "")
+        if not link:
+            return False
+        adapter.page.goto(link, wait_until="domcontentloaded", timeout=30_000)
+        adapter.page.wait_for_timeout(1_500)
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "fill.english_version")
+        return False
+    print("      -> ilanın İngilizce sayfası açıldı")
+    obs.event("job.english_version_opened", url=link[:200])
+    return True
 
 
 def _job_page_or_form(adapter: Any) -> bool:

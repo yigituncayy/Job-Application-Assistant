@@ -67,7 +67,12 @@ def main() -> None:
     parser.add_argument("--endpoint", default="http://127.0.0.1:9331")
     parser.add_argument("--tab", type=int, default=None,
                         help="Index among matching tabs when the URL is open twice.")
+    parser.add_argument("--headless", action="store_true",
+                        help="host is a full URL: open it in a hidden browser of its own (no tab of yours is"
+                             " touched, several can run at once). Never submits: --run is refused.")
     args = parser.parse_args()
+    if args.headless and (args.run or not args.host.startswith("http")):
+        parser.error("--headless needs a full URL and cannot be combined with --run")
     obs.setup("external")
     config = _deep_merge(
         settings.load(ROOT / "config.json"),
@@ -76,15 +81,25 @@ def main() -> None:
     folder = ROOT / "data" / "live_health" / datetime.now().strftime("%Y%m%d_%H%M%S")
     folder.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
-        browser = pw.chromium.connect_over_cdp(args.endpoint, timeout=10000)
-        context = browser.contexts[0]
+        if args.headless:
+            browser = pw.chromium.launch(headless=True)
+            context = browser.new_context(viewport={"width": 1400, "height": 1000}, locale="en-US")
+        else:
+            browser = pw.chromium.connect_over_cdp(args.endpoint, timeout=10000)
+            context = browser.contexts[0]
         # The engine's own guard: a chooser no upload asked for is closed
         # before Windows draws it (an unwrapped click left "Open" up).
         from app.browser import _guard_file_chooser
         context.on("page", _guard_file_chooser)
         for open_page in context.pages:
             _guard_file_chooser(open_page)
-        pages = [page for page in context.pages if args.host in page.url]
+        if args.headless:
+            fresh = context.new_page()
+            fresh.goto(args.host, wait_until="domcontentloaded", timeout=45000)
+            fresh.wait_for_timeout(5000)
+            pages = [fresh]
+        else:
+            pages = [page for page in context.pages if args.host in page.url]
         if args.tab is not None and 0 <= args.tab < len(pages):
             pages = [pages[args.tab]]
         if len(pages) != 1:
@@ -131,7 +146,7 @@ def main() -> None:
             capture("initial")
             app_config, profile = processor._build_runtime()
             job = JobContext(
-                job_id="live_health_" + args.host,
+                job_id="live_health_" + (args.host.split("/")[2] if args.headless else args.host),
                 title=args.title or page.title(), company=args.company,
                 location=args.location, external_url=page.url,
             )

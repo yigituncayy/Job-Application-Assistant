@@ -64,8 +64,11 @@ _MIXED_SURFACE_JS = (
       const app = controls.filter(el => String(el.type || '').toLowerCase() !== 'password');
       // Accents are not meaning: "Résumé" is a resume field.
       const plain = v => String(v || '').normalize('NFKD').replace(/[̀-ͯ]/g, '');
-      const strong = /(resume|curriculum|\bcv\b|cover.?(?:letter|note)|motivation|address|city|country|postal|zip|salary|compensation|source|how did you|experience|education|degree|university|school|sponsor|work authorization|work authorisation)/i;
-      const primary = /(resume|curriculum|\bcv\b|cover.?(?:letter|note)|motivation|salary|compensation|source|how did you|experience|education|degree|university|school|sponsor|work authorization|work authorisation)/i;
+      // Nobody registers an account with a portfolio link and a veteran status:
+      // metacareers.com offers an optional password under the whole application
+      // and hides its file input, so 13 jobs were read as a login page.
+      const strong = /(linkedin|github|portfolio|veteran|resume|curriculum|\bcv\b|cover.?(?:letter|note)|motivation|address|city|country|postal|zip|salary|compensation|source|how did you|experience|education|degree|university|school|sponsor|work authorization|work authorisation)/i;
+      const primary = /(linkedin|github|portfolio|veteran|resume|curriculum|\bcv\b|cover.?(?:letter|note)|motivation|salary|compensation|source|how did you|experience|education|degree|university|school|sponsor|work authorization|work authorisation)/i;
       let markers = 0, primaries = 0, files = 0;
       for (const el of app) {
         const semantic = plain(E.semantic(el));

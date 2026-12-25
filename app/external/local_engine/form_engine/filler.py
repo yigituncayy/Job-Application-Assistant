@@ -41,6 +41,10 @@ class FormFillMixin(FormEngineConstants):
         """
         if len(pending) < 2:
             return pending
+        # Uploads stay first; they also have no place when hidden.
+        lead = next((i for i, f in enumerate(pending) if f.kind != "file"), 0)
+        if lead:
+            return [*pending[:lead], *FormFillMixin._country_before_its_region(pending[lead:])]
         first = pending[0]
         if not re.search(r"(?i)\b(province|state|region|county|prefecture)\b", str(first.label or "")):
             return pending
@@ -49,7 +53,9 @@ class FormFillMixin(FormEngineConstants):
             if (
                 re.search(r"(?i)\bcountry\b", label)
                 and not re.search(r"(?i)(citizen|nationality|phone|dial|code|birth)", label)
-                and abs(float(other.top or 0) - float(first.top or 0)) < 600
+                # A region list still hidden has no place on the page (0) and
+                # came first; it opens once the country is chosen (STERIS).
+                and (not float(first.top or 0) or abs(float(other.top or 0) - float(first.top or 0)) < 600)
             ):
                 return [other, *pending[:index], *pending[index + 1:]]
         return pending
@@ -70,6 +76,13 @@ class FormFillMixin(FormEngineConstants):
         ignored_optional: set[str] = set()
 
         filled, initial_fields = prepare_fill_pass(self, initial_fields)
+        # A saved draft can hold one phone box right and its twin refused; the
+        # pair is one operation, so the loop would never return to the twin.
+        if any(f.error and f.kind in {"tel", "text"} and f.value and self._operation_key(f) == "phone:number"
+               for f in initial_fields or []):
+            number = str(dict((getattr(self, "profile_data", None) or {}).get("personal") or {}).get("phone") or "")
+            if number:
+                self._reshape_sibling_phones("", number)
 
         phone_prepass_done: set[str] = set()
         phone_dial_attempts: dict[str, int] = {}
@@ -87,6 +100,16 @@ class FormFillMixin(FormEngineConstants):
         finally:
             self._close_discovered_list()
             clock.finish()
+
+    def _guard_owes(self, field: DetectedField) -> bool:
+        """The answer guard took this answer back and nobody has written it since.
+
+        A list holding the WRONG row reads as answered, so it was never picked
+        up again: Lincoln was sent with another university (2026-12-25).
+        """
+        key = self._operation_key(field)
+        kind, _answer = self._guard_dropped_answers.get(key, ("", ""))
+        return bool(kind) and kind == str(field.kind or "").casefold() and key not in self._completed_operations
 
     def _charge_field_turn(self) -> None:
         """Add the turn that just ended to the field it handled."""
@@ -167,6 +190,75 @@ class FormFillMixin(FormEngineConstants):
             except Exception:  # noqa: BLE001 - a foreign job object
                 pass
 
+    #: Facts that are typed as they stand. A city or a country may need a row
+    #: picked from a list, so they stay with the ordinary path.
+    _PLAIN_FACTS = frozenset({"first_name", "last_name", "full_name", "email", "linkedin_url", "postal_code", "street_address"})
+
+    def _is_plain_fact(self, field: DetectedField) -> bool:
+        semantic = self._semantic_profile_kind(field)
+        if semantic not in self._PLAIN_FACTS or field.options or str(field.value or "").strip():
+            return False
+        if semantic == "street_address" and not self._suggestions_known_silent(field):
+            return False
+        return field.kind in {"text", "email", "url"} or (
+            field.kind == "combobox" and semantic in {"postal_code", "street_address"})
+
+    def _type_plain_facts(self, pending, fields, ignored_optional, successful_answers) -> int:
+        """Type the run of profile facts at the cursor in one go.
+
+        A name was followed by a full page read, a sweep and a settle of its
+        own, 2-5 s a box (user, 2026-12-25). The answer still comes from
+        ``choose_answer``; the boxes are read back once, together, and one
+        that does not hold its value is left to the ordinary path.
+        """
+        run = []
+        for field in pending:
+            if not field.required and self._semantic_profile_kind(field) == "middle_name":
+                continue
+            if self._operation_attempts.get(self._operation_key(field), 0) or not self._is_plain_fact(field) \
+                    or self._operation_key(field) in self._completed_operations:
+                break
+            run.append(field)
+        typed = []
+        for field in run:
+            self._check_cancelled()
+            # One try here; whatever comes of it, the next turn is the ordinary one.
+            self._operation_attempts[self._operation_key(field)] = 1
+            decision = choose_answer(self, field, fields, ignored_optional)
+            if decision is None or decision.from_ai or not str(decision.answer or "").strip():
+                break
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            try:
+                if not self._write_target_identity_ok(target, field):
+                    break
+                answer = self._fit_to_max_length(field, str(decision.answer))
+                target.fill(answer, timeout=2_000)
+            except Exception as exc:  # noqa: BLE001 - the ordinary path writes it
+                obs.swallowed(exc, "type_plain_facts")
+                break
+            typed.append((replace(decision, answer=answer), target))
+        if not typed:
+            return 0
+        try:
+            typed[-1][1].evaluate("node => node.blur()")
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "type_plain_facts.blur")
+        self.page.wait_for_timeout(80)
+        held = 0
+        for decision, target in typed:
+            try:
+                shown = str(target.input_value(timeout=1_000) or "")
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "type_plain_facts.read")
+                continue
+            if shown.strip() != str(decision.answer).strip():
+                continue
+            record_answer(self, decision)
+            successful_answers[decision.field.fingerprint] = str(decision.answer)
+            self._record_successful_operation(decision.field, str(decision.answer), defer_guard=True)
+            held += 1
+        return held
+
     def _fill_visible_loop(
         self, max_fields, clock, filled, first_snapshot, ignored_optional,
         phone_prepass_done, phone_dial_attempts, successful_answers,
@@ -176,7 +268,7 @@ class FormFillMixin(FormEngineConstants):
             clock.next_turn()
             self._charge_field_turn()
             self._check_cancelled()
-            if iteration == 0 and first_snapshot is not None:
+            if first_snapshot is not None:
                 fields = first_snapshot
                 first_snapshot = None
             else:
@@ -223,7 +315,7 @@ class FormFillMixin(FormEngineConstants):
                 field
                 for field in fields
                 if (
-                    self._needs_processing(field)
+                    (self._needs_processing(field) or self._guard_owes(field))
                     and field.fingerprint not in ignored_optional
                     and self._operation_key(field) not in self._deferred_operations
                 )
@@ -375,6 +467,11 @@ class FormFillMixin(FormEngineConstants):
                     obs.swallowed(_obs_exc, "fill_visible_form.frame_documents")
                 return filled
 
+            facts = self._type_plain_facts(pending, fields, ignored_optional, successful_answers)
+            if facts:
+                filled += facts
+                continue
+
             field = pending[0]
             field = self._agent_prepare_field(field)
             clock.bind(field)
@@ -422,6 +519,7 @@ class FormFillMixin(FormEngineConstants):
                 except Exception as _obs_exc:  # noqa: BLE001
                     obs.swallowed(_obs_exc, "fill_visible_form.inactive_required")
             if dep_state == "inactive":
+                self._empty_stale_text(field)
                 ignored_optional.add(field.fingerprint)
                 self._deferred_operations.add(self._operation_key(field))
                 print(
@@ -512,6 +610,7 @@ class FormFillMixin(FormEngineConstants):
                 # again (BFL UltiPro "Suffix" select blocked Next twice, 2026-12-21).
                 self._mark_deliberate_blank(field)
                 print(f"      [ORDERED] optional identity left blank: {field.label}")
+                first_snapshot = fields  # nothing was written: the page is as it was read
                 continue
             # The second and third address lines hold no profile fact: Oracle's
             # optional Address Line 2 and 3 both received "Kadikoy, 34000"
@@ -529,6 +628,7 @@ class FormFillMixin(FormEngineConstants):
                 ignored_optional.add(field.fingerprint)
                 self._deferred_operations.add(self._operation_key(field))
                 print(f"      [ORDERED] optional address line left blank: {field.label}")
+                first_snapshot = fields
                 continue
 
             # SYSTEM-WIDE LOOP GUARD.  If this logical operation was already
@@ -555,11 +655,23 @@ class FormFillMixin(FormEngineConstants):
                 self._phone_country_ready = False
                 print("      [ORDERED] telefon ön eki silinmiş; yeniden seçilecek")
 
+            # THREE BOXES CALLED "PHONE NUMBER". CACI (Eightfold) draws device
+            # type, country code and number under one label; the type list
+            # (2 rows) was searched for +90 for 50 s a pass and the job was
+            # dropped as a loop (x3, 2026-12-25). Its rows say what it is.
+            if (
+                field.kind == "combobox" and not field.options and not str(field.value or "").strip()
+                and normalize_text(field.label).strip(" *:") in {"phone", "phone number", "telephone", "mobile number"}
+                and self._is_phone_dial_field_runtime(field)
+            ):
+                rows = list(self._discover_live_options(field) or [])
+                if self._looks_like_phone_type_options(rows):
+                    field = replace(field, options=rows)
             # Composite phone widgets often expose a hidden 200-country select
             # labelled simply "Phone Number".  Resolve that structural dial
             # control locally; it is not a semantic question and must never burn
             # FAST/HEAVY AI calls.
-            if self._is_phone_dial_field_runtime(field):
+            if self._is_phone_dial_field_runtime(field) and not self._looks_like_phone_type_options(field.options):
                 phone_dial_attempts[field.fingerprint] = phone_dial_attempts.get(field.fingerprint, 0) + 1
                 dial_choice = self._home_dial_option(field.options)
                 # A LIST WITHOUT +90 CANNOT BE ANSWERED WITH IT. ICT Solutions'
@@ -657,6 +769,7 @@ class FormFillMixin(FormEngineConstants):
             phone_hint = normalize_text(str(field.label or ""))
             if (
                 field.fingerprint not in phone_prepass_done
+                and not self._OTHER_OWNER_RX.search(phone_hint)
                 and (
                     field.kind == "tel"
                     or any(token in phone_hint for token in (
@@ -719,7 +832,8 @@ class FormFillMixin(FormEngineConstants):
                         successful_answers[field.fingerprint] = standing
                         self._completed_operations[self._operation_key(field)] = standing
                 # Our own words, over the box's written limit: refused, not done.
-                if already_ok and field.kind in {"text", "textarea"} and str(field.error or "").strip():
+                if already_ok and field.kind in {"text", "textarea"} and (
+                        str(field.error or "").strip() or self._refused_as_too_long(field)):
                     held = str((live_state or {}).get("value") or field.value or "")
                     written = self._written_length_limit(field)
                     if written and len(held) > written:
@@ -843,8 +957,9 @@ class FormFillMixin(FormEngineConstants):
                     1 for item in fields
                     if normalize_text(str(item.label or ""))[:120] == same_key[0] and item.kind == field.kind
                 )
-            if not identity:
-                limit = max(limit, rows_at_start[row_key] + 2)
+            # Address, three jobs and a school each ask "Province / State" on
+            # Paylocity: the third one was refused and written a pass later.
+            limit = max(limit, rows_at_start[row_key] + (0 if identity else 2))
             self._same_label_rows = rows_at_start[row_key]
             if count >= limit and field.kind not in {"radio", "checkbox", "checkbox_group", "file"}:
                 ignored_optional.add(field.fingerprint)

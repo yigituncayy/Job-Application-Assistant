@@ -62,6 +62,17 @@ def is_account_wall(census: dict[str, Any], url: str, mixed_surface: bool) -> bo
     account_words = bool(census.get("account_words"))
     if passwords > 0 and account_words:
         return True
+    # A STEP WITH NO QUESTION AND ONE WAY FORWARD ASKS FOR NO SIGN-IN. Avature's
+    # wizard keeps /Register in the address on "Personal information", which can
+    # be empty but for its Continue; the header's Login made it a wall (Kyndryl).
+    if (
+        passwords == 0
+        and int(census.get("field_count") or 0) == 0
+        and int(census.get("file_count") or 0) == 0
+        and int(census.get("sso_actions") or 0) == 0
+        and int(census.get("transition_actions") or 0) == 1
+    ):
+        return False
     if census.get("auth_only"):
         return True
     auth_address = bool(_AUTH_URL_RX.search(str(url or "")) or _AUTH_HOST_RX.search(str(url or "")))

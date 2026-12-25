@@ -644,7 +644,7 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         base_url="https://api-inference.modelscope.ai/v1",
         # 2026-12-02: all 5/5 -- Qwen3.8-27B 3.2 s, 3.5-27B 4.3 s, 397B 4.6 s.
         model="Qwen/Qwen3.8-27B",
-        fallback_models=("Qwen/Qwen3.5-27B", "Qwen/Qwen3.5-397B-A17B"),
+        fallback_models=("Qwen/Qwen3.5-397B-A17B",),
         max_completion_tokens=900,
         supports_reasoning=True,
         reasoning_effort="none",
@@ -660,7 +660,8 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # 2026-12-02: DeepSeek and GLM now have a provider on the intl host.
         # All 5/5 at ~2.7 s; Kimi, MiniMax and Step are still refused.
         model="deepseek-ai/DeepSeek-V4.1-Flash-1017",
-        fallback_models=("zai-org/GLM-5.2", "Qwen/Qwen3.5-122B-A10B", "Qwen/Qwen3.5-35B-A3B"),
+        # GLM-5.2, 3.5-122B, 3.5-35B and 3.5-27B lost their provider (2026-12-25).
+        fallback_models=(),
         max_completion_tokens=900,
         supports_reasoning=True,
         reasoning_effort="none",

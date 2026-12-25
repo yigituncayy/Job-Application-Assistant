@@ -160,7 +160,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         return decision
 
     _START_WORDS_RX = re.compile(
-        r"(?i)\b(?:available to start|availability|available from|when (?:are you|can you|could you) (?:available|start)|earliest|(?:desired|preferred|possible|expected|planned) start|eintrittstermin|fr[uü]hester|verf[uü]gbar ab|disponib)")
+        r"(?i)\b(?:available to start|availability|date available|available date|available from|when (?:are you|can you|could you) (?:available|start)|earliest|(?:desired|preferred|possible|expected|planned) start|eintrittstermin|fr[uü]hester|verf[uü]gbar ab|disponib)")
 
     def _past_start_date(self, field: DetectedField) -> bool:
         """Is this prefilled availability date (or one part of it) before today?"""
@@ -210,9 +210,43 @@ class AnswerSelectionMixin(FormEngineConstants):
         except ValueError:
             return False
 
+    def _draft_misses_a_held_tool(self, field: DetectedField) -> bool:
+        """A kept draft's "which of these have you used" list with a held tool unticked.
+
+        PeopleAdmin kept "SharePoint" alone, ticked blind in an earlier run,
+        beside Active Directory and Windows Server (2026-12-25).
+        """
+        if len(field.options or []) < 3 or not re.search(
+                r"(?i)\b(?:experience|familiar|worked|proficien\w*|knowledge|skills?)\b.{0,60}\b(?:following|below|apply)\b", str(field.label or "")):
+            return False
+        tools = [normalize_text(str(t)) for t in list(dict((getattr(self, "profile_data", None) or {}).get("facts") or {}).get("letter_tools") or [])]
+        ticked = {normalize_text(v) for v in str(field.value or "").split("||")}
+        return any(
+            normalize_text(str(o)) not in ticked
+            and any(len(t) >= 3 and re.search(rf"\b{re.escape(t)}\b", normalize_text(str(o))) for t in tools)
+            for o in field.options)
+
     def _should_correct_prefilled_uncached(self, field: DetectedField) -> bool:
+        if field.answered and field.kind == "checkbox_group" and self._draft_misses_a_held_tool(field):
+            print(f"      [PREFILL] taslakta eksik işaretli araç listesi: {str(field.label or '')[:60]}")
+            return True
         if not field.answered or field.kind in {"file", "password", "checkbox_group"}:
             return False
+        # "OTHER" IS A PARSER'S SHRUG, NOT THE DEGREE. Paylocity's CV reader left
+        # "Degree Obtained: Other" over a list with a Bachelor's row, and it was
+        # accepted unread (2026-12-25). The list is opened once and asked.
+        if field.kind in {"select", "combobox"} and normalize_text(str(field.value or "")) in {"other", "others"} \
+                and self._repeat_field_role("education", field) == "degree":
+            from ..ai.option_matching import degree_option
+            try:
+                rows = [str(o) for o in (field.options or self._discover_live_options(field) or [])]
+                own = degree_option(rows, dict(self.profile_data or {}), {}) if rows else None
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "prefill.degree_other")
+                own = None
+            if own and normalize_text(str(own)) not in {"other", "others"}:
+                print(f"      [PREFILL] Degree: 'Other' yerine listedeki '{own}'")
+                return True
         # THE SUBMIT GATE REFUSES THIS VALUE, SO IT IS REWRITTEN HERE. The gate
         # (hard_gate) stopped Cpl on "Yes, I am an Irish citizen" while this
         # check called the same row answered; one reader for both.
@@ -227,6 +261,21 @@ class AnswerSelectionMixin(FormEngineConstants):
         # A START DATE THE SITE REMEMBERED CAN BE IN THE PAST. J.D. Irving's
         # Oracle profile kept "December 1 2026" from an earlier application and
         # it went out on 2026-12-21 (Month/Day/Year boxes read as answered).
+        if field.kind in {"text", "textarea"} and not field.required:
+            from .answer_selection import _NO_SUCH_HISTORY
+            if _NO_SUCH_HISTORY.search(str(field.label or "")) and not str(field.label or "").strip().endswith("?") \
+                    and not re.fullmatch(r"(?i)\W*(?:n/?a|none|not applicable|-+)\W*", str(field.value or "")):
+                return True
+        # A draft kept a sentence in rexx's number box "Degree of disability"
+        # and Send was refused for it again (2026-12-25).
+        if field.kind in {"text", "number"} and re.search(r"[^\W\d_]", str(field.value or "")) and re.search(
+            r"(?i)^\W*(?:degree|percentage|grade|level) of (?:severe )?disability\b|\bgrad der (?:schwer)?behinderung\b",
+            str(field.label or ""),
+        ):
+            return True
+        from .answer_selection import _link_without_scheme
+        if _link_without_scheme(field):
+            return True
         if self._past_start_date(field):
             print(f"      [START-DATE] önceden dolu tarih geçmişte; yeniden cevaplanıyor: {str(field.label or '')[:60]}")
             return True
@@ -262,6 +311,11 @@ class AnswerSelectionMixin(FormEngineConstants):
                     probe = field if field.options else self._agent_prepare_field(field)
                     plan = (self._agent_policy_plan(probe) or {}) if probe.options else {}
                     wanted = str(plan.get("value") or "")
+                    if intent == "EDUCATION_DISCIPLINE":
+                        from .answer_selection import major_not_listed
+                        if major_not_listed(self, probe):
+                            print(f"      [TRUTH-RECORD] önceden dolu '{field.value}' kayıtta yok: {str(field.label or '')[:70]}")
+                            return True
                     if str(plan.get("action") or "") == "select_option" and wanted and normalize_text(wanted) != shown:
                         print(f"      [TRUTH-RECORD] önceden dolu '{field.value}' kayda aykırı ({wanted}): {str(field.label or '')[:70]}")
                         return True
@@ -336,6 +390,10 @@ class AnswerSelectionMixin(FormEngineConstants):
             wanted = str(self._deterministic_profile_answer(field) or "")
             shown = str(field.value or "").strip()
             if shown and re.search(r"\d", wanted) and not re.search(r"\d", shown):
+                return True
+            # Someone else's code from an earlier draft is not his either.
+            own = re.sub(r"\W", "", wanted or str(dict((getattr(self, "profile_data", None) or {}).get("personal") or {}).get("postal_code") or "")).casefold()
+            if shown and re.search(r"\d", own) and own not in re.sub(r"\W", "", shown).casefold():
                 return True
         # AN IDENTITY FACT IN A QUESTION'S BOX IS NOT ITS ANSWER. EOS (Greenhouse):
         # "Do you require any reasonable adjustments ...? If so, please state
@@ -965,6 +1023,13 @@ class AnswerSelectionMixin(FormEngineConstants):
         if not field.required and re.search(r"(?i)\bvariants?\b", str(field.label or "")):
             return False
 
+        # REFUSED FOR ITS LENGTH OUTRANKS EVERY "ALREADY DONE" BELOW. Taleo said
+        # "Job Title exceeds the maximum length allowed (25)" at the top of the
+        # page; our own words still stood in the box, read as finished, and
+        # Save was pressed four times (Scripps, 2026-12-25).
+        if self._refused_as_too_long(field):
+            return True
+
         # A same-session receipt is only an expected value, never acceptance
         # proof. Re-check every completed operation against the exact live
         # control. This also prevents a stale extractor snapshot from refilling
@@ -998,10 +1063,25 @@ class AnswerSelectionMixin(FormEngineConstants):
                     Path(str(field.value)).name.casefold() == Path(str(previous)).name.casefold()
                 ):
                     return False
+            # THE SAME READING HAS THE SAME VERDICT. "+90 5.." under a receipt
+            # of "5..", or a list painting its row another way, was asked live
+            # again for every later answer (28 s of one form, 2026-12-25). An
+            # empty reading says nothing and is always asked.
+            shown = str(field.value or "").strip()
+            clean = bool(shown) and field.valid and not str(field.error or "").strip()
+            verdicts = self.__dict__.setdefault("_accepted_readings", {})
+            op_key = self._operation_key(field)
+            if clean and verdicts.get(op_key) == (shown, str(previous)):
+                return False
             try:
-                return not self._operation_already_accepted(field, previous)
+                accepted = self._operation_already_accepted(field, previous)
             except Exception:
                 return True
+            if accepted and clean:
+                verdicts[op_key] = (shown, str(previous))
+            else:
+                verdicts.pop(op_key, None)
+            return not accepted
 
         answered = self._field_effectively_answered(field)
         has_error = bool(str(field.error or "").strip()) or not field.valid
@@ -1385,6 +1465,11 @@ class AnswerSelectionMixin(FormEngineConstants):
         # got the postal code 34000 (2026-12-21). A list is the dial code.
         if field.kind in {"text", "tel", "number"} and not (field.options or []) and re.search(
             r"(^|\b)(area code|alan kodu)(\b|$)", label
+        ) and not re.search(
+            # "Phone Number ... Please input WITH area code": the whole number
+            # (Scripps' Taleo got "537", 2026-12-25).
+            r"\b(?:with|w|incl\w*|plus|and) (?:the |your |an )?area code\b|\b(?:phone|mobile|cell\w*|telephone) number\b.*\barea code\b"
+            r"|\balan kodu(?:yla| ile| dahil)\b", label
         ):
             return "phone_area_code"
         if field.kind == "tel" or re.search(
@@ -1503,7 +1588,10 @@ class AnswerSelectionMixin(FormEngineConstants):
             return "street_address"
         if re.search(r"(^|\b)(postal code|postcode|post code|zip code|zip)(\b|$)", label):
             return "postal_code"
-        if re.search(r"(^|\b)(city|town|concelho|municipality|municipio|município|localidade)(\b|$)", label):
+        # "Are you a current or former City of Philadelphia employee?" names an
+        # employer; it was sent "Istanbul" (2026-12-25).
+        if re.search(r"(^|\b)(city|town|concelho|municipality|municipio|município|localidade)(\b|$)", label) \
+                and not re.search(r"\b(?:city|town|municipality) of (?!residence|birth|living|current)\w+|\b(?:employee|employed|worked)\b", label):
             return "city"
         # "State" the noun, not the verb: Ryanair's "Please state your
         # gender?" was given the applicant's province, "Istanbul".
@@ -1753,7 +1841,11 @@ class AnswerSelectionMixin(FormEngineConstants):
                 or ""
             ).strip(),
             "postal_code": str(personal.get("postal_code") or "").strip(),
-            "city": city,
+            # "Your current location (city and country)" wants both (Deloitte).
+            "city": f"{city}, {applicant.country(country).english or country}" if (
+                city and country and field.kind in {"text", "textarea"} and not field.options
+                and re.search(r"\b(?:city|town) (?:and |or )?country\b", normalize_text(str(field.label or "")))
+            ) else city,
             "state": state,
             "street_address": street,
             "house_number": str(

@@ -147,6 +147,11 @@ def error(name: str, *, exc: BaseException | None = None, **fields: Any) -> None
     _emit("ERROR", name, fields, force=True)
 
 
+def _both_ends(text: str, head: int = 220, tail: int = 380) -> str:
+    """A click error names what covered the button on its LAST lines."""
+    return text if len(text) <= head + tail else f"{text[:head]} … {text[-tail:]}"
+
+
 def swallowed(exc: BaseException, where: str = "", **fields: Any) -> None:
     """Record an exception that is being deliberately ignored.
 
@@ -178,7 +183,7 @@ def swallowed(exc: BaseException, where: str = "", **fields: Any) -> None:
             "func": func,
             "where": where,
             "error_type": type(exc).__name__,
-            "error": str(exc)[:400],
+            "error": _both_ends(str(exc)),
             "occurrence": seen,
         }
         payload.update(fields)

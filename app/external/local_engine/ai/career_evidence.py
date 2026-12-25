@@ -144,6 +144,10 @@ _STORY_CUE = re.compile(
     r"something you (?:built|broke|fixed|got wrong|improved|automated)|"
     r"erzahl\w*|beschreib\w*|schilder\w*|beispiel|vertel\w*|beschrijf\w*|voorbeeld|decri\w*|exemple|"
     r"describe(?! you)|cuent\w*|describa\w*|describir|ejemplo|racconta\w*|descriv\w*|esempio|opowiedz|opisz|przyklad|anlat\w*|ornek\w*|"
+    # "Describe your single most impressive accomplishment" had no cue, so the
+    # model saw no story and invented one (2026-12-25).
+    r"accomplishments?|achievements?|proudest|proud of|describe your (?:\w+ ){0,3}(?:project|problem|challenge|failure|mistake|incident|migration)|"
+    r"what (?:is|was|s) (?:the|your) (?:\w+ ){0,3}(?:project|problem|challenge|failure|mistake|incident)|"
     r"berata|kerro|kuvaile|esimerk\w*)\b"
 )
 

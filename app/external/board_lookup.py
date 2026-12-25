@@ -202,7 +202,7 @@ def names_board_job(url: str) -> bool:
         r"//[^/]*(?:greenhouse\.io|ashbyhq\.com|smartrecruiters\.com|linkedin\.com|indeed\.com)/", str(url), re.I)
 
 
-def direct_form(url: str, company: str, title: str) -> str:
+def direct_form(url: str, company: str, title: str, handles: Iterable[str] = ()) -> str:
     """The board's own form for an employer page that names the job by id.
 
     ``?gh_jid=`` / ``?ashby_jid=`` pages embed a Greenhouse or Ashby form; when
@@ -214,7 +214,9 @@ def direct_form(url: str, company: str, title: str) -> str:
     match = _BOARD_ID.search(str(url))
     system, job_id = (match.group(1) or "gh").casefold(), match.group(2) or match.group(3)
     host = re.sub(r"^https?://", "", str(url)).split("/")[0].split(":")[0].split(".")
-    slugs = list(dict.fromkeys([*company_slugs(company), *([host[-2].casefold()] if len(host) >= 2 else [])]))
+    slugs = list(dict.fromkeys([*company_slugs(company), *([host[-2].casefold()] if len(host) >= 2 else []),
+                                *[name for h in list(handles)[:4] if re.fullmatch(r"[\w-]{3,40}", str(h))
+                                  for name in (str(h).casefold(), str(h).casefold().replace("-", ""))]]))
     for slug in slugs:
         if system == "gh":
             job = _json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{job_id}")

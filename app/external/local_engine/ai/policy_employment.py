@@ -27,6 +27,15 @@ def resolve(
     residence, citizenship,
 ):
     if intent == "OTHER_PARTY_CONTACT":
+        # "LIST THREE REFERENCES (name, email, phone)" in one writing box: no name
+        # is on record and none is invented, but the stop left the rest of the
+        # form empty (JazzHR, 2026-12-25). The usual true sentence answers it.
+        if required and kind == "textarea" and re.search(r"\breferences\b", normalize_text(question)):
+            return {
+                "status": "planned", "intent": intent, "action": "fill_text",
+                "value": "References available on request.", "confidence": 0.97, "grounding_keys": [],
+                "short_reason": "no referee on record; none invented",
+            }
         # An employer's / referee's phone, email or site is not in the record;
         # the applicant's own details are never a stand-in. Optional -> blank,
         # required -> a human.
@@ -210,6 +219,15 @@ def resolve(
         key = "current_company" if intent == "CURRENT_COMPANY" else "current_position_title"
         aliases = ("current_company", "current_employer") if intent == "CURRENT_COMPANY" else ("current_position_title", "current_job_title")
         value = _fact(facts, applicant, *aliases)
+        # "LAST or Current Employer" has an answer for somebody between jobs: the
+        # last one (atsOnDemand got "Not currently employed", 2026-12-25).
+        if employed is False and not options and re.search(
+                r"\b(?:last|latest|previous|prior|former|most recent)\b", normalize_text(question)):
+            past = next((w for w in list((applicant or {}).get("work_experience") or []) if isinstance(w, dict)), None)
+            held = str((past or {}).get("company" if intent == "CURRENT_COMPANY" else "job_title") or "").strip()
+            if held:
+                return {"status":"planned","intent":intent,"action":"fill_text","value":held,"confidence":0.98,
+                        "grounding_keys":["work_experience"],"short_reason":"last job on record"}
         if employed is False:
             # The profile explicitly has no is_current work record. Never reuse
             # the most recent former employer/title as a CURRENT fact. Required
@@ -248,6 +266,10 @@ def resolve(
                 return None
             return {"status":"planned","intent":intent,"action":"select_option","value":choice,
                     "confidence":0.95,"grounding_keys":["reason_for_leaving"],"short_reason":"applicant's stated reason"}
+        # "A career in Europe" was sent to an employer in Texas (2026-12-22).
+        place = str(job.get("location") or "") if isinstance(job, dict) else ""
+        if re.search(r"(?i),\s*[A-Z]{2}\b(?!\w)|\b(?:united states|usa|canada|australia|emirates|dubai|new zealand|singapore)\b", place):
+            reason = re.sub(r"\s+(?:in|within|across) Europe\b", " abroad" if "abroad" not in reason else "", reason)
         return {"status":"planned","intent":intent,"action":"fill_text","value":reason,
                 "confidence":0.97,"grounding_keys":["reason_for_leaving"],"short_reason":"applicant's stated reason"}
 

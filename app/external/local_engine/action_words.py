@@ -219,6 +219,8 @@ APPLY_ENTRY_WORDS: tuple[str, ...] = (
     # "Continue Applying" beside a read-only "View Applications" whose Next is
     # disabled (K2/Kuok stood still on it, 2026-11-25).
     "continue applying", "resume application", "continue your application",
+    # Siemens' posting with a draft: "Complete application | Discard".
+    "complete application", "complete your application", "finish application",
     "i'm interested", "i am interested", "im interested", "interested",
     "join us", "submit your cv", "submit your resume",
     "send your cv", "send your resume", "send cv",
@@ -289,6 +291,8 @@ APPLY_STEM_WORDS: tuple[str, ...] = (
 #: starts the same loop. One live run went round it three times in ninety
 #: seconds without filling a single field.
 DECOY_ACTION_WORDS: tuple[str, ...] = (
+    # atsondemand's pane-size toggle, taken for the way into the form.
+    "make application bigger", "make application smaller",
     "use my last application", "use my previous application",
     # A chat launcher is never the form's button (HR4 "Open Intercom Messenger"
     # outscored "POST" under the CanadaOne form).
@@ -640,7 +644,7 @@ ACCOUNT_ACTION_WORDS: tuple[str, ...] = (
 #: e-mail. Sign-in only -- registering can be part of an application.
 SIGN_IN_WORDS: tuple[str, ...] = (
     "sign in", "signin", "log in", "login", "anmelden", "einloggen",
-    "se connecter", "connexion", "inloggen", "accedi", "iniciar sesion",
+    "se connecter", "connexion", "ouvrir une session", "ouvrir la session", "aanmelden", "inloggen", "accedi", "iniciar sesion",
     "iniciar sesión", "giris yap", "giriş yap", "oturum ac", "oturum aç",
     "entrar", "iniciar sessao", "iniciar sessão", "logga in", "log ind", "logg inn",
     "kirjaudu", "zaloguj",
@@ -743,6 +747,11 @@ def is_decoy(label: str) -> bool:
     # and the run looped on the applicant dashboard (2026-12-21).
     if re.fullmatch(r"(?:my|mein[e]?|mes|mis|mijn)\s+(?:applications?|details|history|profile|account|dashboard|"
                     r"bewerbung(?:en)?|profil|candidatures?|solicitudes|sollicitaties)", probe):
+        return True
+    # A HELP PAGE IS ABOUT APPLYING, it is not the application: UC San Diego's
+    # menu "Application Tutorials" was pressed four times (2026-12-25).
+    if re.fullmatch(r"(?:how to apply|(?:application|applying|applicant) (?:tutorials?|help|guide(?:lines)?|tips|faqs?|instructions?|support)|"
+                    r"applications? in progress|check my status)", probe):
         return True
     if sends_application(probe):
         return False
@@ -890,8 +899,19 @@ def non_application_regexes() -> tuple[str, ...]:
     )
 
 
+_POSTING_CARD_RX = re.compile(
+    r"^(?!\W*(?:apply|start|quick|easy)\b).*\w\W+(?:apply by|apply before|closing date|application deadline|closes(?: on)?)\b\W*"
+    r"(?:\d{1,4}\b|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b)"
+)
+
+
 def is_non_application(label: str) -> bool:
     probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold()
+    # A whole posting card ("Product Manager ... Full-time Apply by: January
+    # 20") is another job, not a way into this one: a system administrator's
+    # run opened a butcher's posting through it (Jobhound, 2026-12-25).
+    if _POSTING_CARD_RX.search(probe):
+        return True
     return any(
         re.search(r"\b" + re.escape(word) + r"\b", probe)
         for word in NON_APPLICATION_WORDS

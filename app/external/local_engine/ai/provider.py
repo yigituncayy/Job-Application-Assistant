@@ -1105,7 +1105,12 @@ class OpenAICompatibleProvider:
             raise ProviderRateLimited(
                 f"rate limited by {self.config.name}"
                 f" ({' | '.join(safe_parts) or 'HTTP 429'})",
-                retry_after_seconds=self._retry_after(headers) or body_retry,
+                # ModelScope says "insufficient balance" as a 429 with "retry in
+                # 30 s"; an empty account is not refilled in 30 seconds, and
+                # every page paid 4-5 s for the same refusal.
+                retry_after_seconds=(
+                    14400.0 if re.search(r"insufficient[ _]balance", " ".join(safe_parts), re.I)
+                    else self._retry_after(headers) or body_retry),
             )
         if status == 402 or any(marker in lowered_detail for marker in (
             "insufficient balance",

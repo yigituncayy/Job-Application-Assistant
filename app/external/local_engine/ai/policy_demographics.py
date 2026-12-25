@@ -121,7 +121,7 @@ def _polar_sentence_option(options, *, wanted: bool):
     ]
     # "I am a Veteran, but do not fall into any of the categories" affirms:
     # what stands before "but" is the claim (Booz Allen, 2026-12-25).
-    denying = [o for o in rows if _stated_polarity(re.split(r"(?i),?\s+but\b", str(o))[0]) is False]
+    denying = [o for o in rows if _stated_polarity(re.split(r"(?i),?\s+(?:but|just not)\b", str(o))[0]) is False]
     affirming = [o for o in rows if o not in denying]
     picked = affirming if wanted else denying
     return picked[0] if len(picked) == 1 and (denying and affirming) else None

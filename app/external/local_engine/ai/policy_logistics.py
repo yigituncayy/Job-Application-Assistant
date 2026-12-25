@@ -99,6 +99,10 @@ def resolve(
             return {"status": "planned", "intent": intent, "action": "check", "value": "Yes",
                     "confidence": 0.99, "grounding_keys": ["marketing_opt_in"],
                     "short_reason": "required consent box; the application cannot go without it"}
+        # A required "I acknowledge and agree to receiving ... communications"
+        # is the same box drawn as a list: a statement to accept, not an offer.
+        if required and re.match(r"(?i)\W*i (?:hereby )?(?:acknowledge|understand)\b", str(question or "")):
+            consent = True
         if options:
             choice = yes_option(options) if bool(consent) else no_option(options)
             if choice:
@@ -264,6 +268,13 @@ def resolve(
                         "value": "150" if unit_km else "100", "confidence": 0.9,
                         "grounding_keys": ["willing_to_travel"],
                         "short_reason": "willing to travel; a distance is a number"}
+        # "What percent are you willing to travel?" with no list got a paragraph
+        # and no number (ProMach, 2026-12-25): the same middle share, said.
+        if not options and re.search(r"(?i)\b(?:what|which|how (?:much|many))\b.{0,30}(?:\bpercent\w*|%)", str(question or "")):
+            if _fact(facts, applicant, "willing_to_travel") is not False:
+                return {"status": "planned", "intent": intent, "action": "fill_number", "value": "50",
+                        "confidence": 0.95, "grounding_keys": ["willing_to_travel"],
+                        "short_reason": "willing to travel; a percent is a number"}
         value = _fact(facts, applicant, "willing_to_travel")
         if value is None and options and yes_option(options) and no_option(options):
             value = True

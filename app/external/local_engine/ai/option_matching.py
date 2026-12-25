@@ -224,7 +224,9 @@ _LANGUAGE_KEY_NAMES: tuple[str, ...] = (
     "bulgarian", "romanian", "hungarian", "greek", "swedish", "norwegian",
     "danish", "finnish", "estonian", "latvian", "lithuanian", "arabic",
     "albanian", "macedonian", "maltese", "irish", "icelandic", "catalan",
-    "flemish",
+    "flemish", "luxembourgish", "letzebuergesch", "luxemburgisch", "hebrew", "hindi", "urdu", "persian", "farsi",
+    "japanese", "korean", "chinese", "mandarin", "cantonese", "vietnamese", "thai", "indonesian", "malay",
+    "georgian", "armenian", "azerbaijani", "belarusian", "bosnian", "basque", "galician", "welsh",
 )
 
 
@@ -566,6 +568,13 @@ def no_option(options: list[str]) -> str | None:
     return direct or _leading_boolean_option(options, wanted=False)
 
 
+_DECLINES_TO_ANSWER_RX = re.compile(
+    r"^(?:i )?(?:(?:choose|prefer|elect|opt|would prefer|would rather|rather) not(?: to)?"
+    r"|decline to|(?:do not|don t|don't) (?:wish|want|care) to)"
+    r" (?:respond|answer|say|state|disclose|self[- ]?identify|identify|specify|provide|share|reply)\b"
+)
+
+
 def neutral_demographic_option(options: list[str]) -> str | None:
     """The explicit non-disclosure choice, in the words the ATS actually uses.
 
@@ -577,6 +586,12 @@ def neutral_demographic_option(options: list[str]) -> str | None:
     so a REQUIRED demographic had no answer and stopped the run on a question
     that exists precisely so it can be declined.
     """
+    # The sentence's shape, not only the phrases below: "I choose not to
+    # respond" was read as a second "not", so "I am not a veteran" was no
+    # longer the only denying row and the job stopped (2026-12-25).
+    shaped = [o for o in options or [] if _DECLINES_TO_ANSWER_RX.match(normalize_text(str(o)))]
+    if len(shaped) == 1:
+        return shaped[0]
     return _match_any(options, (
         "Prefer not to say", "Prefer not to answer", "I prefer not to answer",
         "Decline to self-identify", "Decline to answer", "Choose not to disclose",
@@ -1260,6 +1275,15 @@ def _held_degree_level(facts: dict[str, Any], applicant: dict[str, Any]) -> int:
     return held
 
 
+def _another_countrys_row(option: str) -> bool:
+    """"Bachelor Degree (Poland)": a degree of a country that is not his."""
+    for part in re.findall(r"\(([^()]+)\)", str(option or "")):
+        name = normalize_text(part).strip()
+        if name in _EUROPE_COUNTRY_ALIASES and not is_home_country(part):
+            return True
+    return False
+
+
 def degree_option(
     options: Iterable[str], facts: dict[str, Any], applicant: dict[str, Any]
 ) -> str:
@@ -1270,7 +1294,8 @@ def degree_option(
     nothing at or below the held level declines instead of picking the
     smallest lie.
     """
-    values = [str(item).strip() for item in (options or []) if str(item).strip()]
+    values = [str(item).strip() for item in (options or [])
+              if str(item).strip() and not _another_countrys_row(str(item))]
     if not values:
         return ""
     held = _held_degree_level(facts, applicant)

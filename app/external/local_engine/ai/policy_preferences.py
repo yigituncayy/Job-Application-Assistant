@@ -305,6 +305,11 @@ def resolve(
             if based and not requirement and not person.names_own_place(based.group(1)) \
                     and not re.search(r"\bor\b[^?]{0,40}\b(?:relocat\w*|willing|open|move|able)\b", q):
                 enabled = False
+            # "ARE YOU CURRENTLY ABLE TO COMMUTE to our office in Sarasota?" is
+            # about today: Yes went out from another country (IPG, 2026-12-25).
+            if re.search(r"\b(?:currently|presently|already) (?:able to |can )?commut\w*\b", q) and not re.search(
+                    r"\brelocat\w*\b", q) and not person.names_own_place(q):
+                enabled = False
             if options:
                 choice = yes_option(options) if enabled else no_option(options)
                 if choice:

@@ -848,7 +848,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     ):
         return "EMPLOYEE_REFERRAL"
     if has(
-        "how did you hear", "where did you hear", "source of application",
+        "how were you referred", "how did you hear", "where did you hear", "source of application",
         "how did you find this job", "how did you find out about this job",
         "how did you find out about this vacancy",
         "how did you find out about this position",
@@ -931,6 +931,8 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     if has("preferred position", "desired position", "preferred role", "desired role", "preferred job",
            "elonyben reszesitett pozic", "gewunschte position", "posicion deseada"):
         return "PREFERRED_POSITION"
+    if re.search(r"\bnotice\b.{0,60}\b(?:current|present) (?:employer|company)\b", own):
+        return "NOTICE_PERIOD"
     if has("current company", "current employer", "present employer", "employer name"):
         return "CURRENT_COMPANY"
     if has("notice period", "notice days", "kundigungsfrist", "kündigungsfrist"):

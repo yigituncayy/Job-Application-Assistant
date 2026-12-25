@@ -42,6 +42,37 @@ class AnswerDecision:
     from_ai: bool
 
 
+#: The kinds of impairment an equity survey lists one by one under "Are you a
+#: person with a disability?" (STERIS: Hearing, Developmental/mental ...).
+_IMPAIRMENT_ROW = re.compile(
+    r"(?i)\s*(?:non[- ]?visible(?: physical)?|developmental|intellectual|mental(?: health)?|psychiatric|psychological|learning"
+    r"|hearing|deaf\w*|vision|visual|sight|seeing|blind\w*|speech|speaking impairment|mobility|co-?ordination|dexterity|agility"
+    r"|physical|chronic pain|memory|flexibility)\b[^?]{0,70}")
+
+
+_CURRENT_JOB_BOX = re.compile(
+    r"(?:is )?(?:this )?(?:is )?(?:my |your |the )?(?:current|present) (?:job|position|role|employment|employer)|"
+    # Paylocity: a model ticked it on a finished internship and it was sent.
+    r"(?:i )?(?:am )?(?:currently|still|presently) (?:work(?:ing)?|employed)(?: (?:here|there|at this (?:company|employer)|in this (?:role|position)))?|"
+    r"(?:i )?(?:currently|still) work (?:here|there|in this role|at this company)")
+
+
+def _impairment_row_answer(field, personal: dict) -> str:
+    """No for each listed impairment when the record holds no disability.
+
+    Only a Yes / No / "I do not wish to answer" list: the decline row is what
+    makes "Hearing" or "Vision" a survey row and not a benefit or a skill.
+    """
+    options = [str(o).strip() for o in (field.options or []) if str(o).strip()]
+    if not 3 <= len(options) <= 5 or not _IMPAIRMENT_ROW.fullmatch(str(field.label or "").strip(" *")):
+        return ""
+    declines = any(re.search(r"(?i)\b(?:not (?:wish|want)|prefer not|decline|not to (?:answer|say|disclose))\b", o) for o in options)
+    yes = any(o.casefold() == "yes" for o in options)
+    no = next((o for o in options if o.casefold() == "no"), "")
+    held = normalize_text(str(personal.get("disability") or personal.get("disability_status") or "")).split(" ")[0]
+    return no if declines and yes and held in {"no", "none", "not"} else ""
+
+
 def _applicant_citizenship(engine: FormEngine) -> str:
     personal = dict((engine.profile_data or {}).get("personal") or {})
     personal.update(dict(getattr(engine.answer_engine.profile, "personal", {}) or {}))
@@ -249,7 +280,7 @@ def _record_contradiction(engine: FormEngine, field: DetectedField, answer: str)
         said = normalize_text(str(answer))
         # "NOT Hispanic or Latino" denies the group it names; CBRE's honest row
         # was replaced by "White", which its list does not offer (2026-12-12).
-        said = re.sub(r"\b(?:not|non)\s+(?:of\s+)?(?:hispanic|latin\w*)(?:\s+(?:or|and)?\s*(?:hispanic|latin\w*))*", " ", said)
+        said = re.sub(r"\b(?:not|non)\s+(?:of\s+)?(?:hispanic|latin\w*)(?:[\s/]+(?:or|and)?\s*(?:hispanic|latin\w*))*", " ", said)
         if race and re.search(r"(?i)\b(?:ethnic\w*|race|racial)\b", str(field.label or "")) and said:
             own = normalize_text(race)
             others = re.findall(r"\b(asian|black|african|arab|middle eastern|hispanic|latin\w*|indigenous|aboriginal|"
@@ -310,6 +341,11 @@ def _held_languages_only(engine: FormEngine, field: DetectedField, answer: str) 
     if re.search(r"(?i)\b(currency|währung|devise|moneda|valuta|para birimi)\b", str(field.label or "")) or (
         options and sum(bool(_money_row.search(o)) for o in options) * 3 >= len(options)
     ):
+        return None
+    # Nor is a list of origins: "White (for example: British, German, Greek)"
+    # was erased as the language German (Metrolinx, 2026-12-25).
+    if re.search(r"(?i)\b(?:race|racial\w*|ethnic\w*|ancestry|descent|nationalit\w*|citizenship)\b", str(field.label or "")) \
+            and not re.search(r"(?i)\blanguages?\b|\bspeak\b", str(field.label or "")):
         return None
     lang_rows = [o for o in options if any(re.search(rf"(?i)\b{n}\b", o) for n in _LANGUAGE_NAMES)]
     if len(lang_rows) < 3:
@@ -720,7 +756,13 @@ def _honest_status_row(engine: FormEngine, field: DetectedField) -> str:
             points -= 1
         return points
     best = max(allowed, key=score)
-    return best if score(best) >= 3 else ""
+    if score(best) >= 3:
+        return best
+    # "Italian Citizen / European Union Citizen / Indefinite leave to remain /
+    # Student permit / other": every named status is one he does not hold, so
+    # the list's own "other" is the true row (Siemens, 2026-12-25).
+    other = next((r for r in allowed if re.fullmatch(r"(?i)\W*(?:other|none of (?:the above|these)|sonstige[srn]?|altro|autre|otro)\W*", r)), "")
+    return other if other and len(rows) >= 3 and len(rows) - len(allowed) >= 2 else ""
 
 
 _MONTH_EN = (
@@ -774,6 +816,21 @@ def _date_for_part(field: DetectedField, answer: str) -> str:
     return wanted
 
 
+def _link_without_scheme(field: DetectedField) -> str:
+    """The parsed CV's "linkedin.com/in/x" as the address the box asks for.
+
+    Oracle refuses "Link 1" without "http://" only at Submit, two pages later
+    (2026-12-25).
+    """
+    value = str(field.value or "").strip()
+    if field.kind not in {"text", "url"} or not re.match(
+            r"(?i)\W*(?:link|url|website|web site|web page|homepage|portfolio|linkedin|github)\b", str(field.label or "")):
+        return ""
+    if not re.fullmatch(r"(?i)(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/\S*)?", value) or "@" in value:
+        return ""
+    return "https://" + value
+
+
 def _has_survey_consent_box(fields: list[DetectedField]) -> bool:
     """Is there a tick box consenting to the processing of survey answers?"""
     for other in fields or []:
@@ -822,6 +879,33 @@ _NOT_EU_CITIZEN_RX = re.compile(
 )
 
 
+_LEGAL_DOCUMENT_RX = re.compile(
+    r"kvkk|ayd[ıi]nlatma|r[ıi]za|privacy|gdpr|data protection|datenschutz|consent|terms|policy|einwilligung|"
+    r"confidentialit|privacidad|toestemming", re.I)
+
+
+def _each_box_required(engine: FormEngine, field: DetectedField) -> bool:
+    """Every box of the group is marked required on its own.
+
+    Mars Athletic (Peoplise) names two documents, "Aydınlatma Metni" and "Açık
+    Rıza Metni", each data-isrequired: the model ticked the first as if they
+    were choices of one question (2026-12-25).
+    """
+    try:
+        return bool(engine._scope.evaluate(
+            """key => {
+              const boxes = [...document.querySelectorAll('[data-eaa-checkbox-group="' + key + '"]')];
+              const must = b => b.required || b.getAttribute('aria-required') === 'true'
+                || /^true$/i.test(b.getAttribute('data-isrequired') || '');
+              return boxes.length >= 2 && boxes.every(must);
+            }""",
+            str(field.key or ""),
+        ))
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "_each_box_required")
+        return False
+
+
 def _checkbox_policy(engine: FormEngine, field: DetectedField) -> tuple[str, str] | None:
     """Two boxes the record answers without a model.
 
@@ -849,6 +933,8 @@ def _checkbox_policy(engine: FormEngine, field: DetectedField) -> tuple[str, str
                 return None
             return "||".join(keep), "APPLICATION_PRIVACY_CONSENT"
         return "Yes", "APPLICATION_PRIVACY_CONSENT"
+    if len(field.options or []) >= 2 and _LEGAL_DOCUMENT_RX.search(said) and _each_box_required(engine, field):
+        return "||".join(str(o) for o in field.options), "APPLICATION_PRIVACY_CONSENT"
     if field.options:
         return None
     # A BOX THAT DENIES EU CITIZENSHIP IS TRUE FOR HIM. Randstad (traffit):
@@ -1129,6 +1215,18 @@ def _record_row_answer(engine: FormEngine, field: DetectedField) -> str:
         year = re.search(r"\d{4}", str((records[0] if records else {}).get("end_date") or ""))
         if year:
             return place(year.group(0))
+    # "How long ago was your date of graduation?" [<1 year, 1-2 years, 2+ years]
+    # is a date on record; it cost two minutes of models (Ciena, 2026-12-25).
+    if re.search(r"(?i)\b(?:how long ago|how many years ago|time since)\b.{0,40}\bgraduat", label) and rows():
+        import datetime as _dt
+        from ..ai.policy_background import _years_band_option
+
+        records = [e for e in (data.get("education") or []) if isinstance(e, dict)]
+        done = re.match(r"(\d{2})/(\d{2})/(\d{4})", str((records[0] if records else {}).get("end_date") or ""))
+        if done:
+            since = (_dt.date.today() - _dt.date(int(done.group(3)), int(done.group(1)), int(done.group(2)))).days / 365.25
+            if since >= 0:
+                return _years_band_option([str(o) for o in rows()], round(since, 2)) or ""
     if re.search(r"(?i)\b(?:academic|akademisch\w*)\s+(?:title|titel|grad)\b", label):
         for option in rows():
             if re.search(r"(?i)^\W*$|\b(?:none|no title|kein\w*|ohne|n/?a)\b", str(option)):
@@ -1262,6 +1360,19 @@ def pre_submit_truth_sweep(engine: FormEngine) -> list[str]:
                 TRUTH_OVERRIDES[truth_key(field.label, field.options)] = str(fix)
                 engine.fill_field(field, str(fix))
                 continue
+            # AN OPTIONAL TEXT BOX HOLDING A STRAY "Yes" IS EMPTIED. Atlanta's
+            # saved profile kept it in "Driver's License Number" and the
+            # finished form was held for it (2026-12-25).
+            if bare and not fix and not field.required and field.kind in {"text", "textarea", "number", "tel"} \
+                    and normalize_text(answer) in {"yes", "no", "true", "false"}:
+                box = engine.field_locator(field.key)
+                box.fill("", timeout=2_000)
+                box.press("Tab", timeout=1_000)
+                engine.page.wait_for_timeout(250)
+                if not str(box.input_value(timeout=1_000) or "").strip():
+                    engine._mark_deliberate_blank(field)
+                    print(f"      [TRUTH-SWEEP] {label}: {answer[:40]!r} opsiyonel kutudan silindi")
+                    continue
             print(f"      [TRUTH-SWEEP] {label}: {answer[:40]!r} düzeltilemedi")
             unresolved.append(label)
         except ManualCheckpoint:
@@ -1299,6 +1410,9 @@ def not_a_question(field: DetectedField) -> bool:
         re.search(_CARD_RX, label)
         or sum(1 for o in options if re.search(_CARD_RX, o)) >= 2
         or re.match(r"(?i)^\s*search (?:by )?(?:jobs?|job title|keyword)", label)
+        # Zoho's chip search beside the skills already read from the CV: a
+        # model typed a whole sentence into it (2026-12-25).
+        or (not field.required and re.fullmatch(r"(?i)\s*search and add skills\W*", label))
         or (len(options) >= 2 and all(o.strip().endswith("?") for o in options))
         or (len(options) >= 2 and all(re.match(
             r"(?i)^\s*(?:replace|remove|delete|change|upload|view|download|edit)\b.{0,20}"
@@ -1325,8 +1439,99 @@ def _parent_answer(engine: FormEngine, field: DetectedField, fields: list[Detect
     return ""
 
 
+#: "N/A - None of the above", "None of these", "Keine der genannten".
+_NONE_ROW = re.compile(r"(?i)^\W*(?:n/?a\W+)?(?:none(?: of (?:the above|these|them))?|not applicable|n/?a|keine(?:r|s)?(?: der (?:oben )?genannten)?|aucun(?:e)?(?: de ces\b.*)?|hi[cç]biri)\W*$")
+
+
+def without_none_row(answer: str) -> str:
+    """ "None of the above" cannot stand beside a real selection.
+
+    A model ticked thirteen networking skills and the "N/A - None of the
+    above" under them (Targa, 2026-12-24).
+    """
+    parts = [part for part in str(answer or "").split("||") if part.strip()]
+    real = [part for part in parts if not _NONE_ROW.match(part.strip())]
+    return "||".join(real) if len(parts) >= 2 and real and len(real) < len(parts) else str(answer or "")
+
+
+def major_not_listed(engine: FormEngine, field: DetectedField) -> bool:
+    """An optional list of majors that holds neither the record's nor its kin.
+
+    The major is a record: UltiPro offered nine fields without computing, five
+    models refused or missed, and the sixth chose "Electrical Engineering"
+    after 73 seconds (2026-12-25). Nobody is asked; the box stays empty.
+    """
+    options = [str(o) for o in (field.options or []) if str(o).strip()]
+    if field.required or field.kind != "select" or not 2 <= len(options) <= 40:
+        return False
+    if classify_intent(str(field.label or ""), "", kind=field.kind, options=options) != "EDUCATION_DISCIPLINE":
+        return False
+    plan = engine._agent_policy_plan(field) or {}
+    rows = [r for r in list((getattr(engine, "profile_data", None) or {}).get("education") or []) if isinstance(r, dict)]
+    return bool(rows and (rows[0].get("major") or rows[0].get("field"))) and str(plan.get("action") or "") != "select_option"
+
+
+def _leave_major_empty(engine: FormEngine, field: DetectedField, ignored_optional: set[str]) -> None:
+    if str(field.value or "").strip():
+        # A draft kept another field of study: put the list back on its caption.
+        try:
+            engine._scope.locator(f'[data-eaa-field="{field.key}"]').first.select_option(value="", timeout=2_000)
+            print(f"      [TRUTH-RECORD] {str(field.label or '')[:40]}: '{field.value}' kayıtta yok; boşaltıldı")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "major_not_listed.clear")
+    _skip(ignored_optional, field, "kayıttaki bölüm listede yok")
+    engine._mark_deliberate_blank(field)
+
+
 def choose_answer(engine: FormEngine, field: DetectedField,
                   fields: list[DetectedField], ignored_optional: set[str]) -> AnswerDecision | None:
+    """``_choose_answer``, with the record's word on whatever it returned.
+
+    Its shortcuts return before the record gate at the end: Yale's "Are you
+    willing to submit to a background check?" was sent No by the certificate
+    rule, which had read "DOT certification" in the note (2026-12-25).
+    """
+    if major_not_listed(engine, field):
+        _leave_major_empty(engine, field, ignored_optional)
+        return None
+    decision = _choose_answer(engine, field, fields, ignored_optional)
+    if decision is not None and "||" in str(decision.answer or ""):
+        decision = replace(decision, answer=without_none_row(str(decision.answer)))
+    mine = applicant.own_email(decision.answer, decision.field.label) if decision is not None else ""
+    if mine:
+        print(f"      [TRUTH-RECORD] {str(field.label or '')[:60]}: başkasının e-postası yazılmaz; kayıttaki yazılıyor")
+        return replace(decision, answer=mine, from_ai=False, metadata={**dict(decision.metadata or {}), "source": "PROFILE"})
+    if decision is None or decision.field.kind not in {"select", "combobox", "radio"}:
+        return decision
+    fix = _record_contradiction(engine, decision.field, str(decision.answer))
+    if not fix or fix == str(decision.answer):
+        return decision
+    return replace(decision, answer=fix, from_ai=False,
+                   metadata={**dict(decision.metadata or {}), "source": "RECORD_TRUTH"})
+
+
+#: What only somebody who worked or served there can answer.
+_NO_SUCH_HISTORY = re.compile(
+    r"(?i)\bmilitary (?:discharge|service|enlistment|separation)\b.{0,20}\b(?:date|branch|rank|unit)\b|"
+    r"\b(?:discharge|enlistment) date\b|"
+    r"^\W*(?:previous|prior|former)\b.{0,60}\bemployment (?:start|end) date\b|"
+    r"^\W*(?:previous|prior|former)\b.{0,40}\b(?:department name|employee (?:id|number)|supervisor)\b|"
+    # No volunteering is on record; a model wrote two sentences of it (Atlanta).
+    r"^\W*(?:(?:please )?(?:describe|list|enter|specify)\b.{0,20})?\bvolunteer(?:ing)? (?:experience|work|activit\w+|history)\b|"
+    # Nor any supervisor's title: "I was supervised by the IT Manager" was made
+    # up on the first job while the row map blanked the others (Paylocity).
+    r"^\W*(?:your )?(?:immediate |direct |last )?(?:supervisor|manager)(?:'?s)? (?:job )?(?:title|position|(?:full )?name|phone(?: number)?|e-?mail(?: address)?)\W*(?:\(?(?:optional|required)\)?)?\W*$|"
+    r"\bif (?:you were |you have been )?referred by\b.{0,60}\b(?:employee|colleague|staff|team member)\b"
+)
+
+#: A box for the person who referred the applicant: nobody did. A list under
+#: the same words asks for the source and is not this. Two minutes of models
+#: went into a required one (Paylocity, 2026-12-25).
+_REFERRER_BOX = re.compile(r"(?i)^\W*(?:referred by|name of (?:the )?referr(?:er|al)|referr(?:er|al)(?:'s)? name)\W*(?:\(?(?:optional|required)\)?)?\W*$")
+
+
+def _choose_answer(engine: FormEngine, field: DetectedField,
+                   fields: list[DetectedField], ignored_optional: set[str]) -> AnswerDecision | None:
     """None means re-observe; deliberate skips update the pass's ignored set.
 
     Exceptions preserve the existing manual-checkpoint contract. The caller
@@ -1367,6 +1572,79 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         _skip(ignored_optional, field, "is ilani karti / is arama kutusu")
         print(f"      [JOB-CARD] {str(field.label or '')[:60]}: soru değil, dokunulmadı")
         return None
+
+    # A HISTORY HE DOES NOT HAVE IS LEFT EMPTY. Sent 2026-12-22..25: his birth
+    # date as "Military Discharge Date", today as "Previous Yale employment
+    # start date", his own name as the StepStone employee who referred him.
+    # A date drawn as Month/Day/Year lists is the same question: a non-veteran
+    # got "December 2026" as his discharge date (UTenn, 2026-12-25).
+    if (field.kind in {"text", "textarea", "date"} or (field.kind in {"select", "combobox"} and not field.required)) \
+            and (_NO_SUCH_HISTORY.search(str(field.label or ""))
+                 or (field.kind in {"text", "textarea"} and _REFERRER_BOX.match(str(field.label or "")))) \
+            and not str(field.label or "").strip().endswith("?"):
+        if not field.required:
+            engine._empty_stale_text(field)
+            engine._mark_deliberate_blank(field)
+            _skip(ignored_optional, field, "kayitta olmayan gecmis")
+            print(f"      [NO-HISTORY] {str(field.label or '')[:60]}: kayıtta yok, boş bırakıldı")
+            return None
+        if field.kind != "date" and not re.search(r"(?i)\bdate\b", str(field.label or "")):
+            return AnswerDecision(field, "N/A", {"source": "POLICY", "intent": "NOT_APPLICABLE"}, False)
+
+    linked = _link_without_scheme(field)
+    if linked:
+        return AnswerDecision(field, linked, {"source": "PROFILE_RECORD", "intent": "PROFILE_LINK"}, False)
+
+    # "Which networking vendors have you worked with?" is in the record.
+    if field.kind in {"text", "textarea"} and not field.options:
+        from ..ai.record_lists import list_answer
+
+        listed = list_answer(str(field.label or ""))
+        # A supervisor's name is not in the record and is never made up: a model
+        # wrote "Team Lead" (City of Atlanta, 2026-12-25).
+        if not listed and field.required and re.fullmatch(
+                r"(?:(?:name of )?(?:your )?(?:immediate |direct |last )?(?:supervisor|manager)(?: s)?(?: full)?(?: name)?)",
+                normalize_text(str(field.label or "")).replace("'", " ").strip(" *:")):
+            listed = "Available on request"
+        if listed:
+            print(f"      [RECORD-LIST] {str(field.label or '')[:60]}: {listed[:90]}")
+            return AnswerDecision(field, listed, {"source": "PROFILE_RECORD", "intent": "RECORD_LIST"}, False)
+
+    # Goodwill (Paylocity, 2026-12-25): the models timed out on three plain
+    # questions and the finished form ran out of time.
+    asked_text = str(field.label or "")
+    if field.kind in {"text", "textarea"} and re.search(
+            r"(?i)\bif no\b,?.{0,20}\b(?:place|enter|write|put|type|indicate|state)\b.{0,12}\bn/?a\b", asked_text) \
+            and re.search(r"(?i)\b(?:family member|relatives?|related|same household|significant other)\b", asked_text):
+        return AnswerDecision(field, "N/A", {"source": "POLICY", "intent": "NOT_APPLICABLE"}, False)
+    if field.kind in {"text", "textarea"} and re.search(
+            r"(?i)\bable to (?:meet|perform|fulfil+) (?:all )?(?:of )?(?:the )?(?:essential )?(?:job |position )?(?:requirements|functions|duties)\b",
+            asked_text) and re.search(r"(?i)\brespond with yes or no\b", asked_text):
+        return AnswerDecision(field, "YES", {"source": "POLICY", "intent": "WORK_STANCE"}, False)
+    # "What is your current immigration/work authorization status?" is no Yes/No
+    # claim; a bare "No" was refused and the box stayed empty (Foxconn).
+    if field.kind in {"text", "textarea"} and not field.options and re.search(
+            r"(?i)\b(?:immigration|work authori[sz]ation|visa|work permit|residency)(?:\s*(?:/|or|and)\s*[\w ]{1,25})?\s+status\b",
+            asked_text) and applicant.work_authorized_in(applicant.job_country(engine.job)) is not True:
+        print(f"      [LEGAL-TEXT] {asked_text[:70]}: çalışma hakkı yok")
+        return AnswerDecision(field, (
+            f"I do not currently hold work authorization in the country of this role. I am "
+            f"{applicant.citizen_phrase('based in')} and would need employer visa sponsorship."
+        ), {"source": "LEGAL_CLAIM", "intent": "WORK_AUTHORIZATION"}, False)
+    # The salary asked for is the bottom of the posted band, so it never
+    # exceeds it (City of Philadelphia stopped here, 2026-12-25).
+    if field.options and re.search(
+            r"(?i)\bsalary (?:expectations?|requirements?)\b.{0,30}\b(?:exceeds?|above|higher than|over|outside)\b.{0,40}\b(?:range|band|posted|posting)\b",
+            asked_text):
+        from ..ai.option_matching import no_option
+
+        row = no_option([str(o) for o in field.options])
+        if row:
+            return AnswerDecision(field, row, {"source": "POLICY", "intent": "SALARY_EXPECTATION"}, False)
+    if field.options and re.search(r"(?i)\bunable to work\b", asked_text):
+        free = next((str(o) for o in field.options if re.match(r"(?i)\s*(?:open availability|fully available|no restrictions?|none)\b", str(o))), "")
+        if free:
+            return AnswerDecision(field, free, {"source": "POLICY", "intent": "WORK_STANCE"}, False)
 
     # "ENTER N/A IF NOT APPLICABLE" UNDER A "NO" IS N/A. Cognizant (Taleo):
     # "Have you been employed by any government agency...?" No, then "2. What
@@ -1499,12 +1777,15 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             print(f"      [PROFILE-RECORD] {str(field.label or '')[:60]}: son unvan {title}")
 
     # HIS MOTHER TONGUE IS A RECORD (Exness, 2026-10-29: waited for a model).
-    if chosen is None and field.kind in {"text", "textarea", "select", "combobox"} and re.search(
-            r"(?i)^\W*(?:what is your |your )?(?:native language|mother tongue|first language)\W*$", str(field.label or "")):
+    # "3. Mother Tongue": English / French / Other Language as radios (Taleo).
+    if chosen is None and field.kind in {"text", "textarea", "select", "combobox", "radio"} and re.search(
+            r"(?i)^[\W\d]*(?:what is your |your )?(?:native language|mother tongue|first language)\W*$", str(field.label or "")):
         native = applicant.native_language()
         if native and field.options:
             native = next((row for row in (find_option(n, list(field.options))
-                                           for n in applicant.language_spellings(native)) if row), "")
+                                           for n in applicant.language_spellings(native)) if row), "") or next(
+                (str(row) for row in field.options
+                 if re.fullmatch(r"(?i)\W*(?:an)?other(?: languages?)?\W*(?:\(.*\))?\W*", str(row))), "")
         if native:
             chosen = (field, native)
             chosen_meta = {"source": "PROFILE_RECORD", "intent": "NATIVE_LANGUAGE"}
@@ -1693,7 +1974,10 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     ) and "?" not in label_text and len(label_text) <= 160 and not re.search(
         # A privacy notice that mentions certificates in passing is a consent
         # (Plexus: "Data Protection Information for Job Applicants ..." x2).
-        r"(?i)data protection|privacy|datenschutz|consent|einwillig|gdpr|personal data",
+        r"(?i)data protection|privacy|datenschutz|consent|einwillig|gdpr|personal data"
+        # "Candidate Certification & Employment Acknowledgment" (FORTE) is the
+        # applicant's word that the form is true, not a certificate held.
+        r"|acknowledge?ment|\b(?:applicant|candidate)(?:['\u2019]?s)?\s+certification\b|certification\s+(?:statement|of\s+(?:truth|accuracy|application))",
         label_text,
     ):
         certs = [c for c in list((getattr(engine, "profile_data", None) or {}).get("certifications") or []) if c]
@@ -1723,6 +2007,11 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     return None
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "certification.cancel_editor")
+            # ONE BOX FOR THE WHOLE LIST ("Certifications & Awards Earned") is a
+            # question of the form itself, and "None" is its true answer
+            # (Paylocity, 2026-12-25). An editor asks for ONE certificate.
+            if field.kind in {"text", "textarea", "combobox"} and re.search(r"(?i)\bcertifications\b.{0,20}\b(?:awards|earned|held)\b", label_text):
+                return AnswerDecision(field, "None", {"source": "PROFILE_RECORD", "intent": "CERTIFICATION"}, False)
             # No "None" is typed: inside Oracle's add-certificate editor it was
             # saved as a certificate named "None" (Citco, 2026-12-21).
             raise ManualCheckpoint(
@@ -1783,7 +2072,8 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # "Yes, I hold a B.Sc. ..." -- a degree is not a certificate, and the
     # profile holds none. With no certification on record the answer is No.
     if re.match(r"\s*(?:do|does|are|is|have|has|did)\b", label_text, re.I) and re.search(
-        r"\b(?:certificat\w*|certified|zertifi\w*|certifica\w*|sertifika\w*)\b", label_text, re.I,
+        # The question's own sentence, not the note after it (Yale).
+        r"\b(?:certificat\w*|certified|zertifi\w*|certifica\w*|sertifika\w*)\b", label_text.split("?")[0], re.I,
     ) and not re.search(
         r"good conduct|criminal|police|birth|medical|health|vaccin|residen|driv|f[uü]hrerschein|ehliyet"
         r"|tax|employment certificate|work certificate|arbeitszeugnis|degree|diploma",
@@ -1931,6 +2221,18 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         _skip(ignored_optional, field, "opsiyonel not kutusu")
         engine._deferred_operations.add(engine._operation_key(field))
         return None
+    # THE DETAILS OF A U.S. STATUS HE DOES NOT HOLD. "Type of employment
+    # authorization / I-94 status" lists H-1B, F-1, DACA... and its "End date"
+    # got a sentence cut at 30 characters (UC San Diego, 2026-12-25). The page
+    # already heard "no right to work, needs sponsorship": both stay empty.
+    if not field.required and re.search(
+        r"(?i)\bi-?\s?94\b|^\W*(?:type|class|end date|expir\w+(?: date)?) of (?:your )?(?:current )?"
+        r"(?:u\.?s\.? )?(?:employment authori[sz]ation|work authori[sz]ation|visa status|immigration status)", str(field.label or "")
+    ):
+        _skip(ignored_optional, field, "sahip olunmayan ABD statüsünün ayrıntısı (opsiyonel)")
+        engine._mark_deliberate_blank(field)
+        engine._deferred_operations.add(engine._operation_key(field))
+        return None
     # A SALUTATION LIST WITHOUT FORMS OF ADDRESS was misread (EY's showed 96
     # foreign rows); a model chose the row "a". Optional: left empty.
     if not field.required and field.options and len(field.options) > 15 \
@@ -2018,6 +2320,14 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         # identity the same as the sex you were assigned at birth?" is a
         # Yes/No, and "Male" against it stopped a required question dead.
         protected_semantic = ""
+    # A YES/NO LIST NEVER HOLDS AN ADDRESS, A NAME OR A NUMBER. "I acknowledge
+    # and agree to receiving text and email communications" took the e-mail
+    # address against ['Yes', 'No'] and dropped the job (Workday, 2026-12-25).
+    if protected_semantic and field.options and field.kind in STRUCTURED_KINDS:
+        _rows = [normalize_text(str(o)).strip() for o in field.options]
+        _rows = [r for r in _rows if r and not re.match(r"(?:please )?select\b|choose\b|seciniz|bitte\b|-+$", r)]
+        if _rows and set(_rows) <= {"yes", "no", "evet", "hayir", "ja", "nein", "nee", "oui", "non", "si"}:
+            protected_semantic = ""
     if protected_semantic:
         profile_answer = engine._deterministic_profile_answer(field)
         # A REQUIRED WEBSITE TAKES THE LINKEDIN PROFILE. Banco BAI's required
@@ -2292,6 +2602,17 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             print(f"      [PROFILE-FIRST] optional missing -> skipped: {field.label[:100]}")
             return None
 
+    # "ANY ADDITIONAL COMMENTS REGARDING YOUR SALARY (OPTIONAL)" follows the
+    # salary box; a second bare figure there says nothing (Deloitte).
+    if chosen is None and not field.required and field.kind in {"text", "textarea"} and re.search(
+        r"(?i)\b(?:additional|further|other) (?:comments?|remarks?|notes?)\b.{0,30}\b(?:salary|compensation|pay)\b",
+        str(field.label or ""),
+    ):
+        _skip(ignored_optional, field, "maaş hakkında ek yorum yok (opsiyonel)")
+        engine._deferred_operations.add(engine._operation_key(field))
+        engine._mark_deliberate_blank(field)
+        return None
+
     # A COUNTRY LIST WITHOUT HIS COUNTRY HAS NO TRUE ROW. UltiPro's optional
     # Country (Canada / United States) got "Canada" from the model; that made a
     # required Province list appear and the job was dropped after 90 s (BFL and
@@ -2300,7 +2621,8 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             r"(?:country|country region|country of residence|residence country|home country|land|pays|pais|paese)",
             normalize_text(str(field.label or "")).replace("/", " ").strip(" *:")):
         from ..country_names import is_home_country
-        real_rows = [str(o).strip() for o in (field.options or [])
+        # W3Global writes "Canada (CA)"; the code beside the name hid the row.
+        real_rows = [re.sub(r"\s*\([A-Z]{2,3}\)\s*$", "", str(o).strip()) for o in (field.options or [])
                      if str(o).strip() and not re.match(r"(?i)\W*(?:select|choose|please|bitte|--)", str(o).strip())]
         if 2 <= len(real_rows) < 30 and not any(
             is_home_country(r) or re.search(r"(?i)\b(?:other|autre|andere|rest of|international|outside|any)\b", r)
@@ -2356,6 +2678,39 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             if named:
                 print(f"      [LABEL-SAYS] {field.label[:50]}: etiket '{named}' istiyor")
                 chosen = (field, named)
+    # "NOT COMPLETED" ON A DEGREE THE RECORD HOLDS STAYS EMPTY. Dayforce's box
+    # went to a free model, which ticked it (Touchmark, 2026-12-25).
+    if chosen is None and field.kind == "checkbox" and re.fullmatch(
+            r"(?:(?:degree|education|studies) )?(?:not completed|not graduated|incomplete|in progress)", normalize_text(field.label)):
+        held = engine._history_records("education")
+        if held and not held[0].get("is_current"):
+            if normalize_text(str(field.value or "")) in {"", "no", "false", "off"}:
+                _skip(ignored_optional, field, "diploma tamamlandı")
+                engine._mark_deliberate_blank(field)
+                return None
+            chosen = (field, "No")
+    # "HIGHEST DEGREE" IS A TICK ON THE ROW, not the degree's name: Cornerstone's
+    # box was given "Bachelor's degree" and never took it (UIC, 2026-12-25).
+    if chosen is None and field.kind == "checkbox" and re.fullmatch(
+            r"(?:this is (?:my|your) )?highest (?:degree|level|education)(?: (?:obtained|earned|achieved|attained|completed))?",
+            normalize_text(field.label)) and len(engine._history_records("education")) == 1:
+        if normalize_text(str(field.value or "")) not in {"", "no", "false", "off", "0"}:
+            _skip(ignored_optional, field, "kutu kayitla ayni")
+            return None
+        chosen = (field, "Yes")
+    # "CURRENT JOB" IS A TICK ABOUT ITS OWN ROW. A model typed the employer's name
+    # into Taleo's box and the page was given up (Scripps, 2026-12-25).
+    if chosen is None and field.kind == "checkbox" and _CURRENT_JOB_BOX.fullmatch(normalize_text(field.label).strip(" ?*.:")):
+        row_answer = engine._repeat_row_answer(field, observe_only=True)
+        ticked = normalize_text(str(field.value or "")) not in {"", "no", "false", "off", "0"}
+        if row_answer and row_answer[0] == "answer" and row_answer[1] in {"Yes", "No"}:
+            if (row_answer[1] == "Yes") == ticked:
+                _skip(ignored_optional, field, "kutu kayitla ayni")
+                engine._mark_deliberate_blank(field)
+                return None
+            chosen = (field, row_answer[1])
+            chosen_meta = {"source": "REPEAT_ROW_PROFILE", "intent": "HISTORY_ROW"}
+            print(f"      [ROW] {field.label[:60]}: {row_answer[1]}")
     # A TICK BOX IS NEVER A HISTORY ROW: Schwarz's talent-pool switch ("be kept
     # up to date") was given "May 2026" as a row date (2026-12-20).
     if chosen is None and field.kind not in {"checkbox", "checkbox_group", "radio", "file"}:
@@ -2463,10 +2818,15 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # "WHERE ARE YOU ALLOWED TO WORK?" LISTS PLACES, AND HE HOLDS ONE.
     # A model ticked "European Union" and "United Kingdom" beside "My current
     # country of residence" (2026-12-21): a permit claim in two places.
-    if chosen is None and field.options and re.search(
+    # "(Additional) countries the candidate is authorized to work in" over the
+    # world list is the same question (SilkRoad, 2026-12-25).
+    if chosen is None and field.options and (re.search(
         r"(?i)\bwhere (?:are|do) you\b.{0,30}\b(?:allowed|authori[sz]ed|eligible|permitted|entitled|legal|right)\b.{0,12}\bwork\b",
         str(field.label or ""),
-    ):
+    ) or (len(field.options) >= 100 and re.search(
+        r"(?i)\bcountr(?:y|ies)\b.{0,50}\b(?:allowed|authori[sz]ed|eligible|permitted|entitled|legal|right)\b.{0,12}\bwork\b",
+        str(field.label or ""),
+    ))):
         rows = [str(o) for o in field.options]
         row = next((o for o in rows if re.search(r"(?i)\bcountry of residence\b|\bt[uü]rk(?:ey|iye|ei)\b", o)), None) or next(
             (o for o in rows if re.search(r"(?i)^\W*(?:none|other)\b", o)), None)
@@ -2474,6 +2834,18 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             chosen = (field, row)
             chosen_meta = {"source": "TRUTH_RECORD", "intent": "WORK_AUTHORIZATION"}
             print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: {row}")
+
+    # "DEGREE OF DISABILITY" (Grad der Behinderung) IS A PERCENTAGE. rexx
+    # refused "No, I do not have a disability" in its number box (2026-12-25).
+    if chosen is None and field.kind in {"text", "number"} and not field.options and re.search(
+        r"(?i)^\W*(?:degree|percentage|grade|level) of (?:severe )?disability\b|\bgrad der (?:schwer)?behinderung\b",
+        str(field.label or ""),
+    ):
+        held = str(dict((engine.profile_data or {}).get("personal") or {}).get("disability_status") or "")
+        if re.match(r"(?i)\s*(?:no\b|none|false)", held):
+            chosen = (field, "0")
+            chosen_meta = {"source": "TRUTH_RECORD", "intent": "DISABILITY"}
+            print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: 0")
 
     # "HAVE YOU PREVIOUSLY APPLIED TO <US>?" IS ANSWERED BY OUR OWN LEDGER.
     # Amazon asked it on every AWS form and got "No" after a dozen
@@ -2514,7 +2886,8 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # without it a required one is the applicant's, an optional one blank --
     # a model must never pick "Yapıldı" for them.
     if chosen is None and re.search(
-        r"askerlik|military service (?:status|obligation)|military status|wehrdienst|service militaire",
+        r"askerlik|military service (?:status|obligation)|military status|wehrdienst|service militaire"
+        r"|\bserved in (?:the |any )?(?:\w+ ){0,3}(?:military|armed forces)\b",
         normalize_text(str(field.label or "")),
     ) and not re.search(r"\b(?:veteran|protected)\b", normalize_text(str(field.label or ""))):
         stated = str(dict((engine.profile_data or {}).get("personal") or {}).get("military_service") or "").strip()
@@ -2793,6 +3166,12 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # Policy planner now owns only true application-policy fields.
     # Country/work-auth/sponsorship remain policy-driven, while profile
     # identity is already locked above.
+    if chosen is None:
+        none_held = _impairment_row_answer(field, (engine.profile_data or {}).get("personal") or {})
+        if none_held:
+            chosen = (field, none_held)
+            chosen_meta = {"source": "PROFILE_RECORD", "intent": "IMPAIRMENT_ROW"}
+            print(f"      [RECORD] {str(field.label or '')[:60]}: {none_held}")
     policy_plan = engine._agent_policy_plan(field) if chosen is None else None
     if policy_plan:
         policy_action_name = str(policy_plan.get("action") or "").casefold()
@@ -2993,8 +3372,8 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             chosen_meta = {"source": "ANSWER_GUARD_REUSE", "intent": ""}
             print(f"      [ANSWER-GUARD] önceki cevap yeniden yazılıyor: {field.label[:70]}")
 
-    # GPA IS GIVEN ONLY WHEN THE FORM DEMANDS IT (user, 2026-10-20: "gpa
-    # sadece zorunluysa 2.8", on a 4.0 scale). Optional boxes stay empty; a
+    # GPA IS GIVEN ONLY WHEN THE FORM DEMANDS IT (user, 2026-10-20: the figure is
+    # preferences.gpa_if_required, on a 4.0 scale). Optional boxes stay empty; a
     # box on another scale (out of 5, 10, 100) is not converted.
     if chosen is None and field.kind not in {"checkbox", "radio"} and re.search(
         # Oracle's "Average Grade" took a model's invented "3.5. My university
@@ -3013,11 +3392,13 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             return None
         if not scale_other:
             options = [str(o) for o in (field.options or []) if str(o).strip()]
-            gpa = "2.8"
-            if options:
+            gpa = str(applicant.preference("gpa_if_required", "") or "").strip()
+            if options and gpa:
+                own_gpa = float(gpa)
+
                 def _holds(row: str) -> bool:
                     nums = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", row)]
-                    return (len(nums) == 1 and abs(nums[0] - 2.8) < 1e-6) or (len(nums) >= 2 and nums[0] <= 2.8 <= nums[1])
+                    return (len(nums) == 1 and abs(nums[0] - own_gpa) < 1e-6) or (len(nums) >= 2 and nums[0] <= own_gpa <= nums[1])
                 gpa = next((row for row in options if _holds(row)), "")
             if gpa:
                 chosen = (field, gpa)
@@ -3043,6 +3424,30 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         four = next((str(o) for o in field.options if re.search(r"(?<![\d.])4(?:[.,]0+)?(?![\d.])", str(o))), "")
         if four:
             chosen = (field, four)
+            chosen_meta = {"source": "PROFILE", "intent": "EDUCATION_GPA_SCALE"}
+    # ONE BARE "Language" LIST ASKS FOR A LANGUAGE HE SPEAKS. Oracle quick
+    # apply lists every ISO language; "English" matched "Creoles and pidgins,
+    # English based" and the models never picked a row (Alithya, 2026-12-25).
+    if chosen is None and not field.multiple and len(field.options or []) >= 20 and not str(field.value or "").strip() \
+            and re.fullmatch(r"(?i)\W*language(?: name)?\W*", str(field.label or "")):
+        names = [normalize_text(item.name) for item in sorted(
+            applicant.languages(), key=lambda item: normalize_text(item.name) != "english")
+            if item.native or str(item.cefr or "").upper()[:1] in {"B", "C"}]
+        for name in names:
+            rows = [str(o) for o in field.options if normalize_text(str(o)) == name] or [
+                str(o) for o in field.options
+                if re.fullmatch(rf"{re.escape(name)}\s*\([^)]*\)", re.sub(r"\s+", " ", str(o).strip().casefold()))
+                and not re.search(r"\d{3}", str(o))]
+            if rows:
+                chosen = (field, rows[0])
+                chosen_meta = {"source": "PROFILE_RECORD", "intent": "LANGUAGE_NAME"}
+                print(f"      [RECORD] dil: {rows[0]}")
+                break
+    # Taleo draws the scale as a bare "out of" box beside the GPA; it got
+    # "Bachelor's degree" and the step was refused (Targa, 2026-12-25).
+    if field.kind in {"text", "number"} and re.fullmatch(r"(?i)\W*out of\W*", str(field.label or "")):
+        if any(re.search(r"(?i)\bgpa\b|grade point", str(f.label or "")) for f in fields):
+            chosen = (field, "4.0")
             chosen_meta = {"source": "PROFILE", "intent": "EDUCATION_GPA_SCALE"}
     # "PREFER NOT TO SHARE MY GPA" IS THE BLANK GPA SAID OUT LOUD. An editor
     # that keeps "Add degree" disabled until GPA or this box is given would
@@ -3115,6 +3520,21 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         # asked of a Yes (2026-10-28).
         if held and (held.group(2) or not asks_for_detail(str(field.label or ""))):
             chosen = (field, f"No, I do not currently hold {held.group(1).strip()}.")
+            chosen_meta = {"source": "TRUTH_RECORD", "intent": "SECURITY_CLEARANCE_HELD"}
+            print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: clearance yok (kayıt)")
+
+    # ...and in a list the row that says so is chosen here: [Yes, active / No,
+    # but eligible / No, not eligible / No, don't know] took 47 s of models
+    # and seven clicks (Tanaq, 2026-12-25). Nothing on record makes them eligible.
+    if chosen is None and field.kind in {"radio", "select", "combobox"} and field.options and re.match(
+        r"(?i)^\W*(?:do|does) you (?:currently )?(?:have|hold|possess) (?:an? |any |current |valid |active )*[^?]{0,60}\bclearance\b[^?]{0,20}\?",
+        str(field.label or "").strip(),
+    ):
+        noes = [str(o) for o in field.options if re.match(r"(?i)\W*no\b", str(o))]
+        row = next((o for o in noes if re.search(r"(?i)\b(?:not|never|in)\s*eligible|ineligible", o)
+                    and not re.search(r"(?i)know|sure", o)), noes[0] if len(noes) == 1 else "")
+        if row:
+            chosen = (field, row)
             chosen_meta = {"source": "TRUTH_RECORD", "intent": "SECURITY_CLEARANCE_HELD"}
             print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: clearance yok (kayıt)")
 
@@ -3299,6 +3719,17 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         )}
 
     if chosen is None:
+        from . import job_memory
+        earlier = job_memory.recall(str(getattr(getattr(engine, "job", None), "job_id", "") or ""), field)
+        if earlier:
+            print(f"      [JOB-MEMORY] AI cevap veremedi; bu ilanın önceki cevabı: {str(field.label)[:60]}")
+            obs.event("answer.job_memory", label=str(field.label or "")[:120])
+            chosen = (field, earlier)
+            chosen_meta = {"source": "LOCAL_MEMORY_OR_PROFILE", "intent": classify_intent(
+                field.label, field.context_text, kind=field.kind, options=list(field.options or []),
+            )}
+
+    if chosen is None:
         # EVERY MODEL OUT OF QUOTA IS NOT A REASON TO STOP (user, 2026-10-15:
         # "motivation sorusuna bile cevap veremiyor"). An open prose question
         # is answered from the job-specific cover letter the run already has.
@@ -3376,7 +3807,10 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # A REFEREE IS A RECORD, WHOEVER ANSWERED. Flexjet's "Reference Name 2"
     # got "Mr. Ali Vural" from the model. With no referee on file the box
     # stays empty; a consent radio about references is not such a box.
+    # The one sentence that names nobody may stand in a required writing box.
     if (selected_field.kind in {"text", "textarea", "email", "tel"}
+            and not (selected_field.kind == "textarea" and selected_field.required
+                     and str(answer).strip() == "References available on request.")
             and re.search(r"(?i)\b(references?|referees?|referenz\w*|referans\w*)\b", str(selected_field.label or ""))
             and not re.search(r"(?i)\b(job|requisition|posting|vacancy|stellen|number|no\.?|id|code)\b", str(selected_field.label or ""))
             # "Make reference to state scoring systems..." is a verb in a

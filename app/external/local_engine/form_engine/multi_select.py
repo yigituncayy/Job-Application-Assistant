@@ -364,6 +364,13 @@ class MultiSelectMixin(FormEngineConstants):
             written = getattr(self, "_completed_operations", {}).get(self._operation_key(field))
             if not location and not hiring and written:
                 return False
+        else:
+            # "Language(s) you are PROFICIENT in" does not owe the A2 language:
+            # the truth gate left it out and this gate then asked for it for
+            # ever (BRP, 2026-12-25). Both read the record the same way.
+            from .answer_selection import _held_languages_only
+
+            record = _held_languages_only(self, field, record) or record
         try:
             if field.kind == "checkbox_group":
                 return not self._live_field_matches(field, record)
@@ -717,6 +724,11 @@ class MultiSelectMixin(FormEngineConstants):
                 options = [o for o in (self._visible_dropdown_option_texts(target) or []) if str(o).strip()]
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_fill_multi_select.open_rows")
+        # A TAG BOX HAS NO ROWS OF ITS OWN: two rows of the list next to it
+        # were read as its options and "None" was never typed (Paylocity,
+        # 2026-12-25).
+        if options and not is_select and not any(find_option(w, options) for w in wanted) and self._is_tag_input(target):
+            options = []
         wanted = self._split_listed_answer(wanted, options)
         chips = self._multi_select_chips(target)
         # EVERY ROW WANTED AND THE LIST OFFERS "SELECT ALL": one press.

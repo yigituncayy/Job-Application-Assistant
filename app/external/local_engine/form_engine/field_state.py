@@ -91,6 +91,22 @@ class FieldStateMixin(FormEngineConstants):
             if m:
                 return int(m.group(1)), int(m.group(2)), int(m.group(3))
             return None
+        # THE SITE DROPS THE ZEROS: Cornerstone (UIC) shows "04/01/2025" as
+        # "4/1/2025", and the record itself says "April 2025". Read as a write
+        # that reverted, every job date was typed twice (2026-12-25).
+        shown = re.fullmatch(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})", current)
+        if shown:
+            a, b, year = (int(x) for x in shown.groups())
+            same = re.fullmatch(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})", expected)
+            if same and (a, b, year) == tuple(int(x) for x in same.groups()):
+                return True
+            named = re.fullmatch(r"([a-z]{3,9}) (\d{4})", expected.casefold())
+            if named and int(named.group(2)) == year:
+                month = next((i for i, m in enumerate((
+                    "january", "february", "march", "april", "may", "june", "july", "august",
+                    "september", "october", "november", "december"), 1) if m.startswith(named.group(1))), 0)
+                if month and 1 in (a, b) and month in (a, b) and (month != 1 or a == b):
+                    return True
         cur_d, exp_d = _ymd(current), _ymd(expected)
         if cur_d and exp_d and exp_d[2] == 1 and cur_d[:2] == exp_d[:2]:
             return True
@@ -598,6 +614,8 @@ class FieldStateMixin(FormEngineConstants):
                         if(said&&said!==clean(twin.getAttribute('value'))) return said;
                       }
                     }
+                    const beside=window.__EAA?.besideText?.(el)||'';
+                    if(beside) return beside;
                     // AN OPAQUE VALUE IS TRANSPORT, NOT AN ANSWER.
                     //
                     // Infoniqa's Sex radios carry
@@ -1079,6 +1097,8 @@ class FieldStateMixin(FormEngineConstants):
                     for item in evidence
                 )
             if field.kind == "tel":
+                if not current.strip():
+                    return False
                 try:
                     target = self.field_locator(field.key)
                     allow_local = bool(
@@ -1090,6 +1110,9 @@ class FieldStateMixin(FormEngineConstants):
                     # fxinnovation); the national number is the answer there.
                     if not allow_local and re.fullmatch(r"\(\d{3}\) \d{3}-\d{4}", str(current or "").strip()):
                         allow_local = not self._phone_has_separate_prefix_selector(target)
+                    # Written in the shape the page's own example asks for.
+                    if not allow_local and current and str(current).strip() == self._phone_in_stated_shape(target, expected):
+                        return True
                 except Exception:
                     allow_local = False
                 return self._phone_value_matches_expected(

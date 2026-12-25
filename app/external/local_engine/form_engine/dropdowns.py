@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from app import applicant
 
+from ..dom_utils import clear_of_cover
 from .... import obs
 from ..utils import canonical_city_option
 from ..utils import find_option
@@ -361,11 +362,18 @@ class DropdownMixin(FormEngineConstants):
         # The same city in the list's own language: "Istambul, Turquia" is
         # the answer to "Istanbul" on a Portuguese form.
         city = canonical_city_option(answer)
+        # A placeholder is no answer, and a two-letter answer is a word, not a
+        # fragment: "No" took RINA's "No Selection" row six times (2026-12-24).
+        def holds(needle: str, row: str) -> bool:
+            if len(needle) < 4:
+                return re.match(rf"{re.escape(needle)}\b", row) is not None
+            return needle in row
         contained = [
             item for item in options
-            if (wanted and wanted in normalize_text(item))
-            or (searched and searched in normalize_text(item))
-            or (city and canonical_city_option(item) == city)
+            if not self._PLACEHOLDER_RX.match(normalize_text(item))
+            and ((wanted and holds(wanted, normalize_text(item)))
+                 or (searched and searched in normalize_text(item))
+                 or (city and canonical_city_option(item) == city))
         ]
         if city:
             # A ROW THAT MERELY CONTAINS THE CITY'S NAME IS ANOTHER PLACE.
@@ -848,7 +856,13 @@ class DropdownMixin(FormEngineConstants):
               if (ctl) { for (let n = ctl.parentElement; n && n !== S; n = n.parentElement) {
                 const r = n.getBoundingClientRect(); if (r.width < W * 0.9 || r.height < H * 0.9) panel = n; } }
               const r = panel.getBoundingClientRect();
-              return {x: r.left + r.width / 2, y: r.top + Math.min(14, r.height / 4)};  // a rounded corner is not the panel
+              const x = r.left + r.width / 2, y = r.top + Math.min(14, r.height / 4);  // a rounded corner is not the panel
+              // "Empty" is checked, not assumed: on Kyndryl that point was the
+              // site menu's "Join Talent Community" and the form was gone.
+              let hit = document.elementFromPoint(x, y);
+              while (hit && hit.shadowRoot) { const deep = hit.shadowRoot.elementFromPoint(x, y); if (!deep || deep === hit) break; hit = deep; }
+              if (!hit || hit.closest('a[href],button,[role=button],[role=link],[role=menuitem],[role=tab],input,select,textarea,label')) return null;
+              return {x, y};
             }"""))
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_safe_escape.surface")
@@ -1051,12 +1065,22 @@ class DropdownMixin(FormEngineConstants):
                   const pool=speaking.length ? speaking : matched;
                   const nodes=window.__EAA.innermost(pool);
                   const w=norm(wanted);
+                  // A PIECE OF A WORD IS NOT THE ROW. "Other" matched inside
+                  // "Christian Brothers University" and that school was sent
+                  // as the applicant's own (Lincoln, 2026-12-25).
+                  const wordIn=(whole,piece)=>{
+                    if(!piece) return false;
+                    for(let at=whole.indexOf(piece);at>=0;at=whole.indexOf(piece,at+1)){
+                      if(!at || !/[a-z0-9]/.test(piece[0]) || !/[a-z0-9]/.test(whole[at-1])) return true;
+                    }
+                    return false;
+                  };
                   const scored=nodes.map(el=>{
                     const t=norm(NS.rowText(el, 200));
                     let score=0;
                     if(t===w) score=100;
                     else if(t.startsWith(w+' ')||t.endsWith(' '+w)) score=90;
-                    else if(t.includes(w)||w.includes(t)) score=75;
+                    else if(wordIn(t,w)||wordIn(w,t)) score=75;
                     return {el,score};
                   }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score);
                   if(!scored.length) return false;
@@ -1731,6 +1755,7 @@ class DropdownMixin(FormEngineConstants):
             left_open = False
         if not left_open:
             try:
+                clear_of_cover(target)
                 target.click(force=True, timeout=1200)
             except Exception:
                 try:
@@ -1783,6 +1808,7 @@ class DropdownMixin(FormEngineConstants):
                     answer=str(answer)[:80], committed=wrong[:80],
                 )
                 try:
+                    clear_of_cover(target)
                     target.click(force=True, timeout=1200)
                     self.page.wait_for_timeout(55)
                     self._await_owned_popup_rows(target)
@@ -1937,6 +1963,7 @@ class DropdownMixin(FormEngineConstants):
             self._check_field_clock()
             self._check_cancelled()
             try:
+                clear_of_cover(target)
                 target.click(force=True, timeout=700)
                 if editable:
                     # Typeahead into a box that still holds the last term

@@ -46,9 +46,12 @@
     "pronouns": "",
     "street_name": "Example Street",
     "house_number": "1",
-    "non_compete": false
+    "non_compete": false,
+    "certifications_statement": "",
+    "routing_statement": ""
   },
   "preferences": {
+    "gpa_if_required": "",
     "remote_work": true,
     "hybrid_work": true,
     "onsite_work": true,
@@ -134,11 +137,5 @@
       "is_current": false
     }
   ],
-  "skills_years": {
-    "windows_server": 4,
-    "microsoft_365": 3,
-    "networking": 3,
-    "backup_recovery": 3,
-    "powershell": 2
-  }
+  "skills_years": {}
 }

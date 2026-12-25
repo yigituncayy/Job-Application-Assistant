@@ -103,6 +103,27 @@ def _refuse_captcha_guarded_sign_in(adapter: Any) -> None:
     )
 
 
+def _confirm_file_picker(adapter: Any) -> None:
+    """The Filestack picker holds a chosen CV until its own "Upload" is pressed.
+
+    hackajob (Archer): the CV sat in the picker, "Continue" stayed disabled and
+    four jobs ended without a button (2026-12-25).
+    """
+    for frame in app_frames(adapter.page):
+        try:
+            button = frame.locator('.fsp-button-upload[data-e2e="upload"]:visible')
+            if not button.count() or not frame.locator('.fsp-summary__size:visible').count():
+                continue
+            button.first.click(timeout=2_000)
+            print("      [ACTION] dosya seçicinin kendi 'Upload' düğmesine basıldı")
+            for _ in range(20):
+                adapter.page.wait_for_timeout(500)
+                if not frame.locator('.fsp-button-upload[data-e2e="upload"]:visible').count():
+                    break
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "action.confirm_file_picker")
+
+
 def _close_date_popup(adapter: Any) -> None:
     """An open calendar over the button swallows its click.
 
@@ -146,6 +167,7 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     adapter = run.adapter
 
     adapter.check_cancelled()
+    _confirm_file_picker(adapter)
     _close_date_popup(adapter)
     _close_chat_widget(adapter)
     action_t0 = time.perf_counter()
@@ -162,6 +184,7 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             print(f"[PERF] action find fallback: {action_ms}ms")
     if action is not None and is_non_application(adapter._action_label(action)):
         action = None
+    action = _incomplete_section(adapter) or action
     if action is not None and re.match(r"(?i)\s*(?:return|go back|back) to\b", str(adapter._action_label(action) or "")):
         action = None
     # THE WAY IN IS NOT THE WAY ON. R&S's step list repeats "Bewerbung
@@ -186,6 +209,20 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                         other = None
                 except Exception as _obs_exc:  # noqa: BLE001
                     obs.swallowed(_obs_exc, "action.entry_other_owner")
+            # A MENU LINK TO ANOTHER PAGE IS NOT THE FORM'S BUTTON EITHER.
+            # W3Global's side bar <a href="submit-resume">Submit</a> replaced
+            # the form's own "APPLY NOW" and a general CV page was filled
+            # instead of the application (2026-12-25).
+            if other is not None:
+                try:
+                    if other.evaluate(
+                        "el => { const a = el.closest('a[href]'); if (!a || !/^https?:/.test(a.href)) return false;"
+                        " const u = new URL(a.href); return u.pathname !== location.pathname; }"
+                    ):
+                        print(f"      [ACTION] '{adapter._action_label(other)}' başka sayfanın menü linki; formun düğmesi '{said}' kalıyor")
+                        other = None
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "action.entry_menu_link")
             # AN ICON IS NOT A FORM'S BUTTON. Nordea's SuccessFactors form ends
             # on "Apply"; passed over as an entry caption, the replacement was
             # an icon-font glyph ('') and the filled form looped until
@@ -392,6 +429,10 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 return succeeded
             if _close_notice_modal(adapter):
                 return restart("açık bilgi penceresi kapatıldı")
+            # The privacy window can open after the fill looked for it; the
+            # dead page behind it was then left as a CAPTCHA (Dayforce, 2026-12-25).
+            if adapter.form.accept_ticked_privacy_dialog():
+                return restart("gizlilik penceresi onaylandı")
             # NOTHING TO PRESS AND A BARE "ACCESS DENIED" IS A WALL, not a
             # missing button. StepStone's /application/redirection answered
             # 18 jobs with it; half ended as LOOP after an AI round each.
@@ -448,6 +489,27 @@ def _link_away_while_form_locked(adapter: Any, action: Any) -> bool:
         return False
 
 
+def _incomplete_section(adapter: Any) -> Any:
+    """The first section a summary page marks incomplete, or None.
+
+    PeopleAdmin ends on a summary: "Your application is incomplete", every
+    section a link, the bad ones marked class="incomplete". The first link
+    that sounded like a document step was pressed instead, a finished one, and
+    the run walked the same five tabs until it was stopped (2026-12-25).
+    """
+    try:
+        page = adapter.page
+        links = page.locator('h1 a.incomplete:visible, h2 a.incomplete:visible, h3 a.incomplete:visible, h4 a.incomplete:visible')
+        if not links.count():
+            return None
+        link = links.first
+        print(f"      [ACTION] özet sayfası: eksik bölüm açılıyor: {(link.inner_text(timeout=1500) or '').strip()[:60]}")
+        return link.element_handle(timeout=1500)
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "action.incomplete_section")
+        return None
+
+
 def _form_owner_action(adapter: Any) -> tuple[Any, str, list[dict[str, Any]]]:
     try:
         return find_form_action(adapter.page)
@@ -495,7 +557,9 @@ def _prefer_form_owner(adapter: Any, vocab: Any, owner: Any, owner_label: str, o
         best = next((r for r in (owner_scan or []) if r.get("text") == owner_label and not r.get("refused")), None)
         if mine is not None and best is not None and int(mine.get("distance") or 0) > int(best.get("distance") or 0):
             in_form = False
-    if in_form:
+    # "Go to section: [list] Go" jumps inside the form; PeopleAdmin's step was
+    # never saved while "Save & Continue" stood beside it (2026-12-24).
+    if in_form or _norm(owner_label) in {"go", "jump", "go to section"}:
         return vocab
     print(
         f"      [ACTION] sözlük seçimi formun dışında ({adapter._action_label(vocab)[:40]!r}); "
@@ -692,10 +756,49 @@ def _decline_sms_consent(page: Any) -> bool:
     return True
 
 
+#: "You have an existing account in the system. Do you want to login?" over a
+#: guest form (Cornerstone): the dialog's own refusal is marked.
+_LOGIN_OFFER_JS = r"""() => {
+  const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const said = el => String(el.innerText || '').replace(/\s+/g, ' ').trim();
+  for (const box of [...document.querySelectorAll('[role="dialog"],[role="alertdialog"],dialog[open]')].filter(vis)) {
+    const text = said(box);
+    if (text.length > 300 || !/\b(?:existing|already have an?) account\b/i.test(text)
+      || !/\b(?:do you want|would you like) to (?:log ?in|sign ?in)\b[^?]{0,40}\?/i.test(text)
+      || box.querySelector('input:not([type=hidden])')) continue;
+    const no = [...box.querySelectorAll('button')].filter(b => vis(b)
+      && /^(?:cancel|no|no,? thanks?|not now|continue as (?:a )?guest)$/i.test(said(b)));
+    if (no.length !== 1) continue;
+    no[0].setAttribute('data-eaa-login-no', '1');
+    return text;
+  }
+  return '';
+}"""
+
+
+def _decline_login_offer(page: Any) -> bool:
+    """Stay on the guest form when the site offers a sign-in over it.
+
+    It opens once the e-mail is typed; everything behind it is inert, so the
+    form read as complete with its questions unanswered (2026-12-25).
+    """
+    try:
+        said = str(page.evaluate(_LOGIN_OFFER_JS) or "")
+        if not said:
+            return False
+        page.locator('[data-eaa-login-no="1"]').first.click(timeout=3_000)
+        page.wait_for_timeout(600)
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "action.decline_login_offer")
+        return False
+    print(f"      [ACTION] giriş önerisi kapatıldı, form misafir olarak sürüyor: {said[:70]}")
+    return True
+
+
 def _close_notice_modal(adapter: Any) -> bool:
     """Close a dialog that only shows text; once per page."""
     page = adapter.page
-    if _decline_sms_consent(page):
+    if _decline_sms_consent(page) or _decline_login_offer(page):
         return True
     # Never close the dialog that says the application went (see above).
     if success_modal_result(adapter) is not None:

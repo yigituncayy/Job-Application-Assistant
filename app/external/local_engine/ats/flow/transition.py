@@ -40,6 +40,22 @@ from .outcome import PhaseResult, carry_on, restart
 NAME = "transition"
 
 
+def draft_summary(page: Any) -> bool:
+    """A read-only summary of an application: three or more sections to "Edit"."""
+    try:
+        return bool(page.evaluate(r"""() => {
+          const said = e => [e.innerText, e.getAttribute('title'), e.getAttribute('aria-label')].join(' ');
+          const edits = [...document.querySelectorAll('a,button,[role=button]')].filter(e =>
+            /^\s*edit\b/i.test(said(e)) && e.getBoundingClientRect().height > 2);
+          const text = (document.body.innerText || '').slice(0, 60000);
+          return edits.length >= 3 || (edits.length > 0
+            && /\breview (?:and|&) submit\b|information will be submitted/i.test(text));
+        }"""))
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "transition.draft_summary")
+        return False
+
+
 def applies(run: Any) -> bool:
     """Only with a control in hand."""
     return run.action is not None
@@ -148,7 +164,10 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     # job page says "Enviar candidatura ahora"; pressed as the final submit it
     # opened the form and the job ended UNCONFIRMED with nothing sent
     # (2026-11-12).
-    if submit_like and not answer_bearing_before and not wrote_this_job:
+    # ...unless it is the summary of a saved draft: Taleo reopens a draft at
+    # "Review and Submit", this run writes nothing, and the press went out as a
+    # plain Next, past every final check (2026-12-25).
+    if submit_like and not answer_bearing_before and not wrote_this_job and not draft_summary(adapter.page):
         submit_like = False
     # A START BOX OF NAME + EMAIL UNDER AN "APPLY NOW" IS THE ENTRY. Workwolf
     # (Lynn Rodens): "Start Application" = First name / Last name / Email +

@@ -34,6 +34,8 @@ ACTION_SELECTOR = (
     # hibob's "Overview | Application" are href-less <a role="tab">; the
     # Application tab is the form. Only its label can make it a way in.
     '[role="tab"],'
+    # UKG (UltiPro) "Apply now" is <ukg-button>: no role, no tabindex.
+    'ukg-button,'
     # emply's "Apply with E-mail" card is <apply-with-email tabindex="0"
     # class="csa_jobapplyWith">: focusable, clickable, neither link nor button.
     '[tabindex="0"][class*="apply" i]'

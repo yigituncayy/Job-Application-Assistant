@@ -37,6 +37,13 @@ def _plain(text: Any, *, digits: bool = False) -> str:
     return (text if digits else re.sub(r"\d+", "#", text))[:160].strip()
 
 
+def _page_name(url: str) -> str:
+    """Address without session tokens; a short parameter (tab=3, step=2) stays."""
+    base, _, query = url.casefold().partition("?")
+    kept = sorted(p for p in re.split(r"[&#]", query) if 0 < len(p.partition("=")[2]) <= 12)
+    return (base.split("#")[0][-120:] + "?" + "&".join(kept))[:160]
+
+
 def fingerprint(record: dict[str, Any], *, count: int = 1) -> tuple | None:
     """What this record says the engine did; None for a record that says nothing.
 
@@ -52,6 +59,12 @@ def fingerprint(record: dict[str, Any], *, count: int = 1) -> tuple | None:
         # Reaching a new place of a long page is a step of its own.
         if tag == "ORDERED-SCROLL":
             return ("say", tag, msg.split("container=")[-1][:160])
+        # THE NEXT TAB IS NEW. PeopleAdmin's "edit?tab=2 ... tab=6" read as one
+        # address, and an application moving a tab every 4 s was dropped as a
+        # loop (College of New Caledonia, 2026-12-24).
+        page = re.search(r"ad[ıi]m \d+: (https?://\S+)", msg)
+        if page:
+            return ("say", "PAGE", _page_name(page.group(1)))
         # AN ANSWER'S NUMBER IS THE ANSWER. "Start Date Year: 2025" in the job
         # row read as the school row's "2020" again, and J.D. Irving's healthy
         # fill was dropped as a loop (2026-12-20). The same value again is

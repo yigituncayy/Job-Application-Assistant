@@ -178,6 +178,14 @@ def canonical_country_option(value: str) -> str | None:
     own = applicant.own_country_key(value) or applicant.own_country_key(normalized)
     if own:
         return own
+    # The country named twice, or with its ISO code: "Türkiye (Turkey)", "Turkey (TR)", "TR - Turkey".
+    twice = re.fullmatch(r"\s*([^()/|]+?)\s*(?:\(|/|\||\s[-–]\s)\s*([^()/|]+?)\s*\)?\s*", str(value or ""))
+    if twice:
+        keys = [applicant.own_country_key(part) or applicant.own_country_key(normalize_text(part)) for part in twice.groups()]
+        home = applicant.home()
+        codes = {str(getattr(home, "iso2", "") or "").upper(), str(getattr(home, "iso3", "") or "").upper()} - {""}
+        if any(keys) and all(key or part.strip() in codes for key, part in zip(keys, twice.groups())):
+            return next(key for key in keys if key)
 
     # A PICKER DECORATES ITS ROWS, AND THE ROW IS STILL THE COUNTRY.
     #
@@ -655,6 +663,18 @@ def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> 
     if not options:
         return answer
     _bare = str(answer or "").strip()
+    # "I confirm / I do not confirm" IS YES / NO: two rows, one the other's
+    # denial. "Yes" matched neither and the job stopped (Digital Turbine).
+    if _bare.casefold() in {"yes", "no"}:
+        rows = [o for o in options if str(o or "").strip() and not re.match(r"(?i)\s*(?:select|choose|please)\b", str(o))]
+        if len(rows) == 2 and not any(re.match(r"(?i)\s*(?:yes|no)\b", str(o)) for o in rows):
+            deny = r"\b(?:do not|don t|dont|cannot|can not|can t|am not|not)\b"
+            texts = [normalize_text(str(o)) for o in rows]
+            flat = [" ".join(re.sub(r"\b(?:do not|don t|dont|not)\b", " ", re.sub(r"\b(?:cannot|can not|can t)\b", "can", t)).split())
+                    for t in texts]
+            denied = [bool(re.search(deny, t)) for t in texts]
+            if flat[0] and flat[0] == flat[1] and denied[0] != denied[1]:
+                return rows[denied.index(_bare.casefold() == "no")]
     if re.fullmatch(r"\d{1,4}(?:[.,]\d+)?", _bare) and not looks_like_dial_option_list(options) and not any(
             str(o or "").strip() == _bare for o in options):
         bucket = _numeric_bucket(float(_bare.replace(",", ".")), list(options))

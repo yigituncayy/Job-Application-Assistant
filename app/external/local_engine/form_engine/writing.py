@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from app import applicant
 
+from ..dom_utils import clear_of_cover
 from .... import obs
 from ..ai.form_agent_v2 import classify_intent
 from ..models import DetectedField
@@ -11,11 +12,27 @@ from ..utils import normalize_text
 from pathlib import Path
 from playwright.sync_api import Locator
 import re
-from .common import _DOTTED_DATE_COUNTRIES, _MONTH_FIRST_COUNTRIES, _parse_history_date, _same_calendar_date, date_mask, render_date_mask
+from .common import _DOTTED_DATE_COUNTRIES, _MONTH_FIRST_COUNTRIES, _MONTH_NAMES, _parse_history_date, _same_calendar_date, date_mask, render_date_mask
 from .constants import FormEngineConstants
 
 #: The engine's own decision words; never typed into a page.
 STATUS_SENTINEL_RX = re.compile(r"(?:manual[_ ]?required|skip[_ ]?optional|undefined|null)", re.I)
+
+
+def _without_letterhead(text: str) -> str:
+    """The letter from its greeting on, when the box cannot hold all of it.
+
+    Cablenet's box holds 600: a fifth of it went to the name, address and
+    phone the form had already asked for (2026-12-25).
+    """
+    greeting = re.search(r"(?im)^[ \t]*(?:dear|hello|hi|sehr geehrte|say[ıi]n|merhaba)\b", text[:900])
+    if not greeting or not greeting.start():
+        return text
+    head = text[: greeting.start()]
+    # Only a letterhead stands before a greeting: an address or number, no prose.
+    if not re.search(r"@|\d{3}", head) or re.search(r"[a-zçğıöşü]{3,}[.!?]\s", head.replace("@", " ")):
+        return text
+    return text[greeting.start():].lstrip()
 
 
 class FieldWriterMixin(FormEngineConstants):
@@ -41,6 +58,10 @@ class FieldWriterMixin(FormEngineConstants):
         limit = self._text_length_limit(field)
         if limit <= 0 or len(answer) <= limit:
             return answer
+        if field.kind == "textarea":
+            answer = _without_letterhead(answer)
+            if len(answer) <= limit:
+                return answer
         # A SHORT BOX TAKES THE SAME WORDS ABBREVIATED, not a cut word. Taleo's
         # Job Title holds 25: "System & Network Assistant Specialist" became
         # "System & Network Asst. Spec." rather than "...Assistan".
@@ -500,6 +521,47 @@ class FieldWriterMixin(FormEngineConstants):
         except Exception as _obs_exc:  # noqa: BLE001 - advisory
             obs.swallowed(_obs_exc, "_ui5_commit")
 
+    def _fill_through_search_window(self, target: Locator, answer: str) -> bool:
+        """A read-only box whose own link opens a search window (PageUp).
+
+        "Company Name *" cannot be typed: its link opens SearchDialog, a list
+        to search, with "Didn't find what you were looking for?" and a text box
+        when nothing matches. True once the box shows the answer.
+        """
+        link = target.locator("xpath=following-sibling::a[contains(@onclick,'SearchDialog')]").first
+        wanted = str(answer or "").strip()
+        if not wanted or not link.count():
+            return False
+        with self.page.expect_popup(timeout=10000) as opened:
+            link.click(timeout=5000)
+        window = opened.value
+        try:
+            window.wait_for_load_state("domcontentloaded", timeout=15000)
+            box = window.locator("input[type=text][id$=SearchText]").first
+            box.fill(wanted[: int(box.get_attribute("maxlength") or 50)], timeout=8000)
+            window.locator("input[type=submit][id$=SearchButton]").first.click(timeout=8000)
+            other = window.locator(".notFoundWrapper input[type=checkbox]").first
+            other.wait_for(state="visible", timeout=15000)
+            rows = window.locator("select[id$=SearchSelectBox] option")
+            same = next((i for i, text in enumerate(rows.all_inner_texts())
+                         if normalize_text(text) == normalize_text(wanted)), None)
+            if same is not None:
+                window.locator("select[id$=SearchSelectBox]").first.select_option(index=same, timeout=5000)
+            else:
+                other.check(timeout=5000)
+                own = window.locator("#OtherEntryText input[type=text]").first
+                own.fill(wanted[: int(own.get_attribute("maxlength") or 50)], timeout=5000)
+            choose = window.locator("input[type=button][onclick*=SelectButtonPressed]").first
+            # The page enables "Select" on the text box's own key event.
+            if choose.is_disabled():
+                window.locator("#OtherEntryText input[type=text]").first.press("End")
+            choose.click(timeout=5000)
+            self.page.wait_for_timeout(400)
+        finally:
+            if not window.is_closed():
+                window.close()
+        return bool(target.input_value(timeout=2000).strip())
+
     def _fill_field_core(self, field: DetectedField, answer: str) -> None:
         # OUR OWN STATUS WORDS ARE NEVER AN ANSWER. A model replied
         # "manual_required" as the VALUE of SafeAD's "Average grade of masters
@@ -561,6 +623,14 @@ class FieldWriterMixin(FormEngineConstants):
                 raise RuntimeError(
                     "Alanın kimliği doğrulanamadı; yanlış kontrole yazılmadı."
                 )
+        if target.count() and field.kind != "file" and target.evaluate(
+            "el => el.tagName === 'INPUT' && el.readOnly && !!el.parentElement"
+            " && !!el.parentElement.querySelector('a[onclick*=\"SearchDialog\"]')"
+        ):
+            if not self._fill_through_search_window(target, answer):
+                raise RuntimeError(f"Arama penceresi cevabı yazmadı: {field.label}")
+            print(f"      [SEARCH-WINDOW] {str(field.label)[:44]}: {str(answer)[:60]}")
+            return
         if not target.count():
             # A vanished file control is recoverable: the widget replaced it,
             # it did not disappear from the page. Every other kind is a genuine
@@ -1162,7 +1232,168 @@ class FieldWriterMixin(FormEngineConstants):
                 return True
         return False
 
+    def _phone_called_invalid(self, target: Locator) -> bool:
+        """Does the page itself, beside this very box, refuse the number?"""
+        try:
+            return bool(target.evaluate(r"""el => {
+              const rx = /\b(?:in)?valid\b[^.]{0,30}\b(?:phone|mobile|telephone|number)|\b(?:phone|mobile|telephone|number)\b[^.]{0,30}\b(?:invalid|not valid)\b|g[üu]ltige (?:telefon|handy)|ge[çc]erli bir (?:telefon|cep)/i;
+              const shown = n => { const r = n.getBoundingClientRect(), s = getComputedStyle(n);
+                return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05; };
+              let box = el.parentElement;
+              for (let d = 0; box && d < 5; d += 1, box = box.parentElement) {
+                const inputs = [...box.querySelectorAll('input,textarea')].filter(n =>
+                  !['hidden', 'radio', 'checkbox', 'search'].includes(n.type) && shown(n));
+                if (inputs.length > 1) return false;
+                for (const n of box.querySelectorAll('*')) {
+                  const t = [...n.childNodes].filter(c => c.nodeType === 3).map(c => c.nodeValue).join(' ').trim();
+                  if (t && t.length < 160 && rx.test(t) && n.tagName !== 'LABEL' && shown(n)) return true;
+                }
+              }
+              return false;
+            }"""))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_phone_called_invalid")
+            return False
+
+    def _phone_in_stated_shape(self, target: Locator, answer: str) -> str:
+        """The number in the shape the page's own example shows, or "".
+
+        PeopleAdmin says "Please follow the provided format Ex: 555-555-5555"
+        under the box and refuses "+90..." only on its summary page (2026-12-25).
+        """
+        try:
+            shape = str(target.evaluate(r"""el => {
+              const rx = /(?:\bex\b|e\.\s?g|example|format)[^\d(]{0,20}(\(?\d{3}\)?[-. ]?\s?\d{3}[-. ]\d{4})(?!\d)/i;
+              let box = el.parentElement;
+              for (let d = 0; box && d < 3; d += 1, box = box.parentElement) {
+                if ([...box.querySelectorAll('input,textarea,select')].filter(n => n.type !== 'hidden').length > 1) return '';
+                const m = rx.exec(box.innerText || box.textContent || '');
+                if (m) return m[1];
+              }
+              return '';
+            }""") or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_phone_in_stated_shape")
+            return ""
+        national = re.sub(r"\D", "", self._format_phone_for_widget(answer, split_prefix=True, leading_zero=False))
+        if not shape or len(national) != 10:
+            return ""
+        digits = iter(national)
+        return re.sub(r"\d", lambda _m: next(digits), shape)
+
+    def _reshape_sibling_phones(self, written_key: str, answer: str) -> None:
+        """The same number in the page's other phone boxes, in their stated shape.
+
+        "Primary Phone" and "Secondary Phone" are one operation; the second
+        kept "+90..." and its section stayed refused (PeopleAdmin, 2026-12-25).
+        """
+        national = re.sub(r"\D", "", self._format_phone_for_widget(answer, split_prefix=True, leading_zero=False))
+        for other in self.extract_fields():
+            if other.key == written_key or other.kind not in {"tel", "text"} or self._operation_key(other) != "phone:number":
+                continue
+            held = re.sub(r"\D", "", str(other.value or ""))
+            if not held or not held.endswith(national):
+                continue
+            try:
+                box = self._scope.locator(f'[data-eaa-field="{other.key}"]').first
+                stated = self._phone_in_stated_shape(box, answer)
+                if stated and str(other.value).strip() != stated:
+                    box.fill(stated, timeout=2_000)
+                    box.press("Tab")
+                    print("      [PHONE] ikinci telefon kutusu da aynı biçimde yazıldı")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_reshape_sibling_phones")
+
+    def rewrite_refused_phone(self, attempt: int) -> bool:
+        """The site refused Next over the phone FORMAT: same number, next notation.
+
+        STERIS (Phenom) checks it only on Next ("Invalid phone number format.");
+        the box itself never says a word (2026-12-25).
+        """
+        done = False
+        for field in self.extract_fields():
+            if field.kind not in {"tel", "text"} or not field.key or self._operation_key(field) != "phone:number":
+                continue
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            try:
+                written = str(target.input_value(timeout=1_500) or "").strip()
+                national = re.sub(r"\D", "", self._format_phone_for_widget(written, split_prefix=True, leading_zero=False))
+                if len(national) != 10:
+                    continue
+                a, b, c = national[:3], national[3:6], national[6:]
+                shapes = [national, f"{a}-{b}-{c}", f"({a}) {b}-{c}", "0" + national]
+                shapes = [v for v in shapes if v != written]
+                if attempt >= len(shapes):
+                    continue
+                target.click(timeout=2_000)
+                target.press("Control+A")
+                target.press("Backspace")
+                target.press_sequentially(shapes[attempt], delay=20)
+                target.press("Tab")
+                done = True
+                print(f"      [PHONE] site biçimi reddetti; aynı numara {attempt + 2}. biçimde yazıldı")
+                obs.event("phone.format_rewritten", label=str(field.label or "")[:80], attempt=attempt + 1)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "rewrite_refused_phone")
+        return done
+
     def _fill_textual(self, target: Locator, field: DetectedField, answer: str) -> None:
+        """Write the box; a phone number the page refuses is offered in its other formats.
+
+        Mission Bank showed "Please enter a valid phone number" under both
+        phone boxes while "+90..." read as accepted, and Continue did nothing
+        (2026-12-25).
+        """
+        if field.kind in {"tel", "text"} and self._operation_key(field) == "phone:number":
+            stated = self._phone_in_stated_shape(target, answer)
+            if stated:
+                target.click(timeout=2_000)
+                target.fill(stated)
+                target.press("Tab")
+                print("      [PHONE] numara sayfanın örnek biçiminde yazıldı")
+                self._reshape_sibling_phones(field.key, answer)
+                return
+        self._fill_textual_once(target, field, answer)
+        if field.kind not in {"tel", "text"} or self._operation_key(field) != "phone:number":
+            return
+        target.page.wait_for_timeout(250)
+        if not self._phone_called_invalid(target):
+            return
+        try:
+            written = str(target.input_value(timeout=1_000) or "").strip()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_fill_textual.phone_read")
+            return
+        local = self._format_phone_for_widget(answer, split_prefix=True, leading_zero=False)
+        national = re.sub(r"\D", "", local)
+        others = [*self._phone_candidates_for_target(target, answer), national]
+        if len(national) == 10:
+            others.append(f"{national[:3]}-{national[3:6]}-{national[6:]}")
+        for value in dict.fromkeys(others):
+            if not value or value == written:
+                continue
+            try:
+                target.click(timeout=1_500)
+                target.press("Control+A")
+                target.press("Backspace")
+                target.press_sequentially(value, delay=20)
+                target.press("Tab")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_fill_textual.phone_format")
+                return
+            target.page.wait_for_timeout(350)
+            if not self._phone_called_invalid(target):
+                print(f"      [PHONE] site numarayı reddetti; kabul ettiği biçim yazıldı: {len(value)} karakter")
+                obs.event("phone.format_accepted", label=str(field.label or "")[:80])
+                return
+        # Refused in every format: the full international number is the true one.
+        try:
+            target.fill(written)
+            target.press("Tab")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_fill_textual.phone_restore")
+
+    def _fill_textual_once(self, target: Locator, field: DetectedField, answer: str) -> None:
         value = answer
         # AN ISO DATE GOES IN THE SHAPE THE BOX NAMES. ClearCompany's CC-305
         # signature box says it in a tooltip ("Signature date is required in
@@ -1263,7 +1494,7 @@ class FieldWriterMixin(FormEngineConstants):
                 target.page.wait_for_timeout(300)
                 return
         if field.kind == "tel" or (
-            field.kind == "text" and self._operation_key(field) == "phone:number"
+            field.kind in {"text", "number"} and self._operation_key(field) == "phone:number"
         ):
             candidates = self._phone_candidates_for_target(target, answer)
             op_key = self._operation_key(field)
@@ -1292,7 +1523,9 @@ class FieldWriterMixin(FormEngineConstants):
                     f"      ↻ {field.label}: deterministic phone format "
                     f"retry #{candidate_index + 1}"
                 )
-        if field.kind == "number":
+        if field.kind == "number" and self._operation_key(field) == "phone:number":
+            pass  # digits chosen by _phone_candidates_for_target (Piper)
+        elif field.kind == "number":
             candidate = answer.strip().replace(",", ".")
             try:
                 float(candidate)
@@ -1446,6 +1679,7 @@ class FieldWriterMixin(FormEngineConstants):
                         obs.swallowed(_obs_exc, "_fill_textual_date_commit")
                     self._retry_refused_date_format(target, field, str(answer), str(value))
             except Exception:
+                clear_of_cover(target)
                 target.click(force=True)
                 target.press("Control+A")
                 target.type(value)
@@ -1799,6 +2033,22 @@ class FieldWriterMixin(FormEngineConstants):
                 if box.count():
                     box.first.select_option(value)
                     self.page.wait_for_timeout(120)
+                    continue
+                # A CUSTOM HEADER HAS NO CLASS NAMES. STERIS (Phenom) draws its
+                # own two lists; neither was set and the day was clicked in
+                # the current month: May 2026 became 12/01/2026 (2026-12-25).
+                wants_year = "year" in css
+                names = [str(year)] if wants_year else [str(n) for n in _MONTH_NAMES[month]]
+                lists = pop.locator("select")
+                for position in range(min(lists.count(), 4)):
+                    texts = [str(t).strip() for t in lists.nth(position).locator("option").all_inner_texts()]
+                    row = next((i for i, t in enumerate(texts)
+                                if normalize_text(t) in {normalize_text(n) for n in names}), None)
+                    if row is None or (not wants_year and len(texts) != 12):
+                        continue
+                    lists.nth(position).select_option(index=row)
+                    self.page.wait_for_timeout(120)
+                    break
             cell = pop.locator(
                 f".react-datepicker__day--{day:03d}:not(.react-datepicker__day--outside-month)"
                 ":not(.react-datepicker__day--disabled)"
@@ -1811,7 +2061,9 @@ class FieldWriterMixin(FormEngineConstants):
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_pick_react_datepicker_day")
             return False
-        if not value.strip() or str(year) not in value:
+        parts = [int(n) for n in re.findall(r"\d+", value)]
+        named = any(normalize_text(str(n)) in normalize_text(value).split() for n in _MONTH_NAMES[month])
+        if not value.strip() or year not in parts or not (named or month in parts):
             return False
         print(f"      [DATE-API] react-datepicker: {value}")
         return True

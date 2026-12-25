@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 
 from .generic import GenericAdapter
+from ..account_flow import AccountFlowManager
 from ..dom_utils import find_clickable, safe_click
 from ..exceptions import ManualCheckpoint
 from ..models import SubmissionResult
@@ -72,8 +73,8 @@ class SiemensAdapter(GenericAdapter):
         ).first
         login_password = self.page.locator('input[type="password"]').first
         if credentials.get("email") and credentials.get("password") and login_email.count() and login_password.count():
-            login_email.fill(credentials["email"])
-            login_password.fill(credentials["password"])
+            AccountFlowManager._write_secret(login_email, credentials["email"])
+            AccountFlowManager._write_secret(login_password, credentials["password"])
             login = find_clickable(self.page, (r"^log in$", r"^sign in$"))
             if login:
                 self.click_and_wait(login, "Siemens login")

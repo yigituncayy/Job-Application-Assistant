@@ -16,6 +16,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from playwright.sync_api import BrowserContext, Page
 
+from . import search_history
 from .ats_router import ATSRouter
 from .database import ExternalDatabase
 from .job_filters import blocked_title_word, off_field_advert
@@ -646,6 +647,7 @@ class ExternalLinkedInScanner:
         self._filter_drift_repairs = 0
         obs.event("linkedin.filters_locked", filters=self.locked_search["filters"], url=str(url)[:400])
         print(f"[FİLTRE] kilitlendi: {self.locked_search['filters']}")
+        search_history.started(self.locked_search["pairs"])
 
     def prefer_newest(self) -> bool:
         """Re-sort the locked search by date once every result has been seen.
@@ -765,6 +767,7 @@ class ExternalLinkedInScanner:
         if not words:
             return False
         window = str(cfg.get("time_window") or "r604800")
+        search_history.finished(lock["pairs"])
         regions = self._rotation_regions(cfg)
         current = dict(lock["pairs"])
         geo = str(current.get("geoId") or "")
@@ -805,13 +808,16 @@ class ExternalLinkedInScanner:
             pairs.append(("geoId", region[1]))
         pairs.append(("keywords", keyword))
         if window:
+            window = search_history.window(pairs, window)
             pairs.append(("f_TPR", window))
+        search_history.started(pairs)
         lock["pairs"] = pairs
         lock["filters"] = self.filter_state(self.locked_url(0))
         obs.event("linkedin.search_rotated", keyword=keyword, round=index // len(words) + 1,
                   filters=lock["filters"])
         print(f"[FİLTRE] arama bitti; sıradaki rol aranıyor: '{keyword}' "
-              f"({index % len(words) + 1}/{len(words)}, tur {index // len(words) + 1}, son 1 hafta)")
+              f"({index % len(words) + 1}/{len(words)}, tur {index // len(words) + 1}, "
+              f"son {round(int(window[1:]) / 86_400, 1) if re.fullmatch(r'r[0-9]+', window) else '?'} gün)")
         return True
 
     def locked_url(self, start: int = 0) -> str:

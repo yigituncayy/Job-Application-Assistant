@@ -6,6 +6,7 @@ from app import applicant
 from dataclasses import replace
 import re
 
+from ..dom_utils import clear_of_cover
 from .... import obs
 from ..ai.form_agent_v2 import classify_intent
 from ..country_names import dial_search_terms
@@ -242,6 +243,7 @@ class ChoiceWriterMixin(FormEngineConstants):
         except Exception:  # noqa: BLE001
             before = None
         try:
+            clear_of_cover(target)
             target.click(force=True)
             if isinstance(before, list):
                 try:
@@ -594,7 +596,7 @@ class ChoiceWriterMixin(FormEngineConstants):
                 const twin = twinOf(control);
                 const spoken = twin ? optionText(twin) : '';
                 if (spoken && spoken !== clean(twin.getAttribute('value'))) return spoken;
-                return clean(NS.deepTextOf(control, 80)) || clean(control.value);
+                return clean(NS.deepTextOf(control, 80)) || window.__EAA?.besideText?.(control) || clean(control.value);
               };
               const wantedNorm = norm(wanted);
               const wantedBool = boolValue(wanted);
@@ -627,6 +629,11 @@ class ChoiceWriterMixin(FormEngineConstants):
                 ? chosenRoot.querySelector?.(`label[for="${(window.__eaaEsc||CSS.escape)(chosen.id)}"]`)
                 : null) || NS.closestDeep(chosen, 'label') || chosen;
               clickable.click();
+              // THE LABEL CAN BE DEAD. Paylocity wraps the group in an outer
+              // label that cancels clicks on option text; the setter below then
+              // drew a tick React never heard of and Next said "Please select
+              // an option" (2026-12-25). The input's own click is heard.
+              if (chosen.matches('input[type="radio"]') && !chosen.checked) chosen.click();
               if (chosen.matches('input[type="radio"]') && !chosen.checked) {
                 const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')?.set;
                 setter?.call(chosen, true);
@@ -773,7 +780,7 @@ class ChoiceWriterMixin(FormEngineConstants):
                 const twin = twinOf(control);
                 const spoken = twin ? optionText(twin) : '';
                 if (spoken && spoken !== clean(twin.getAttribute('value'))) return spoken;
-                return clean(control.value || control.innerText);
+                return window.__EAA?.besideText?.(control) || clean(control.value || control.innerText);
               };
               // GoHire's options carry their state only as a class token on an
               // indicator inside them ("...-checkbox-checked" / "-unchecked").
@@ -1299,7 +1306,11 @@ class ChoiceWriterMixin(FormEngineConstants):
             return
 
         intent = classify_intent(field.label, field.context_text, kind=field.kind, options=list(field.options or []))
-        if intent in {"EDUCATION_SCHOOL", "EDUCATION_DISCIPLINE"}:
+        # The label alone says it too: inside an education card the context made
+        # Lincoln's "* School" another intent and "Other" was never tried.
+        if intent in {"EDUCATION_SCHOOL", "EDUCATION_DISCIPLINE"} or re.fullmatch(
+                r"(?i)\W*(?:name of )?(?:school|university|college|institution)(?: (?:name|attended))?\W*(?:required)?\W*",
+                str(field.label or "")):
             # THE LIST SAYS WHAT TO PICK WHEN THE SCHOOL IS NOT IN IT. Revolut
             # lists ~200 universities, not Anadolu, and asks for "Other – not
             # listed" in the question itself.
@@ -1308,9 +1319,29 @@ class ChoiceWriterMixin(FormEngineConstants):
                 f"{field.label} {field.context_text}",
             )
             for term in ([named.group(1).strip()] if named else []) + ["Other"]:
+                # A paged list (SuccessFactors draws 100 rows) reaches "Other"
+                # only when it is typed.
                 if self._select_virtualized_dropdown(
                     target, answer=term, known_options=field.options, phone_dial=False
-                ):
+                ) or self._commit_text_autocomplete(target, field, term):
+                    # The receipt holds the row's own words: TEGNA's list says
+                    # "No School/Other", the check compared it with "Other" and
+                    # 40 s of models were asked for a school already answered.
+                    try:
+                        shown = str(target.evaluate(
+                            "n => { const c = n.closest('[class*=\"value-container\"],[class*=\"control\"]');"
+                            " return String((c && c.innerText) || n.value || ''); }") or "").strip()
+                    except Exception:  # noqa: BLE001
+                        shown = ""
+                    if len(shown) <= 40 and re.search(r"(?i)\bother\b", shown):
+                        term = shown
+                    # Another school in the box is a false record, not "Other".
+                    held = str((self._live_control_state(field) or {}).get("value") or "").strip()
+                    if held and not self._looks_like_placeholder(normalize_text(held)) and not re.search(
+                        rf"(?<!\w){re.escape(normalize_text(term))}(?!\w)", normalize_text(held)
+                    ):
+                        print(f"      ! [FORM-AGENT] {field.label[:60]}: {term} seçilmedi, kutuda başka satır var: {held[:40]}")
+                        continue
                     print(f"      [FORM-AGENT] {field.label[:60]}: listede yok -> {term}")
                     # The verifier expects the school; the row written is "Other".
                     self._SUBSTITUTED_ROWS[(normalize_text(field.label), normalize_text(str(answer)))] = term

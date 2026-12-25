@@ -10,6 +10,9 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import Frame, Locator, Page
 
+# 512 remembered patterns are not enough: one form recompiled 20,164 times.
+re._MAXCACHE = max(getattr(re, "_MAXCACHE", 512), 8192)
+
 from ..answer_engine import AnswerEngine
 from ..ai.form_agent_v2 import (
     STRUCTURED_KINDS,
@@ -520,6 +523,11 @@ def _format_history_date_for_field(value: str, field) -> str:
     # (which paints no mask) must have ISO.
     masked = re.search(r"(?i)\b(?:mm\s*[/.\-]\s*(?:dd\s*[/.\-]\s*)?yy|dd\s*[/.\-]\s*mm|yyyy\s*[/.\-]\s*mm)",
                        str(getattr(field, "placeholder", "") or ""))
+    # ...and a box that paints only "YYYY" takes the year alone (Phenom's
+    # education dates went red on "2020-01-01", 2026-12-25).
+    if input_type != "date" and re.fullmatch(
+            r"(?i)\W*(?:yyyy|jjjj|aaaa)\W*", str(getattr(field, "placeholder", "") or "")):
+        return f"{year:04d}"
     if (kind == "date" or input_type == "date") and not masked:
         return f"{year:04d}-{month or 1:02d}-{day or 1:02d}"
     # A MASK THAT NAMES THE MONTH ("From Date MMM d, yyyy", SuccessFactors

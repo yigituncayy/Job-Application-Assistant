@@ -18,6 +18,8 @@ nor an error: it hands the tab to the applicant.
 
 from __future__ import annotations
 
+import re
+
 
 #: Press ledger per job. On the adapter it died with every recovery round:
 #: Slalom's "Continue" was pressed six times (3 + a new adapter + 3) into the
@@ -35,8 +37,16 @@ def _complaint(page: Any) -> str:
 
     said = eval_deep(page, r"""() => {
       const E = window.__EAA, S = E.surface();
-      return E.deepQueryAll('[role="alert"],[class*="error" i],[class*="invalid-feedback" i]')
-        .filter(el => E.live(el, 0, 0, S))
+      // Red text that asks for something is an error too: TalentAlly's "Please
+      // select at least one group." (text-red-600) was reported as a CAPTCHA.
+      const red = el => !el.matches('[class*="text-red" i],[class*="text-danger" i]') || el.matches('[role="alert"],[class*="error" i]')
+        || /\b(?:please (?:select|choose|enter|provide|fill|complete|upload)|is required|required field|invalid|must (?:be|contain))\b/i.test(el.innerText || '');
+      return E.deepQueryAll('[role="alert"],[class*="error" i],[class*="invalid-feedback" i],[class*="text-red" i],[class*="text-danger" i]')
+        .filter(el => E.live(el, 0, 0, S) && red(el))
+        // A box that HOLDS the questions is not a message about them: Dayforce
+        // wraps the form in "form-error-icon" and announces the page title in
+        // an alert; a finished page's Next was refused twice (2026-12-25).
+        .filter(el => !el.querySelector('input:not([type=hidden]),select,textarea,[role="combobox"]') && !/route-announcer/.test(el.id))
         .map(el => String(el.innerText || '').replace(/\s+/g, ' ').trim()).filter(t => t.length > 3)
         // A status line is no complaint: Oracle's "The form Address form
         // loaded" | "Saved" refused the Submit of a finished form (Stantec).
@@ -44,6 +54,32 @@ def _complaint(page: Any) -> str:
         .join('|').slice(0, 800);
     }""", default="")
     return str(said or "")
+
+
+_PHONE_REFUSED = re.compile(
+    r"(?i)\b(?:invalid|not (?:a )?valid|valid)\b[^|]{0,30}\b(?:phone|mobile|telephone)|"
+    r"\b(?:phone|mobile|telephone)\b[^|]{0,40}\b(?:invalid|not valid|format)")
+_PHONE_TRIES: dict[str, int] = {}
+
+
+def phone_format_retried(adapter: Any, label: str) -> bool:
+    """The page refuses the number's notation: write the next one and press again."""
+    if not _PHONE_REFUSED.search(_complaint(getattr(adapter, "page", None))):
+        return False
+    job = str(getattr(getattr(adapter, "job", None), "job_id", "") or id(adapter))
+    attempt = _PHONE_TRIES.get(job, 0)
+    if attempt >= 3:
+        return False
+    _PHONE_TRIES[job] = attempt + 1
+    if not adapter.form.rewrite_refused_phone(attempt):
+        return False
+    # This press is the new notation's first; the old error still on screen is
+    # not its answer, so the same error after it refuses the next one at once.
+    _PRESSES.pop(job, None)
+    adapter.form.extract_fields()
+    repeated_click(adapter, label)
+    _COMPLAINTS[job] = ""
+    return True
 
 
 def repeated_click(adapter, label: str, limit: int = 2) -> bool:
@@ -59,7 +95,9 @@ def repeated_click(adapter, label: str, limit: int = 2) -> bool:
     since: the same press gets the same answer (Cpl's Submit took 31 s each
     time, three times, 2026-12-12). It is refused at once.
     """
-    url = str(getattr(getattr(adapter, "page", None), "url", "") or "").split("#", 1)[0]
+    from .page_loop import _TRACKING_RX
+
+    url = _TRACKING_RX.sub("", str(getattr(getattr(adapter, "page", None), "url", "") or "").split("#", 1)[0])
     # The questions on screen are part of the page: Workday keeps one URL for
     # every step and presses "Save and Continue" on each.
     cached = getattr(getattr(adapter, "form", None), "_extract_cache", None)
@@ -75,8 +113,11 @@ def repeated_click(adapter, label: str, limit: int = 2) -> bool:
     said = _complaint(getattr(adapter, "page", None))
     if count == 1:
         _COMPLAINTS[job] = said
+    elif said and _PHONE_REFUSED.search(said) and _PHONE_TRIES.get(job, 0) < 3:
+        # Not a loop yet: the caller writes the number's next notation.
+        limit = 1
     elif said and said != _COMPLAINTS.get(job, ""):
-        print(f"      [LOOP] '{str(label)[:40]}' zaten basıldı, site hata gösterdi ve hiçbir şey değişmedi: {said[:120]}")
+        print(f"      [LOOP] '{str(label)[:40]}' zaten basıldı, site hata gösterdi ve hiçbir şey değişmedi: {said[:300]}")
         limit = 1
     adapter._last_click_key = key
     adapter._last_click_count = count

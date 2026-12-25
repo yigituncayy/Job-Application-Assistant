@@ -1106,7 +1106,22 @@ root => {
         if (!radio.matches('input')) {
             return clean(radio.innerText) || clean(radio.getAttribute('aria-label')) || clean(radio.value);
         }
-        return clean(radio.getAttribute('aria-label') || radio.closest('label')?.innerText || radio.innerText || radio.value);
+        // 2026-12: a native input whose aria-label is the QUESTION, the same on
+        // every radio of the group; the option ("Yes") is a <p> beside it.
+        // The largest box that holds only this radio is its row.
+        const aria = clean(radio.getAttribute('aria-label'));
+        const group = radio.closest('[role="radiogroup"],fieldset');
+        const twins = aria && group
+            ? [...group.querySelectorAll('input[type="radio"]')].filter(r => clean(r.getAttribute('aria-label')) === aria)
+            : [];
+        if (twins.length > 1) {
+            let row = radio;
+            while (row.parentElement && row.parentElement !== group
+                && row.parentElement.querySelectorAll('input[type="radio"]').length === 1) row = row.parentElement;
+            const own = clean(row.innerText);
+            if (own) return own;
+        }
+        return clean(aria || radio.closest('label')?.innerText || radio.innerText || radio.value);
     };
 
     const commonAncestor = nodes => {

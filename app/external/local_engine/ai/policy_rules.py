@@ -1,6 +1,7 @@
 """Ordered policy dispatch. A matched policy may decline; later policies must not override it."""
 from __future__ import annotations
 
+import re
 from typing import Any
 from .option_matching import (
     _fact,
@@ -8,6 +9,7 @@ from .option_matching import (
 from .... import obs
 from .intent_classification import asks_for_detail
 from .policy_support import UNHANDLED
+from ..utils import normalize_text
 from .semantic_base import _norm_kind, is_bare_boolean
 from .policy_identity import resolve as policy_identity
 from .policy_demographics import resolve as policy_demographics
@@ -65,8 +67,27 @@ def policy_action(
         if result is not UNHANDLED:
             if _bare_boolean_into_explanation(result, options, question, kind):
                 return None
-            return _in_form_language(result, options, question, kind)
+            return _in_form_language(_status_tick_box(result, options, question, kind), options, question, kind)
     return None
+
+
+def _status_tick_box(plan: Any, options: list[str], question: str, kind: str) -> Any:
+    """A recorded denial on a lone tick box is the box left empty.
+
+    Oracle draws "I am Hispanic or Latino." and "Disabled Veteran" as single
+    boxes. "Not Hispanic or Latino" was typed at them, never committed, and
+    five boxes cost ten seconds each on every pass until the job was dropped
+    as a loop (Atlanta, UT Chattanooga, 2026-12-25).
+    """
+    if _norm_kind(kind) != "checkbox" or len(options or []) > 1 or not isinstance(plan, dict):
+        return plan
+    said = normalize_text(str(plan.get("value") or ""))
+    denies = r"\b(?:not|no|non|never|none|don t)\b"
+    if plan.get("intent") not in {"VOLUNTARY_DEMOGRAPHICS", "SENSITIVE_MANUAL"} or not said or is_bare_boolean(said) or not re.search(denies, said):
+        return plan
+    # "I am not a protected veteran" printed on the box itself is ticked.
+    ticked = bool(re.search(denies, normalize_text(question)))
+    return {**plan, "value": "Yes" if ticked else "No"}
 
 
 def _in_form_language(plan: Any, options: list[str], question: str, kind: str) -> Any:

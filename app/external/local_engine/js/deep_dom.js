@@ -881,6 +881,25 @@
     }
     return adopted;
   };
+  /**
+   * The words written right after a bare radio/checkbox, up to the next control
+   * or block. PeopleAdmin writes `<input type=checkbox value=4619> Microsoft
+   * SharePoint` with no label at all; the options were read as "4618, 4619..."
+   * and the model ticked one blind (2026-12-25).
+   */
+  NS.besideText = (control) => {
+    if (!control || !control.matches || !control.matches('input[type="radio"],input[type="checkbox"]')) return '';
+    const inline = 'SPAN,B,STRONG,EM,I,FONT,SMALL,A,SUP,SUB,LABEL';
+    let said = '';
+    for (let n = control.nextSibling; n; n = n.nextSibling) {
+      if (n.nodeType === 3) { said += n.data; continue; }
+      if (n.nodeType !== 1) continue;
+      if (!n.matches(inline) || n.querySelector('input,select,textarea,button')) break;
+      said += ' ' + (n.innerText || n.textContent || '');
+    }
+    said = said.replace(/\s+/g, ' ').trim();
+    return said.length <= 300 && /[\p{L}\d]/u.test(said) ? said : '';
+  };
   if (!window.__eaaListAdopter && window.MutationObserver && document.documentElement) {
     window.__eaaListAdopter = true;
     const LISTS = '[role="listbox"][aria-labelledby],[role="tree"][aria-labelledby],'

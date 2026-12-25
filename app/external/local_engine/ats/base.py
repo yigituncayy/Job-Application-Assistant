@@ -814,6 +814,8 @@ class ATSAdapter(ABC):
                 r"^atmesti visus$", r"^tik b[uū]tini$",
             ),
         )
+        if reject is not None and self._declines_more_than_cookies(reject):
+            reject = None
         if reject is not None:
             try:
                 safe_click(reject, timeout=3_000)
@@ -850,6 +852,35 @@ class ATSAdapter(ABC):
                 self.page.wait_for_timeout(300)
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "handle_cookie_banner")
+
+    def _declines_more_than_cookies(self, button) -> bool:
+        """A bare "Decline" whose own box never says cookie declines something else.
+
+        GovernmentJobs asks the signed-in applicant to accept new Terms of Use
+        (Accept / Decline). "Decline" was pressed as a cookie choice, the site
+        opened AccountSettings?declined=true#delete, and none of its fourteen
+        jobs was ever sent (2026-12-25).
+        """
+        try:
+            said = str(button.evaluate(
+                """el => {
+                  const own = String(el.innerText || el.value || '');
+                  if (/cookie|[cç]erez/i.test(own)) return '';
+                  let node = el;
+                  for (let i = 0; i < 8 && node && node !== document.body; i += 1, node = node.parentElement) {
+                    const text = String(node.innerText || '');
+                    if (/cookie|[cç]erez|tracking|informasjonskapsler|ev[aä]ste/i.test(text)) return '';
+                    if (node.matches('[role=dialog],dialog') && text.length > 40) break;
+                  }
+                  return own.trim();
+                }"""
+            ) or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "handle_cookie_banner.scope")
+            return False
+        if said:
+            obs.event("cookie.decline_not_a_cookie_box", label=said[:40])
+        return bool(said)
 
     def _pass_backup_codes_notice(self) -> bool:
         """A page that only HANDS OUT 2FA backup codes asks nothing: press Next.

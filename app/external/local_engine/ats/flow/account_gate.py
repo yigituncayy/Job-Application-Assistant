@@ -74,6 +74,18 @@ def execute(run: Any) -> PhaseResult:
     adapter = run.adapter
     # A CV registration method beside an existing-account login is a way in,
     # not an auth wall. Observed on Jakala: upload -> Continue -> Sign Up.
+    # AVATURE'S METHOD PAGE: "First time here? With resume" beside the login
+    # box. Its own trigger comes first: a file put into the hidden box without
+    # it does nothing, and the login was then tried with an account that does
+    # not exist (Kyndryl, 2026-12-25).
+    try:
+        door = adapter.page.locator("a.uploadResumeTriggerFile, #methodButton--file").filter(visible=True).count()
+    except Exception:  # noqa: BLE001
+        door = 0
+    if door:
+        from .entry import _feed_hidden_resume_input
+        if _feed_hidden_resume_input(run):
+            return restart("CV başvuru yöntemi girişine verildi")
     attempts = getattr(adapter, "_resume_registration_attempts", set())
     route_url = str(adapter.page.url)
     if route_url not in attempts:

@@ -82,9 +82,10 @@ def home_country_js(*, phone: bool = False) -> str:
         r"const dialAnywhere=v=>new RegExp(" + json.dumps(rf"(^|\D)\+?\s*{number}(\D|$)") + r").test(__hcClean(v));"
         r"const isHomeCountry=(text,value)=>{"
         r"const raw=__hcClean(value);"
-        r"if(raw&&__hcValue.test(raw))return true;"
         r"const shown=__hcClean(text);"
         r"const named=__hcNames.test(__hcNorm(shown));"
+        # Bare dial digits under another country's name are a row number.
+        r"if(raw&&__hcValue.test(raw)&&!(raw===homeDial&&/\p{L}{3}/u.test(shown)&&!named))return true;"
         r"if(dialPlus(shown)&&(!" + shared + r"||named))return true;"
         r"return named;"
         r"};"

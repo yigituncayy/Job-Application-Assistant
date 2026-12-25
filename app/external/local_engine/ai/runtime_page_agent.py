@@ -184,7 +184,13 @@ def _foreign_country(row: str, asked: str) -> bool:
     """
     from .semantic_base import normalize_text as _norm
 
-    name = _norm(str(row or "").split(" (in: ", 1)[0])
+    # "Argentina (+54)" is a phone code whatever the question is called: the
+    # agent clicked it for a +90 number (MetLife, 2026-12-25).
+    shown = str(row or "").split(" (in: ", 1)[0].strip()
+    code = re.fullmatch(r"[^\d+]{2,60}\(?\+\s*(\d{1,4})\)?", shown) or re.fullmatch(r"\(?\+\s*(\d{1,4})\)?[^\d+]{0,60}", shown)
+    if code and applicant.dial() and code.group(1) != str(applicant.dial()).lstrip("+"):
+        return True
+    name = _norm(shown)
     question = _norm(str(asked or ""))
     return (name in _COUNTRY_ROWS or bool(applicant.country(name))) and not applicant.own_country_key(name) and bool(re.search(r"\b(?:country|land|pays|pais|paese|ulke)\b", question)) \
         and not re.search(r"\b(?:work|job|prefer\w*|interested|apply(?:ing)?|position|vacancy|search|filter)\b", question)
@@ -346,6 +352,7 @@ class PageAgentMixin:
                 break
             if start_shape is None:
                 start_shape = _shape(observation)
+                repeated: dict[tuple[str, str, str], int] = {}
             if previous is not None and history:
                 history[-1]["result"] = _describe_change(previous, observation)
                 quiet_steps = quiet_steps + 1 if history[-1]["result"] == "nothing changed" else 0
@@ -377,6 +384,13 @@ class PageAgentMixin:
             obs.event("ai.page_agent_step", step=step, action=name, target=target[:120], reason=reason)
             if name in {"done", "manual_required"}:
                 result.outcome = name
+                break
+            # THE SAME PRESS A THIRD TIME IS A LOOP, whatever the page changes
+            # around it: one radio row was clicked seven times (2026-12-25).
+            pressed = (name, target, str(decision.get("value") or decision.get("option_text") or ""))
+            repeated[pressed] = repeated.get(pressed, 0) + 1
+            if name in {"click", "fill", "select_option"} and repeated[pressed] >= 3:
+                result.outcome = "stalled"
                 break
             # FILES ARE THE ENGINE'S. A click on "Upload" opens the operating
             # system's file dialog, which nothing here can answer (Deel).
@@ -414,7 +428,10 @@ class PageAgentMixin:
                 obs.event("ai.page_agent_job_search_refused", target=target[:120])
                 previous = None
                 continue
-            if name == "click" and _UPLOAD_RX.search(target):
+            # An uploaded file's name downloads it: UTenn's Oracle page became
+            # /downloader and the filled form was gone (2026-12-25).
+            if name == "click" and (_UPLOAD_RX.search(target) or re.search(
+                    r"(?i)\.(?:pdf|docx?|rtf|odt)\s*$", target.split(" (in:")[0])):
                 history.append({"step": str(step), "did": f"click {target}"[:160],
                                 "result": "refused: uploads are done by the engine, not by clicks"})
                 previous = None
@@ -451,9 +468,26 @@ class PageAgentMixin:
                     obs.event("ai.page_agent_legal_refused", target=target[:160])
                     previous = None
                     continue
+                own_address = applicant.own_email(raw.get("value"), _scope_text) if name == "fill" else ""
+                if own_address:
+                    print("      [PAGE-AGENT] e-posta kayıttakiyle değiştirildi")
+                    raw["value"] = own_address
                 chosen_row = target if name == "click" else str(raw.get("option_text") or raw.get("value") or "")
                 asked = " ".join([_scope_text.split(" (in: ", 1)[-1] if " (in: " in _scope_text or name != "click" else "",
                                   str(history[-1].get("did") or "") if history else ""])
+                from .answer_truth import agent_lie
+
+                row_text, _, row_group = chosen_row.partition(" (in: ")
+                # "group (error text)" and "help | question" are how the
+                # observer names a row's question.
+                lie = agent_lie((row_group or _scope_text).rstrip(") "), row_text.strip(), dict(form.profile_data or {})) \
+                    if name in {"click", "select_option", "fill"} else ""
+                if lie:
+                    print(f"      [PAGE-AGENT] reddedildi (kayıt): {did[:120]}")
+                    history.append({"step": str(step), "did": did[:160], "result": f"refused: {lie}"})
+                    obs.event("ai.page_agent_record_refused", target=chosen_row[:120], reason=lie[:120])
+                    previous = None
+                    continue
                 if _foreign_country(chosen_row, asked):
                     print(f"      [PAGE-AGENT] reddedildi (başvuranın ülkesi {applicant.home().name}): {did[:120]}")
                     history.append({"step": str(step), "did": did[:160],
