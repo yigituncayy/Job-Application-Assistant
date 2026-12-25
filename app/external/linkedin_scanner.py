@@ -16,7 +16,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from playwright.sync_api import BrowserContext, Page
 
-from . import search_history
+from . import interrupted, search_history
 from .ats_router import ATSRouter
 from .database import ExternalDatabase
 from .job_filters import blocked_title_word, off_field_advert
@@ -226,6 +226,10 @@ class ExternalLinkedInScanner:
             for r in self.db.list_by_status("LOCAL_PENDING"):
                 if str(r["last_error"] or "") == "applier took the queued link":
                     self.db.set_status(str(r["linkedin_job_id"]), "LINK_QUEUED", "re-queued after an interrupted run")
+            try:
+                interrupted.requeue(self.db, lambda job_id: not job_id.startswith("indeed_"))
+            except Exception as exc:  # noqa: BLE001 - the search goes on without it
+                obs.swallowed(exc, "interrupted.requeue")
         return [
             str(r["linkedin_job_id"]) for r in self.db.list_by_status("LINK_QUEUED")
             if not str(r["linkedin_job_id"]).startswith("indeed_")

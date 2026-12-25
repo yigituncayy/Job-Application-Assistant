@@ -49,6 +49,27 @@ def _false_legal_answers(adapter: Any) -> list[str]:
     return found
 
 
+_DIGITS_ONLY: set[tuple[str, str]] = set()
+_DIGITS_TEXT_JS = """e => { let u = e; for (let i = 0; i < 5 && u.parentElement; i++) { u = u.parentElement;
+  if ([...u.querySelectorAll('input:not([type=hidden]),textarea')].some(x => x !== e && x.getAttribute('aria-hidden') !== 'true')) break;
+  const t = u.innerText || ''; if (/digit|number|ziffer|zahl/i.test(t)) return t; } return ''; }"""
+
+
+def digits_only_box(box: Any, job_id: str = "", label: str = "") -> bool:
+    """The box's own block says "Only digits are allowed" (or said so before in this job)."""
+    import re
+
+    key = (job_id, label.strip())
+    if label and key in _DIGITS_ONLY:
+        return True
+    said = str(box.evaluate(_DIGITS_TEXT_JS) or "")
+    if not re.search(r"\b(?:only (?:digits|numbers)|(?:digits|numbers) only|nur (?:ziffern|zahlen))\b", said, re.I):
+        return False
+    if label:
+        _DIGITS_ONLY.add(key)
+    return True
+
+
 def _digits_where_refused(adapter: Any) -> None:
     """A refused "41500 EUR" goes back in as "41500".
 
@@ -58,10 +79,13 @@ def _digits_where_refused(adapter: Any) -> None:
     """
     import re
 
-    for box in adapter.page.locator("input[aria-invalid='true']:not([type=tel])").all()[:8]:
+    for box in adapter.page.locator("input[aria-invalid='true']:not([type=tel]),textarea[aria-invalid='true']").all()[:8]:
         try:
             value = str(box.input_value(timeout=500) or "").strip()
             hit = re.fullmatch(r"(?:[A-Z]{3}|[€$£])?\s*(\d[\d.,' ]*\d)\s*(?:[A-Z]{3}|[€$£])?", value)
+            if not hit and value and digits_only_box(box):
+                # Deel: "Only digits are allowed" under "41,500 EUR gross per year (about ...)".
+                hit = re.match(r"\D{0,12}(\d[\d.,']*\d)", value)
             if not hit or hit.group(1) == value:
                 continue
             digits = re.sub(r"[.,]\d{2}$", "", hit.group(1))

@@ -209,7 +209,7 @@ def resolve(
         # (e.g., English - C1, Italian - B2, French - A2)" got "Professional"
         # -- the example languages read as the question (2026-11-16).
         asks_list = re.search(
-            r"\b(?:list|name|state|tell us|indicate)\b[^?]{0,40}\blanguages\b|\bwhich languages\b|\blanguages (?:do )?you speak\b"
+            r"\b(?:list|name|state|tell us|indicate)\b[^?]{0,40}\blanguages\b|\b(?:which|what) languages\b|\blanguages (?:do )?you speak\b"
             r"|\bany (?:other )?languages? (?:other than|besides|in addition to)\b"
             r"|\bwelche sprachen\b|\bquelles langues\b|\bqu[eé] idiomas\b|\bhangi diller", normalize_text(question or ""))
         if asks_list and not options:
@@ -222,6 +222,9 @@ def resolve(
                 lvl = str(_fact(facts, applicant, f"{key}_level") or "").strip()
                 cefr = str(_fact(facts, applicant, f"{key}_cefr") or "").strip()
                 if normalize_text(lvl) in {"", "none", "no"} and not cefr:
+                    continue
+                if re.search(r"\bfluen", normalize_text(question or "")) \
+                        and not level_is_fluent(normalize_text(lvl), normalize_text(cefr)):
                     continue
                 if normalize_text(lvl) in {"native", "mother tongue", "anadil"}:
                     parts.append(f"{shown} – Native")

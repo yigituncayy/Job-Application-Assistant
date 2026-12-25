@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .. import obs
+from . import interrupted
 from .local_engine.exceptions import HotSkip
 from .loop_trace import LoopTrace
 
@@ -453,6 +454,7 @@ class Guard:
             self._novel(("f",) + fp)
         elif name == "apply.submit_attempted":
             job.submit_attempted = True
+            interrupted.submit_pressed(job.job_id)
             self._novel(("submit", job.last_url))
         elif name == "apply.verify_by_email":
             # The engine is reading the inbox (≤120 s) for the link that
