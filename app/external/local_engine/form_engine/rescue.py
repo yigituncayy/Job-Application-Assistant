@@ -395,7 +395,7 @@ class FieldRescueMixin(FormEngineConstants):
                       if(byLabel!==semantic && (byLabel || /\b(naam|name|nom|nombre|nome|isim)\b/.test(ownLabel))) semantic=byLabel||'generic_name';
                     }
                     if(semantic) seen.add(semantic);
-                    if(historyOwner(el) && (semantic==='phone' || semantic==='city')) continue;
+                    if((semantic==='phone' || semantic==='city') && historyOwner(el)) continue;
                     // The employer's phone is not the applicant's (Paylocity
                     // workHistory.companyPhone got the profile number).
                     if(semantic && /\b(spouse|partner|husband|wife|next of kin|guardian|company|employer|organi[sz]ation|firm|school|university|institution|college|reference|referee|supervisor|manager|emergency|recruiter|arbeitgeber|firma|unternehmen|werkgever|bedrijf|empresa|entreprise|sirket|isveren|referr|recommend|doporu|empfohlen|consigliat|recomend|aanbevolen|polecon|tavsiye)/.test(hint)) continue;
@@ -403,7 +403,7 @@ class FieldRescueMixin(FormEngineConstants):
                     // A REFEREE'S ROW: its Email sits beside "Reference Name 2" and
                     // names nobody itself (Flexjet got the applicant's e-mail x3).
                     if(semantic && (n=>{for(let a=n.parentElement,d=0;a&&d<6;d+=1,a=a.parentElement){const k=a.querySelectorAll('input:not([type=hidden]),select,textarea').length;if(k>8)break;if(k>=2&&/(^|[^a-z])(referen|referee)/i.test(String(a.innerText||'').slice(0,400)))return true;}return false;})(el)) continue;
-                    if(stepperOwner(el) && semantic==='phone') continue;
+                    if(semantic==='phone' && stepperOwner(el)) continue;
                     // THE DIAL PICKER IS NOT THE NUMBER BOX. Oracle labels its
                     // country-code combobox "Phone Number" and shows "+90";
                     // read as a phone holding only a prefix, it had the whole
@@ -510,6 +510,9 @@ class FieldRescueMixin(FormEngineConstants):
                         fill_value = phone.lstrip('0')
                     elif not country_ok and phone:
                         fill_value = f"+{phone_cc}{phone.lstrip('0')}"
+                        # A type="number" box drops the "+" and reads empty.
+                        if str(loc.get_attribute("type") or "").casefold() == "number":
+                            fill_value = fill_value.lstrip("+")
                     elif country_ok:
                         # The writer's own format choice: a box that keeps
                         # "+90" in its text (Recruitee) read a bare number as
@@ -1329,6 +1332,15 @@ class FieldRescueMixin(FormEngineConstants):
                 self._free_text_rescue_completed.add(rescue_id)
                 continue
 
+            # A HISTORY HE DOES NOT HAVE STAYS EMPTY HERE TOO. The site redrew
+            # the box and dropped the "left blank" stamp, so "Describe any
+            # Volunteer Experience" was written again (Oracle, 2026-12-25).
+            from .answer_selection import _NO_SUCH_HISTORY
+            if not bool(row.get("required", True)) and _NO_SUCH_HISTORY.search(prompt) \
+                    and not prompt.strip().endswith("?"):
+                self._free_text_rescue_completed.add(rescue_id)
+                continue
+
             self._free_text_rescue_attempts[rescue_id] = attempts + 1
 
             field = DetectedField(
@@ -1345,9 +1357,19 @@ class FieldRescueMixin(FormEngineConstants):
                 top=float(row.get("top") or 0.0),
                 frame_url=str(getattr(self._scope, "url", self.page.url) or ""),
             )
-            print(f"      [FREE-TEXT-RESCUE] AI -> {prompt[:160]}")
+            # PAY IS POLICY, NOT PROSE. "What are your salary requirements?" was
+            # answered "competitive and aligned with market rates": no figure
+            # (UltiPro, 2026-12-25). The country's own amount comes first.
+            answer = ""
             try:
-                answer = self.ai_field_resolver(field)
+                plan = self._agent_policy_plan(field) or {}
+                if str(plan.get("intent") or "").startswith(("SALARY", "REFERRAL_SOURCE", "LANGUAGE_FLUENCY")) and str(plan.get("action") or "").startswith("fill"):
+                    answer = str(plan.get("value") or "")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "free_text_rescue.pay")
+            print(f"      [FREE-TEXT-RESCUE] {'POLICY' if answer else 'AI'} -> {prompt[:160]}")
+            try:
+                answer = answer or self.ai_field_resolver(field)
             except Exception as exc:
                 print(
                     f"      [FREE-TEXT-RESCUE] AI error: "

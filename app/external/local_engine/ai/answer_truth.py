@@ -267,6 +267,13 @@ def _claimed_experience(q: str, prefs: dict) -> tuple[str, str] | None:
                  or _HANDS_TRADE.search(q) \
             or _named_employer(q) is not None:
         return None
+    # ANY OTHER NAMED INDUSTRY TOO: "prior experience in the Mobile or Ad Tech
+    # industry?" went Yes (2026-12-25). Their employers were IT and online retail.
+    trade = re.search(r"\b(?:in|within|from) (?:the |an? )?((?:[\w&/-]+ ){1,5}?)(?:industry|industries|sector)\b", q)
+    if trade and (re.search(r"\bad tech\b|\badtech\b", trade.group(1)) or not re.search(
+            r"\b(?:it|ict|information|software|tech|technology|cloud|hosting|saas|e ?commerce|managed|msp|networking|this|our|same|similar)\b",
+            trade.group(1))):
+        return None
     # "Do you have any HOLIDAYS PLANNED?" is a calendar and "worked on
     # AUSTRALIA AND NEW ZEALAND projects" a place; neither is a skill.
     if re.search(r"\b(?:holidays?|vacations?|annual leave|time off)\b", q) or re.search(
@@ -575,6 +582,16 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     if re.match(r"^(?:i|by \w+ing\b.{0,60}\bi) (?:hereby )?(?:acknowledge|certify|confirm|declare|attest)\b", q) \
             and re.search(r"\b(?:truthful\w*|accurate\w*|true and (?:correct|complete|accurate))\b", q):
         return "yes", "the application is answered truthfully"
+    # "I understand that any offers of employment may be conditioned upon my
+    # satisfactory completion of pre-employment screening" is acknowledged; No
+    # was sent as if it asked for a permit (Marmon, 2026-12-25).
+    if re.match(r"^i (?:hereby )?(?:understand|acknowledge|recogni[sz]e) (?:and (?:agree|accept|acknowledge) )?that\b", q) \
+            and not re.search(r"\bi (?:am|have|hold|possess|was)\b", q):
+        return "yes", "understands the employer's statement"
+    # STEM OPT is a student-visa extension; needing a sponsor is another
+    # question (PNC sent Yes, 2026-12-24).
+    if re.search(r"\bstem opt\b", q) and not re.search(r"\bsponsor\w*|\bvisa\b|\bh-?1b\b", q):
+        return "no", "no STEM OPT on record"
     # "Are you willing to complete the applicable site-access and
     # work-authorisation checks?" is consent, not standing (2026-12-16).
     if len(q) <= 220 and _CHECKS.search(q) and not _NEGATED.search(q) and re.search(
@@ -597,7 +614,10 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         record = normalize_text(str(personal.get("criminal_record") or ""))
         if record in {"no", "false", "none"}:
             return "no", "no criminal record"
-    if re.search(r"\b(?:driv\w*(?: s)? licen[cs]e|fuhrerschein|rijbewijs|permis de conduire)\b", q) and not negated:
+    if re.search(r"\b(?:driv\w*(?: s)? licen[cs]e|fuhrerschein|rijbewijs|permis de conduire)\b", q) and not negated and not re.search(
+            # "Driver's License Number / Class / State" asks for a detail of the
+            # licence, never Yes or No (City of Atlanta got "Yes", 2026-12-25).
+            r"\b(?:number|no|nr|nummer|class(?:es)?|state|province|country|expir\w*|issu\w*|type|categor\w*|endorsements?)\W*$", q):
         # A licence of another named country is not the one on record.
         named = re.search(r"\b(canadian|american|us|u s|uk|british|eu|european|german|dutch|french|swiss|irish|australian|ontario|quebec|state)\b[^?]{0,25}\bdriv", q)
         if named and not applicant.home().mentioned_in(named.group(1)) and not (
@@ -650,6 +670,15 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
                 r"\b(?:bachelor\w*|b ?sc|undergraduate)\b\s*(?:\w+\s+){0,2}(?:or|and/or|/)\s+(?:a\s+)?(?:master|msc|mba|phd|doctor)", q):
             return ("yes" if applicant.degree_level() >= (4 if re.search(r"\b(?:phd|doctor)\w*\b", q) and not re.search(
                 r"\b(?:master|msc|mba)\w*\b", q) else 3) else "no"), "highest degree on record"
+        # "A DEGREE ..., PLUS AT LEAST FIVE YEARS" ASKS FOR BOTH. The degree alone
+        # said Yes one page before the form asked for the years and got 3
+        # (Dayforce, 2026-12-25). "A degree OR five years" is met by the degree.
+        both = _years_asked(q)
+        career = applicant.total_years()
+        if both is not None and career and both > career and re.search(
+                r"\b(?:degree|bachelor\w*|b ?sc)\b.*\b(?:plus|and|with|along with|as well as|combined with)\b"
+                r"(?: (?:a |an )?(?:at least|minimum(?: of)?|min|over|more than))? (?:\w+ )?(?:\(?\d+\)? ?\+? ?)?(?:or more )?(?:years?|yrs?)\b", q):
+            return "no", f"degree on record, but {career:g} years of experience against {both}"
         return ("yes" if applicant.degree_level() >= 2 else "no"), applicant.degree_line() or "no degree on record"
     if re.search(r"\b(?:master\w*|msc|mba|ph ?d|doctorate)\b.{0,20}\bdegree\b|\bdo you have an? (?:master|msc|mba|phd)", q) and not negated:
         wants = 4 if re.search(r"\b(?:ph ?d|doctorate)\b", q) and not re.search(r"\b(?:master\w*|msc|mba)\b", q) else 3
@@ -765,6 +794,48 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
 
 _YES_WORDS = re.compile(r"^(?:yes|ja|oui|si|sí|sim|tak|evet|true|y|da|ano|igen|kyllä|i do|i am|i have|i can|i will)\b")
 _NO_WORDS = re.compile(r"^(?:no|nein|non|nee|nie|hayir|hayır|false|n|nej|ne|i do not|i don t|i am not|i have not|i cannot)\b")
+
+
+def agent_lie(question: str, row: str, profile_data: Any) -> str:
+    """Why the page agent may not choose ``row`` for ``question``; "" when it may.
+
+    Its clicks never pass the answer gates: it chose YES for "Do you hold a
+    valid MD-102 certification?" with no certificate on record (Billennium,
+    2026-12-25).
+    """
+    # A SCHOOL HE DID NOT ATTEND. The agent went for "Istanbul Technical
+    # University" when the list lacked his own (TEGNA, 2026-12-25).
+    named = normalize_text(str(row or ""))
+    if re.search(r"(?i)\b(?:school|university|college|institution)\b", str(question or "")[:80]) \
+            and not re.search(r"(?i)\b(?:why|how|describe|explain|tell us)\b", str(question or "")) \
+            and re.search(r"\b(?:university|universitesi|institute|college|academy|polytechnic)\b", named) \
+            and not re.search(r"\b(?:other|not listed|bachelor|degree)\b", named):
+        kind = {"university", "universitesi", "institute", "college", "academy", "polytechnic", "of", "the", "school"}
+        schools = [set(normalize_text(str(e.get("school") or "")).split()) - kind
+                   for e in list(_profile(profile_data).get("education") or []) if isinstance(e, dict)]
+        schools = [s for s in schools if s]
+        if schools and not any(s & set(named.split()) for s in schools):
+            return "the applicant did not attend that school; choose Other / Not listed"
+    # A POSTAL CODE IS WHERE HE LIVES. "Provide valid Canadian postal code": the
+    # agent made up one and it stayed in the portal's draft (2026-12-25).
+    if re.search(r"(?i)\b(?:postal|post ?code|zip|plz|postleitzahl)\b", str(question or "")[:60]):
+        own = re.sub(r"\W", "", str(dict(_profile(profile_data).get("personal") or {}).get("postal_code") or "")).casefold()
+        typed = re.sub(r"\W", "", str(row or "")).casefold()
+        if own and typed and any(c.isdigit() for c in typed) and own not in typed:
+            return "that is not the applicant's postal code; never invent one"
+    said = polarity(row)
+    if not said or len(str(row or "")) > 60:
+        return ""
+    asked = str(question or "").strip()
+    verdict = expected_yes_no(asked, profile_data)
+    if verdict is not None:
+        return "" if verdict[0] == said else f"the record says {verdict[0].upper()} ({verdict[1]})"
+    if said == "yes" and not [c for c in list(_profile(profile_data).get("certifications") or []) if c] and re.search(
+            r"(?i)\b(?:do|are|have) you\b.{0,40}\b(?:hold|have|possess|obtained|certified|current|active)\b.{0,80}"
+            r"\b(?:certification|certificate|certified|licen[cs]ed? as)\b|\bare you .{0,30}\bcertified\b", asked) \
+            and not re.search(r"(?i)\bbirth|medical|police|criminal|good conduct|driv|willing|able to obtain\b", asked):
+        return "the applicant holds no certification; the true answer is NO"
+    return ""
 
 
 def polarity(answer: str) -> str:

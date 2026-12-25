@@ -73,6 +73,8 @@ def asks_former_employee(text: str) -> bool:
     # "Have you worked with Envista or an affiliate company under any
     # capacity?": the company plus its affiliates is the employer (2026-11-11).
     group = re.search(r"\b(?:worked|work|been employed)\b.{0,60}\bor (?:an?|any|its|one of its) (?:affiliat\w*|subsidiar\w*|group compan\w*)", text)
+    # "Are you a current or former City of Philadelphia employee?"
+    group = group or re.search(r"\b(?:current(?:ly)?|present) (?:or|and|/) (?:former|past|previous)\b.{0,60}\bemployee\b", text)
     if not group and not _contains_any(text, _FORMER_EMPLOYEE_MARKERS):
         return False
     names_employer = group or re.search(

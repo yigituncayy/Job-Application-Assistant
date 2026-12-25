@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from app import applicant
 
+from ..dom_utils import clear_of_cover
 from .... import obs
 from ..ai.form_agent_v2 import STRUCTURED_KINDS
 from ..ai.intent_classification import asks_for_detail
@@ -32,8 +33,13 @@ from .common import (
     _MONTH_NAMES,
 )
 from .constants import FormEngineConstants
+from .silent_lists import SilentLists
 
 from .answers import AnswerSelectionMixin
+
+
+#: (host, label) of country lists that never answered a typed search, this run.
+_SILENT_COUNTRY_SEARCH = SilentLists("silent_country_search")
 
 
 class FieldAgentMixin(FormEngineConstants):
@@ -261,6 +267,7 @@ class FieldAgentMixin(FormEngineConstants):
                 obs.swallowed(_obs_exc, "_discover_live_options.preopen")
             try:
                 if target_meta.get("expanded") != "true":
+                    clear_of_cover(target)
                     target.click(force=True, timeout=1000)
                 opened = True
             except Exception:
@@ -393,6 +400,12 @@ class FieldAgentMixin(FormEngineConstants):
                 ):
                     keep_open = True
                     self._discovery_open_key = str(field.key or "")
+                # A LIST LEFT OPEN IS ALWAYS REMEMBERED. Workday's veteran list
+                # was read, the optional question skipped, and nobody knew it
+                # was open: the next click ("I agree") landed on its row "I
+                # identify as ... protected veterans" and went out (2026-12-25).
+                elif keep_open:
+                    self._discovery_open_key = str(field.key or "")
                 try:
                     if not keep_open:
                         self._safe_escape()
@@ -427,6 +440,7 @@ class FieldAgentMixin(FormEngineConstants):
         if merged and tag != "select":
             merged = self._reveal_applicant_country_rows(field, target, merged)
             merged = self._reveal_salutation_row(field, target, merged)
+            merged = self._reveal_own_city_row(field, merged)
         if merged:
             self._agent_live_option_cache[cache_key] = merged
             self._agent_live_option_cache[semantic_key] = merged
@@ -456,6 +470,27 @@ class FieldAgentMixin(FormEngineConstants):
             self._safe_escape()
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_reveal_salutation_row")
+        return [*merged, *found[:1]]
+
+    def _reveal_own_city_row(self, field: DetectedField, merged: list[str]) -> list[str]:
+        """Meta's "Current location" opens on its 159 offices; the applicant's
+        city is one search away. No office was true, every model gave up and
+        Submit was refused over an empty box (2026-12-25)."""
+        from ..utils import canonical_country_option
+
+        if field.kind != "combobox" or len(merged) < 50 or getattr(field, "multiple", False):
+            return merged
+        cities = [normalize_text(c) for c in applicant.city_spellings() if c]
+        if any(c in normalize_text(str(row)) for c in cities for row in merged) or classify_intent(
+            field.label, field.context_text, kind=field.kind, options=list(merged),
+        ) not in {"CURRENT_LOCATION", "CURRENT_CITY", "PROFILE_CITY"}:
+            return merged
+        rows = [str(r) for r in self._typed_rows(field, applicant.city())]
+        # "Istanbul, Istanbul Province, Turkey", not "Tuzla, Istanbul".
+        own = [r for r in rows if any(normalize_text(r).startswith(c) for c in cities)]
+        found = [r for r in own if canonical_country_option(r.split(",")[-1])] or own
+        if found:
+            print(f"      [FORM-AGENT] {field.label[:60]}: uzun listede arandı; listedeki adı: {found[0]!r}")
         return [*merged, *found[:1]]
 
     @property
@@ -540,11 +575,22 @@ class FieldAgentMixin(FormEngineConstants):
             # search and thrown away, "Asia/Pacific Other" sent (H-FARM).
             return joined if intent != "RESIDENCE_COUNTRY" and is_home_demonym(joined) else ""
 
+        # A LIST THAT IGNORES TYPING IGNORES EVERY STEM. Paylocity's Country
+        # kept its first page through three searches: 35 s each time, twice a
+        # form, and the writer then found "Turkey" in 2 s (2026-12-25).
+        import time as _time
+        from urllib.parse import urlsplit
+
+        silent_key = (urlsplit(str(self.page.url or "")).netloc, normalize_text(str(field.label or "")))
+        if silent_key in _SILENT_COUNTRY_SEARCH:
+            return merged
         found: list[str] = []
+        reacted = False
         for stem in self._COUNTRY_SEARCH_STEMS:
             self._check_cancelled()
             if not self._type_search_term(target, field, stem):
                 break
+            stem_deadline = _time.monotonic() + 7.0
             # The filter answers from the server: read at once, the rows are
             # still the first page ("Afghan ... "), and all three searches were
             # over in 3 s without seeing Türkiye (H-FARM, 2026-12-12).
@@ -552,10 +598,16 @@ class FieldAgentMixin(FormEngineConstants):
             for _ in range(7):
                 rows = self._wait_for_real_dropdown_options(1800, target)
                 found = [name for name in (applicant_row(row) for row in rows) if name]
-                if found or (rows and [str(row) for row in rows[:8]] != before and len(rows) < 60):
+                changed = bool(rows) and [str(row) for row in rows[:8]] != before
+                reacted = reacted or changed or bool(getattr(self, "_list_said_empty", False))
+                if found or (changed and len(rows) < 60) or (not reacted and _time.monotonic() >= stem_deadline):
                     break
                 self.page.wait_for_timeout(350)
             if found:
+                break
+            if not reacted:
+                _SILENT_COUNTRY_SEARCH.add(silent_key)
+                obs.event("options.country_search_silent", host=silent_key[0], label=silent_key[1][:80])
                 break
         try:
             self._clear_text_control(field)
@@ -640,6 +692,40 @@ class FieldAgentMixin(FormEngineConstants):
         if years >= max(4, int(len(values) * 0.8)):
             return "year"
         return ""
+
+    def _start_date_part_plan(self, field: DetectedField, options: list[str]) -> dict[str, Any] | None:
+        """Day / Month / Year boxes under "when would you be available to start?".
+
+        PageUp names each box "<question> Day" through aria-labelledby; read as
+        a bare "Day" the model guessed 1 June, and the year box cut
+        "Immediately" to "Imme" (2026-12-25). Each part takes its own piece of
+        the applicant's start date.
+        """
+        from ..ai.option_matching import _availability_date
+        from .answer_selection import _date_for_part, _date_part_of_field
+
+        if str(field.kind or "") not in {"select", "combobox", "text"} or not _date_part_of_field(field):
+            return None
+        question = str(field.label or "")
+        try:
+            question += " " + str(self.field_locator(field.key).evaluate(
+                "el => (el.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean)"
+                ".map(id => (el.getRootNode().getElementById?.(id) || {}).innerText || '').join(' ')"
+            ) or "")
+        except Exception as exc:  # noqa: BLE001 - the label alone still decides
+            obs.swallowed(exc, "start_date_part.question")
+        if not re.search(r"(?i)\bavailable to (?:start|begin|commence)\b|\b(?:can|could|would) you (?:be able to )?(?:start|begin)\b"
+                         r"|\b(?:available|desired|earliest|preferred|possible) start date\b|\bdate available\b", question):
+            return None
+        profile = dict(self.profile_data or {})
+        day = _availability_date(dict(profile.get("facts") or {}), dict(profile.get("personal") or {})) or date.today().isoformat()
+        value = _date_for_part(replace(field, options=list(options or [])), day)
+        return {
+            "status": "planned", "intent": "START_AVAILABILITY",
+            "action": "select_option" if options else "fill_text", "value": value,
+            "confidence": 0.98, "grounding_keys": ["start_availability"],
+            "short_reason": "one part of the start date",
+        }
 
     def _dial_option_plan(self, intent: str, options: list[str]) -> dict[str, Any] | None:
         """Answer a dial-code picker with the applicant's own calling code."""
@@ -837,7 +923,8 @@ class FieldAgentMixin(FormEngineConstants):
         leave_open = self._discovered_list_reusable(prepared)
         try:
             options = self._discover_live_options(prepared, leave_open=leave_open)
-            if not options and prepared.kind == "combobox" and not self._known_search_box(prepared):
+            if not options and prepared.kind == "combobox" and not self._known_search_box(prepared) \
+                    and not self._suggestions_known_silent(prepared):
                 # A LIST THAT HAS JUST APPEARED OPENS EMPTY. Skeeled mounts
                 # its licence-class list when "Yes" is clicked; read at once
                 # it gave no rows, and "Yes" -- the only answer a list-less
@@ -977,6 +1064,13 @@ class FieldAgentMixin(FormEngineConstants):
         # answered, and the required status list stopped the job (2026-11-14).
         # A list below counts only when its name is more than one word
         # ("School/Institution Name"), not a bare "Country".
+        # "* School" is the list of "enter name of College/University here"
+        # (Lincoln); the box was bound to Degree and stayed empty.
+        school = r"\b(?:school|college|university|institution)\b"
+        if not named and re.search(school, child):
+            named = [item for item in fields if item.kind in structured and item.fingerprint != current.fingerprint
+                     and re.fullmatch(rf"\W*(?:name of )?{school}(?: (?:name|attended))?\W*",
+                                      normalize_text(str(item.label or "")))]
         before = [item for item in named if fields.index(item) < idx]
         after = [item for item in named if fields.index(item) > idx
                  and len(normalize_text(str(item.label or "")).strip(" *").split()) >= 2]
@@ -1007,7 +1101,7 @@ class FieldAgentMixin(FormEngineConstants):
         ):
             return "active", None
         if condition == "OTHER_SELECTED":
-            active = any(token in raw for token in other_tokens)
+            active = any(re.search(rf"(?<!\w){re.escape(token)}", raw) for token in other_tokens)
         elif condition == "PARENT_YES":
             active = raw in yes_tokens or raw.startswith("yes ") or raw.startswith("ja ")
         elif condition == "PARENT_NO":
@@ -1016,7 +1110,38 @@ class FieldAgentMixin(FormEngineConstants):
             return "unknown", parent
         return ("active" if active else "inactive"), parent
 
+    def _date_beside_signature(self, field: DetectedField) -> str:
+        """Today, for a bare "Date" box on the same line as a signed name, or "".
+
+        SuccessFactors' date picker lives in a shadow root: its label is
+        "Date: MM/DD/YYYY datePicker" and it carries no context, so a model
+        signed Lincoln's form with the date of birth (2026-12-25).
+        """
+        label = str(field.label or "")
+        bare = re.sub(r"(?i)\b(?:mm|dd|yyyy|yy|date ?picker)\b|[^a-z]", " ", label.casefold())
+        if str(field.kind or "") not in {"text", "date"} or bare.split() not in (["date"], ["date", "signed"], ["signature", "date"]):
+            return ""
+        top = float(getattr(field, "top", 0) or 0)
+        try:
+            near = [f for f in self.extract_fields()
+                    if f.key != field.key and abs(float(getattr(f, "top", 0) or 0) - top) <= 60]
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_date_beside_signature")
+            return ""
+        if not any(re.search(r"(?i)\bsignature\b|^\W*full (?:legal )?name\b", str(f.label or "")) for f in near):
+            return ""
+        today = date.today()
+        if re.search(r"(?i)\bdd\W+mm\b", label):
+            return today.strftime("%d/%m/%Y")
+        return today.strftime("%m/%d/%Y") if re.search(r"(?i)\bmm\W+dd\b", label) else today.isoformat()
+
     def _agent_policy_plan(self, field: DetectedField) -> dict[str, Any] | None:
+        signed_on = self._date_beside_signature(field)
+        if signed_on:
+            return {
+                "status": "planned", "intent": "SIGNATURE_DATE", "action": "fill_date", "value": signed_on,
+                "confidence": 1.0, "grounding_keys": [], "short_reason": "date beside a signature is today",
+            }
         # V67: profile/contact identity has an authoritative local source and
         # must NEVER inherit policy intent from neighboring wrapper text.
         # Teamtailor exposed Visa Sponsorship in the same section as First Name
@@ -1127,6 +1252,9 @@ class FieldAgentMixin(FormEngineConstants):
                 "confidence": 0.97, "grounding_keys": ["profile"],
                 "short_reason": "tool/method experience question; closest real experience carries over",
             }
+        start_part = self._start_date_part_plan(policy_field, policy_options)
+        if start_part:
+            return start_part
         if intent == "UNKNOWN":
             return None
         # The reason for leaving is the applicant's own stated sentence
@@ -1202,13 +1330,22 @@ class FieldAgentMixin(FormEngineConstants):
                 str(policy_field.label or ""),
             ):
                 calendar_part = ""
+            # THE DAY BOX OF THE SAME DATE. Month and year became today's, "Day"
+            # took the first row: "December 1" on the 25th (Oracle, 2026-12-25).
+            day_rows = [str(o).strip().lstrip("0") for o in (policy_options or []) if str(o).strip().isdigit()]
+            if (not calendar_part and intent == "START_AVAILABILITY" and 28 <= len(day_rows) <= 31
+                    and day_rows == [str(n) for n in range(1, len(day_rows) + 1)]
+                    and re.search(r"(?i)\bday\W*$", str(policy_field.label or ""))):
+                calendar_part = "day"
             if calendar_part:
                 today = date.today()
                 wanted = (
                     str(today.year) if calendar_part == "year"
+                    else str(today.day) if calendar_part == "day"
                     else today.strftime("%B")
                 )
-                match = find_option(wanted, policy_options)
+                match = find_option(wanted, policy_options) if calendar_part != "day" else next(
+                    (o for o in policy_options if str(o).strip().lstrip("0") == wanted), None)
                 if match:
                     print(
                         f"      [CALENDAR] {policy_field.label[:44]}: takvim "

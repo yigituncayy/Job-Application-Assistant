@@ -13,10 +13,20 @@ from ..utils import normalize_text
 from playwright.sync_api import Locator
 import re
 from .constants import FormEngineConstants
+from .silent_lists import SilentLists
+
+
+#: (host, label) of boxes whose suggestion list never opened.
+_SILENT_SUGGESTIONS = SilentLists("silent_suggestions")
 
 
 class AutocompleteMixin(FormEngineConstants):
     """Type-ahead text controls that commit only on a real suggestion."""
+
+    def _suggestions_known_silent(self, field: DetectedField) -> bool:
+        """This box was asked on this site before and never opened a list."""
+        from urllib.parse import urlsplit
+        return (urlsplit(str(self.page.url or "")).netloc, normalize_text(str(field.label or ""))) in _SILENT_SUGGESTIONS
 
     def _text_autocomplete_expected(self, target: Locator, field: DetectedField) -> bool:
         """True for text controls that require committing a popup suggestion."""
@@ -485,6 +495,13 @@ class AutocompleteMixin(FormEngineConstants):
         # search already knew. When nothing on the control advertises a popup,
         # one empty search is the answer: the typed text stands.
         advertises = self._control_advertises_popup(target)
+        # Asked once on this site and never opened: one short look is enough
+        # (Paylocity Address + Postal Code cost 11 s each, every job).
+        from urllib.parse import urlsplit
+        silent_key = (urlsplit(str(self.page.url or "")).netloc, normalize_text(str(field.label or "")))
+        # A postal code is typed, not picked: it never earns the long wait.
+        known_silent = silent_key in _SILENT_SUGGESTIONS or bool(
+            re.search(r"\b(?:zip|postal|post ?code|postcode|plz|postleitzahl)\b", silent_key[1]))
         # Workday prompts search on Enter. Waiting for an empty list first
         # costs several seconds and can select rows from the previous query.
         try:
@@ -517,7 +534,7 @@ class AutocompleteMixin(FormEngineConstants):
             # chance -- and on a plain <input> it is the whole cost of asking.
             tried_terms += 1
             options = self._wait_for_real_dropdown_options(
-                (2400 if index == 0 else 1600) if advertises else 1200, target
+                900 if known_silent else (2400 if index == 0 else 1600) if advertises else 1200, target
             )
             # "No options" is the widget saying it searched: the reopen and
             # the nudge below are for a widget that never did.
@@ -528,9 +545,9 @@ class AutocompleteMixin(FormEngineConstants):
             # Lever's box needs exactly this and advertises nothing, so the
             # nudge stays on both paths; it is what a plain-looking control
             # gets before we conclude it has no list to give.
-            if not options and not submitted and not said_empty and self._ensure_popup_open(target):
+            if not options and not submitted and not said_empty and not known_silent and self._ensure_popup_open(target):
                 options = self._wait_for_real_dropdown_options(1200, target, term)
-            if not options and not submitted and not said_empty and index < 2:
+            if not options and not submitted and not said_empty and not known_silent and index < 2:
                 if self._nudge_autocomplete(target, term):
                     options = self._wait_for_real_dropdown_options(
                         1600 if advertises else 1200, target
@@ -568,6 +585,7 @@ class AutocompleteMixin(FormEngineConstants):
                     f"      [AUTOCOMPLETE] {field.label[:60]}: öneri listesi hiç açılmadı; "
                     "yazılan değer kabul edildi"
                 )
+                _SILENT_SUGGESTIONS.add(silent_key)
                 return False
             # Still nothing: some prompts only query on Enter. Workday's Skills
             # box is one, and without this the engine reads the previous

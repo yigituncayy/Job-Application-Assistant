@@ -19,6 +19,7 @@ next healthy route in the same order answers instead.
 from __future__ import annotations
 import hashlib
 import json
+import os
 import time
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -262,8 +263,44 @@ _recent: dict[str, list[bool]] = {}
 
 #: How the route's last call went: 0 quick answer, 1 slow answer, 2 no answer.
 _last_rank: dict[str, int] = {}
+_rank_seen: dict[str, float] = {}
 #: Slower than this is behind every quicker route for the next question.
 _SLOW_ANSWER_SECONDS = 9.0
+
+
+#: The last ranks, kept an hour for the next process: every start asked the
+#: routes that had just timed out first again (1,800 s in one day, 2026-12-25).
+_RANK_FILE = _STATE_FILE.with_name("ai_route_ranks.json")
+_RANK_SECONDS = 3600.0
+_ranks_loaded = False
+
+
+def _load_ranks() -> None:
+    global _ranks_loaded
+    if _ranks_loaded:
+        return
+    _ranks_loaded = True
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return
+    try:
+        rows = json.loads(_RANK_FILE.read_text(encoding="utf-8"))
+        for key, (rank, seen) in rows.items():
+            if time.time() - float(seen) < _RANK_SECONDS:
+                _last_rank.setdefault(key, int(rank))
+                _rank_seen.setdefault(key, float(seen))
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+
+
+def _save_ranks() -> None:
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return
+    try:
+        temp = _RANK_FILE.with_suffix(".tmp")
+        temp.write_text(json.dumps({k: [r, _rank_seen.get(k, 0)] for k, r in _last_rank.items()}), encoding="utf-8")
+        temp.replace(_RANK_FILE)
+    except OSError:
+        pass  # only the order of the next start depends on it
 
 
 def by_health(roles, model_for) -> list:
@@ -274,6 +311,9 @@ def by_health(roles, model_for) -> list:
     (25 s) in that order, each time, before Cohere (3 s): 71 s for one
     "Willing to relocate" box (2026-12-20, MDA Space).
     """
+    with _lock:
+        _load_ranks()
+
     def rank(role) -> int:
         try:
             model = model_for(role)
@@ -301,7 +341,10 @@ def note_route_outcome(model, *, ok: bool, seconds: float = 0.0) -> None:
         return
     with _lock:
         key = _key(model)
+        _load_ranks()
         _last_rank[key] = 2 if not ok else 1 if seconds > _SLOW_ANSWER_SECONDS else 0
+        _rank_seen[key] = time.time()
+        _save_ranks()
         recent = _recent.setdefault(key, [])
         recent.append(ok)
         del recent[:-_RECENT_WINDOW]
@@ -330,9 +373,17 @@ def note_route_outcome(model, *, ok: bool, seconds: float = 0.0) -> None:
 
 
 def disable_for_run(model, reason: str) -> None:
-    """Take a route out of this process without persisting anything."""
+    """Take a route out of this process.
+
+    A model the provider says is GONE is also remembered for the next starts:
+    ModelScope's withdrawn Qwen was asked again (4 s) in every new process.
+    """
     with _lock:
         _dead[_key(model)] = str(reason or "unusable")[:160]
+        if str(reason or "").startswith("model gone"):
+            _write_cache({_cache_id(model): {
+                "state": "dead", "detail": str(reason)[:160], "until": time.time() + 3 * 86400,
+            }})
 
 
 #: A rate limit with no usable Retry-After is still a rate limit: keep the

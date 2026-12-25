@@ -61,25 +61,31 @@ def status_of(job_id: str) -> str:
     return str(row[0]) if row else "?"
 
 
-def tab_urls() -> set[str]:
-    from playwright.sync_api import sync_playwright
+def tab_urls() -> set[str] | None:
+    """The ids of the open tabs; None when the browser did not answer."""
+    import json
+    import urllib.request
     try:
-        with sync_playwright() as p:
-            b = p.chromium.connect_over_cdp("http://127.0.0.1:9331")
-            return {x.url for c in b.contexts for x in c.pages}
+        with urllib.request.urlopen("http://127.0.0.1:9331/json/list", timeout=8) as reply:
+            return {t["id"] for t in json.load(reply) if t.get("type") == "page"}
     except Exception:  # noqa: BLE001
-        return set()
+        return None
 
 
-def close_new_tabs(before: set[str]) -> None:
-    from playwright.sync_api import sync_playwright
+def close_new_tabs(before: set[str] | None) -> None:
+    """Close the tabs this job opened, by id. By address, a tab waiting for the
+    user's CAPTCHA was closed once its own address had changed (2026-12-25)."""
+    import json
+    import urllib.request
+    if before is None:
+        return
     try:
-        with sync_playwright() as p:
-            b = p.chromium.connect_over_cdp("http://127.0.0.1:9331")
-            for c in b.contexts:
-                for x in c.pages:
-                    if x.url not in before and "linkedin.com" not in x.url and x.url != "about:blank":
-                        x.close()
+        with urllib.request.urlopen("http://127.0.0.1:9331/json/list", timeout=8) as reply:
+            tabs = json.load(reply)
+        for tab in tabs:
+            if tab.get("type") == "page" and tab["id"] not in before \
+                    and "linkedin.com" not in tab["url"] and tab["url"] != "about:blank":
+                urllib.request.urlopen(f"http://127.0.0.1:9331/json/close/{tab['id']}", timeout=8).read()
     except Exception:  # noqa: BLE001
         pass
 
@@ -131,7 +137,7 @@ def run(job_id: str, quiet: float, keep_tab: bool) -> str:
         m = re.search(r"alan atlandı|! (.{0,60})", text)
         if m:
             counts[text.strip()[:70]] += 1
-            if counts[text.strip()[:70]] >= 2:
+            if counts[text.strip()[:70]] >= (4 if "CV" in m.group(0) + text or "Resume" in text else 2):
                 kill("same field skipped twice: " + text.strip()[:100])
         if "HARD-GATE" in text and "yeniden doğrulatıldı" not in text:
             counts["hard-gate"] += 1

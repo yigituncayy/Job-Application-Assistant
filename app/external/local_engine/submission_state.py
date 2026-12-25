@@ -37,6 +37,9 @@ class SubmissionSuccessDetector:
             # Google Careers lands on its dashboard: "<title> Updated 1 second
             # ago Submitted" -- only a just-sent application reads that fresh.
             "second ago submitted", "seconds ago submitted",
+            # Phenom's last page (Disney, 2026-12-25): "Thanks <name>! We have all
+            # of the information we need." and only "Back to Careers Home".
+            "we have all of the information we need",
 
             # CV/resume-centric confirmations.
             #
@@ -568,7 +571,10 @@ class SubmissionSuccessDetector:
         re.I | re.S,
     )
 
-    PENDING_CONFIRM_RE = re.compile(r"\bdo you want to confirm your (?:job )?application\b", re.I)
+    PENDING_CONFIRM_RE = re.compile(
+        r"\bdo you want to confirm your (?:job )?application\b"
+        # Meta: "Before you submit your application, ... You can still apply" [Submit anyway]
+        r"|\bbefore you submit your application\b.{0,900}\b(?:submit|send|apply) anyway\b", re.I | re.S)
 
     @classmethod
     def assess_text(
@@ -651,7 +657,9 @@ class SubmissionSuccessDetector:
         if strong_hits:
             score += 100
             reasons.append("strong_confirmation_text")
-        elif submitted and any(marker and marker in normalized for marker in cls.WEAK_TEXT):
+        # A "Thanks!" that stood there before Submit (Meta's chat) is not one.
+        elif submitted and any(marker and marker in normalized and normalized.count(marker) > before_normalized.count(marker)
+                               for marker in cls.WEAK_TEXT):
             # Generic thanks alone is not enough; it becomes useful only after
             # a real submit and must combine with form/url/title evidence.
             score += 30

@@ -5,6 +5,7 @@ unchanged; only their address is new.
 """
 
 from __future__ import annotations
+from ..dom_utils import clear_of_cover
 from ..probe.vendor_frames import app_frames
 
 from .... import obs
@@ -174,6 +175,28 @@ class PhoneNumberMixin(FormEngineConstants):
             or dial_count >= 20
         )
 
+    def _names_a_phone_device(self, field: DetectedField) -> bool:
+        """The control's own ids say "device type" while its label says "Phone Number"."""
+        if field.kind not in {"select", "combobox"} or "phone" not in normalize_text(field.label):
+            return False
+        seen = getattr(self, "_phone_device_names", None)
+        if seen is None:
+            seen = self._phone_device_names = {}
+        key = (str(getattr(self._scope, "url", "") or ""), str(field.key or ""), str(field.fingerprint or ""))
+        if key not in seen:
+            try:
+                target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+                if not target.count():
+                    return False
+                seen[key] = bool(target.evaluate(
+                    """el => /(?:phone|telephone)[\\s_-]*(?:device|type|kind)|device[\\s_-]*type/i.test(
+                      [el.id, el.name, el.getAttribute('aria-labelledby'), el.getAttribute('aria-label')].filter(Boolean).join(' '))"""
+                ))
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_names_a_phone_device")
+                return False
+        return seen[key]
+
     def _is_phone_dial_field_runtime(self, field: DetectedField) -> bool:
         """Static semantics + local DOM adjacency for ambiguous ``Code`` fields."""
         # Yes / No is never a dial list: EY's "Are you an EY alumni?", next to
@@ -181,6 +204,23 @@ class PhoneNumberMixin(FormEngineConstants):
         rows = [str(o) for o in (field.options or []) if str(o).strip()]
         if rows and len(rows) <= 4 and not any(re.search(r"\d", row) for row in rows) and all(
             normalize_text(row) in {"yes", "no", "n a", "none", "no selection", "not applicable"} for row in rows
+        ):
+            return False
+        # MOBILE / LANDLINE IS A DEVICE LIST, WHOEVER ASKS. CACI (Eightfold)
+        # draws device type, country code and number under one "Phone Number";
+        # "Mobile" was chosen, then the writer searched the box for +90 for
+        # 61 s and the job was dropped (2026-12-25). A list already read this
+        # page counts even when the field object came without its rows.
+        if not rows and field.kind in {"select", "combobox"}:
+            rows = [str(o) for o in (self._agent_live_option_cache.get(self._agent_option_semantic_key(field)) or [])]
+        if self._looks_like_phone_type_options(rows) or self._names_a_phone_device(field):
+            return False
+        # "START WITH A + AND THEN THE COUNTRY CODE" is said to the NUMBER box:
+        # it takes the whole number and there is no picker. Read as a code box
+        # it was searched for +90 for 15-20 s a form (Paylocity, 2026-12-25).
+        if field.kind in {"tel", "text"} and not rows and re.search(
+            r"(?i)\b(?:start(?:ing)?|begin(?:ning)?|prefix(?:ed)?) with (?:a |the )?(?:\+|plus)[^.]{0,40}country code",
+            str(field.context_text or "")[:520],
         ):
             return False
         if self._is_phone_dial_field(field):
@@ -284,6 +324,10 @@ class PhoneNumberMixin(FormEngineConstants):
                       const t=clean(node2.innerText||node2.textContent||'');
                       if(!/phone|mobile|telephone|telefon|tel[eé]fono/.test(t)) continue;
                       if([...node2.querySelectorAll(TEL)].some(el=>el!==node)) return true;
+                      // Meta's box is a nameless type=text: only its label says phone.
+                      if([...node2.querySelectorAll('input[type="text"],input:not([type])')].some(el=>el!==node
+                        && /^(?:mobile |cell )?(?:phone|telephone|mobile|telefon)(?: number|nummer)?\W*$/.test(
+                          clean(el.getAttribute('aria-label')||(el.labels&&el.labels[0]&&el.labels[0].innerText))))) return true;
                     }
                   }
                   // Never treat a page/form/section wrapper as "the phone
@@ -458,7 +502,10 @@ class PhoneNumberMixin(FormEngineConstants):
 
         # A full digits-only international value must also match exactly.
         if len(have) >= size + 2:
-            return False
+            # A numbers-only box cannot hold the "+": the country code and the
+            # full number are the same claim, unless a list beside it already
+            # shows the code (Piper Companies, 2026-12-25).
+            return bool(code) and not allow_local and have == code + applicant.strip_dial(want)
 
         # National Turkish forms may be 537... or 0537... only when +90/Turkey
         # is verified in the sibling selector.  A leading-zero 11-digit value
@@ -508,6 +555,33 @@ class PhoneNumberMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_phone_country_verified_near_target.named_code")
             return False
 
+    def _blank_dial_list(self) -> bool:
+        """A list NAMED the phone code that still shows its placeholder.
+
+        MetLife (Avature) draws "Country Phone Code" apart from the residence
+        "Country"; the residence list already read Türkiye, answered for the
+        code, and the required code stayed empty (2026-12-25).
+        """
+        try:
+            return bool(eval_deep(self._scope, r"""() => {
+              const NS = window.__EAA, clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+              const rx = /\b(?:phone|dial(?:l?ing)?|calling)\s*(?:country\s*)?(?:code|prefix)\b/i;
+              return NS.deepQueryAll('select,.select2-selection[role="combobox"]').some(el => {
+                const box = el.getBoundingClientRect();
+                if (box.width < 3 || box.height < 3) return false;
+                const root = el.getRootNode(), ids = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+                const named = [el.getAttribute('aria-label'),
+                  ...ids.map(i => root.getElementById && root.getElementById(i)?.innerText),
+                  el.id && root.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.innerText].filter(Boolean).join(' ');
+                if (!rx.test(clean(named).slice(0, 80))) return false;
+                if (el.tagName === 'SELECT') return !clean(el.value);
+                return !!el.querySelector('.select2-selection__placeholder');
+              });
+            }""", default=False))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_blank_dial_list")
+            return False
+
     def _phone_country_verified_near_target(self, target: Locator) -> bool:
         """Verify the ACTUAL selected phone country next to one tel input.
 
@@ -517,6 +591,8 @@ class PhoneNumberMixin(FormEngineConstants):
         """
         if self._named_dial_list_shows_home(target):
             return True
+        if self._blank_dial_list():
+            return False
         try:
             return bool(target.evaluate(deep_script(
                 "node => {" + home_country_js(phone=True) + r"""
@@ -895,12 +971,15 @@ class PhoneNumberMixin(FormEngineConstants):
         named = [f"{name} {country.dial_code}" for name in (country.english, country.name)]
         for term in (terms or dial_search_terms()):
             try:
+                clear_of_cover(target)
                 target.click(timeout=4_000, force=True)
                 # Keys go to the focused element: wait until the picker is
                 # open with a typing box focused, not a fixed 350 ms.
+                ready = True
                 try:
                     self.page.wait_for_function(self._DIAL_READY_JS, timeout=350, polling="raf")
                 except Exception as _obs_exc:  # noqa: BLE001 - late picker: type anyway
+                    ready = False
                     obs.swallowed(_obs_exc, "_open_dial_and_type.ready")
                 if not self._keys_reach(target):
                     continue
@@ -917,6 +996,10 @@ class PhoneNumberMixin(FormEngineConstants):
                 # sleep before it was guessing at.
                 options = self._wait_for_real_dropdown_options(2500, target, term)
                 if not options:
+                    # No typing box opened and no row came: another spelling
+                    # opens nothing either (Paylocity, 3.5 s each, 2026-12-25).
+                    if not ready and not getattr(self, "_list_said_empty", False):
+                        break
                     continue
                 picked = self._click_visible_dropdown_choice(
                     target, named[0],
@@ -956,6 +1039,9 @@ class PhoneNumberMixin(FormEngineConstants):
                 target = (
                     self.page.locator(f'[id="{dom_id}"]').first if dom_id else None
                 )
+            # Its own placeholder outranks the "+90..." typed in the box beside it.
+            if self._blank_dial_list():
+                return False
                 if target is None or not target.count():
                     # THE PICKER REPLACES ITS OWN INPUT, ID AND ALL.
                     # Rippling's react-select mounts a new node per keystroke
@@ -994,6 +1080,8 @@ class PhoneNumberMixin(FormEngineConstants):
 
     def _any_verified_home_phone_country(self) -> bool:
         """Return True only when a live phone widget visibly stores Türkiye/+90."""
+        if self._blank_dial_list():
+            return False
         scopes = [self.page, *[
             frame for frame in app_frames(self.page)
             if frame is not self.page.main_frame
@@ -1482,6 +1570,7 @@ class PhoneNumberMixin(FormEngineConstants):
                 trigger = scope.locator('[data-eaa-global-phone-trigger="1"]').first
                 if not trigger.count() or not trigger.is_visible(timeout=300):
                     continue
+                clear_of_cover(trigger)
                 trigger.click(force=True, timeout=1200)
                 self.page.wait_for_timeout(120)
             except Exception:
@@ -1551,6 +1640,7 @@ class PhoneNumberMixin(FormEngineConstants):
 
                 try:
                     self._safe_escape()
+                    clear_of_cover(trigger)
                     trigger.click(force=True, timeout=600)
                     self.page.wait_for_timeout(60)
                 except Exception as _obs_exc:
@@ -1770,6 +1860,7 @@ class PhoneNumberMixin(FormEngineConstants):
                 trigger = scope.locator('[data-eaa-phone-trigger="1"]').first
                 if not trigger.count():
                     continue
+                clear_of_cover(trigger)
                 trigger.click(force=True, timeout=1200)
                 self.page.wait_for_timeout(80)
             except Exception:
@@ -1804,6 +1895,13 @@ class PhoneNumberMixin(FormEngineConstants):
                             '[role="option"],[role="listbox"] li,[role="menuitem"],'
                             +'[class*="option" i],[class*="country" i] li'
                           )].filter(visible);
+                          // Paycom names nothing: bare <li>s "Albania +355" in a
+                          // plain scroller that draws eight rows at a time. Rows
+                          // that END in a calling code are the list themselves.
+                          const dialRows=[...document.querySelectorAll('li')].filter(el=>
+                            visible(el) && /^\D{3,}\+\s*\d[\d\s-]{0,6}$/.test(clean(el.innerText)));
+                          if(dialRows.length>=4)
+                            for(const el of dialRows) if(!candidates.includes(el)) candidates.push(el);
                           const score=el=>{
                             const raw=el.innerText||el.textContent||'';
                             const named=isHomeCountry(raw,el.getAttribute?.('data-value')||'');
@@ -1836,7 +1934,13 @@ class PhoneNumberMixin(FormEngineConstants):
                           const box=boxes.find(el=>el.scrollHeight>el.clientHeight+20)
                             || boxes.flatMap(el=>[...el.querySelectorAll('div,ul')])
                               .find(el=>el.scrollHeight>el.clientHeight+20
-                                && /auto|scroll/.test(getComputedStyle(el).overflowY));
+                                && /auto|scroll/.test(getComputedStyle(el).overflowY))
+                            || (dialRows.length>=4 ? (()=>{
+                              let n=dialRows[0].parentElement;
+                              while(n && n!==document.body && !(n.scrollHeight>n.clientHeight+20
+                                && /auto|scroll/.test(getComputedStyle(n).overflowY))) n=n.parentElement;
+                              return n===document.body ? null : n;
+                            })() : null);
                           if(!box) return 'nobox';
                           // Country names are alphabetical: start near "T".
                           if(!box.dataset.eaaDialWalk){
@@ -2032,6 +2136,16 @@ class PhoneNumberMixin(FormEngineConstants):
             # The writer appends these digits after the widget's own "+90".
             return [self._format_phone_for_widget(answer, split_prefix=True)]
         split = self._phone_has_separate_prefix_selector(target)
+        # AN <input type="number"> SHOWS "+90..." AND REPORTS AN EMPTY VALUE.
+        # Piper Companies gave up on a phone box that looked filled (2026-12-25).
+        try:
+            number_box = bool(target.evaluate("n => n.type === 'number'"))
+        except Exception:  # noqa: BLE001
+            number_box = False
+        if number_box:
+            national = self._format_phone_for_widget(answer, split_prefix=True)
+            full = re.sub(r"\D", "", self._format_phone_for_widget(answer, split_prefix=False))
+            return [national, full] if split else [full, national]
         try:
             state = target.evaluate(
                 r"""
@@ -2193,6 +2307,11 @@ class PhoneNumberMixin(FormEngineConstants):
         # ...and PeopleAdmin writes it as "Ex: 555-555-5555".
         shown = (str(state.get("hint") or "") + " " + str(state.get("placeholder") or "")).replace("5555", "9999").replace("555", "999")
         mask = re.search(r"\(?[9X#]{3}\)?[ .-]?[9X#]{3}[ .-][9X#]{4}", shown, re.I)
+        # "+1 XXX-XXX-XXXX" is the flag's example, not a local mask: Appcast took
+        # the bare number under Canada and refused it (2026-12-25); "+90..." turns
+        # the flag by itself.
+        if mask and re.search(r"\+\s*\d{1,3}[ .-]*$", shown[:mask.start()]):
+            mask = None
         if mask:
             slots = len(re.findall(r"[9X#]", mask.group(0), re.I))
             digits = re.sub(r"\D", "", local)

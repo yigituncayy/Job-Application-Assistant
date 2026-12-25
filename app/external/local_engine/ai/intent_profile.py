@@ -153,7 +153,7 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
     # second line: a model wrote "I live in the same place as my work
     # address" and a relocation paragraph into it (2026-11-19/20).
     if re.fullmatch(r"(?:additional|supplementary|second|extra) address(?: line| details)?|address (?:supplement|addition)"
-                    r"|adresszusatz|address(?: line)? (?:2|two) optional|apartment|suite|apt(?: suite)?|unit(?: number)?", own.strip()):
+                    r"|adresszusatz|address(?: line)? (?:2|two) optional|(?:apartment|suite|apt|flat|unit)(?: (?:suite|number|no|nr))?", own.strip()):
         return "ADDRESS_EXTRA_LINE"
     numbered = re.fullmatch(r"address(?: line)? ?([1-9])", own.strip())
     if numbered:

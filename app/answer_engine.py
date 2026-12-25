@@ -933,6 +933,24 @@ class AnswerEngine:
     ) -> str | None:
         q = normalize_text(label)
 
+        yes_no = {normalize_text(str(o)) for o in question.options}
+        yes_no = bool(yes_no) and yes_no <= {"yes", "no", "evet", "hayir", "hayır"}
+
+        # A YEARS THRESHOLD IS A RECORD. "Do you have 6+ years of professional
+        # ... experience?" went to a model, which said Yes over a record of
+        # three (Sezzle, 2026-12-25; caught before Submit).
+        threshold = re.search(r"(\d{1,2})\s*(?:\+|plus|or more|ve üzeri)?\s*(?:years?|yrs?|yıl)\b", q)
+        if yes_no and threshold and applicant.total_years() and int(threshold.group(1)) > applicant.total_years():
+            return self._compatible_answer("No", question) or self._compatible_answer("Hayır", question)
+
+        # The GPA is given only where the form demands it, from the profile.
+        gpa = str(applicant.preference("gpa_if_required", "") or "").strip()
+        if gpa and question.options and re.search(r"\bgpa\b|grade point average|not ortalama", q):
+            for row in question.options:
+                nums = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", row)]
+                if nums and nums[0] <= float(gpa) <= nums[-1]:
+                    return row
+
         # Genel toplam iş tecrübesi. Teknoloji/beceri özelindeki
         # "How many years ... with X?" sorularına uygulanmaz.
         total_work_markers = (
@@ -980,6 +998,15 @@ class AnswerEngine:
             ),
         ):
             return self._compatible_answer("No", question)
+
+        # "When can you start? (weeks)": the unit asks for a count. A person
+        # who starts immediately writes 0 in any unit.
+        if (
+            not question.options
+            and int(self.profile.get("notice_period_days", 0) or 0) == 0
+            and re.search(r"\b(when|how soon)\b.*\bstart\b.*\b(weeks?|days?|months?)\b", q)
+        ):
+            return self._compatible_answer("0", question)
 
         # Notice period her zaman gün cinsinden 0 olarak cevaplanır.
         if self._contains_any(
@@ -1162,6 +1189,18 @@ class AnswerEngine:
             except ValueError:
                 return None
             return candidate
+
+        # "When can you start? (weeks)" took the stored "Yes" of "Can you
+        # start immediately?". A question that asks when or how much is never
+        # answered with a bare Yes/No.
+        if not question.options and answer.strip().casefold() in {
+            "yes", "no", "evet", "hayır", "hayir", "true", "false",
+        } and re.match(
+            r"\s*(when|how (many|much|long|soon)|ne zaman|kaç|ne kadar)\b",
+            str(question.label or ""),
+            re.I,
+        ):
+            return None
 
         if question.options:
             return find_option(
@@ -1635,6 +1674,22 @@ class AnswerEngine:
             return None
         return min(years, MAX_EXPERIENCE_YEARS)
 
+    def _recorded_skill_years(self, label: str) -> float | None:
+        """Years of the first recorded skill the question names.
+
+        "How many total years of DevOps / SRE experience" and "OpenShift
+        Container Platform (OCP) alanında kaç yıl" missed the stored "devops"
+        and "openshift" rows, and a model guessed 3 for both (2026-12-25).
+        """
+        q = normalize_text(label)
+        hits = []
+        for name, years in (applicant._group("skills_years") or {}).items():
+            spoken = normalize_text(str(name).replace("_", " "))
+            found = re.search(rf"(?<!\w){re.escape(spoken)}(?!\w)", q) if len(spoken) > 2 else None
+            if found:
+                hits.append((found.start(), -len(spoken), float(years)))
+        return min(hits)[2] if hits else None
+
     def _experience_answer(self, question: Question, job: JobContext) -> str:
         extracted_skill = self._extract_skill(question.label)
         skill_key = canonical_skill_key(extracted_skill)
@@ -1643,7 +1698,10 @@ class AnswerEngine:
         if not skill_key:
             return self._ask_user(question, job)
 
-        skill = self.db.get_skill(skill_key)
+        # The profile's own years first: the skills table also holds model
+        # guesses ("python" 3 over a recorded 2; "Cloud Deneyimi" 3).
+        recorded = self._recorded_skill_years(question.label)
+        skill = {"years": recorded} if recorded is not None else self.db.get_skill(skill_key)
         if skill is None:
             # Çoktan seçmeli bir tecrübe sorusuysa kullanıcıya gerçek
             # seçenekleri göster. Sayısal yıl sorusuna çevrilmez.

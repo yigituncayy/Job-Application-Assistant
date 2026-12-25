@@ -181,9 +181,15 @@ class Country:
         """Is this list row the country? Its value speaks before its name."""
         if not self:
             return False
-        if value and re.match(self.value_pattern, str(value), re.I):
-            return True
         shown = str(text or "")
+        # THE BARE DIAL DIGITS CAN BE A SITE'S OWN ROW NUMBER: Avature numbers
+        # its countries, 90 is Guernsey, and that was chosen (2026-12-25). A row
+        # that names some other place is not home for carrying them.
+        if value and re.match(self.value_pattern, str(value), re.I) and not (
+            str(value).strip() == str(self.dial) and re.search(r"[^\W\d_]{3}", shown)
+            and not self.named_in(shown)
+        ):
+            return True
         if self.dial and re.search(rf"\+\s*{self.dial}\b", shown):
             if not self.shared_dial or self.named_in(shown):
                 return True
@@ -559,6 +565,21 @@ def strip_dial(value: str, length: int | None = 0) -> str:
     if digits.startswith("0") and len(digits) >= want + 1:
         return digits[1:]
     return digits
+
+
+def own_email(value: Any, label: Any = "") -> str:
+    """The applicant's address when ``value`` is an e-mail that is not theirs, else "".
+
+    A model asked for the "El. paštas" of a Lithuanian form invented
+    name@email.com, and the page agent misspelled the real one (2026-12-25).
+    Another person's box ("Referee e-mail") is not corrected.
+    """
+    text, mine = str(value or "").strip(), str(personal("email") or "").strip()
+    if not mine or text.casefold() == mine.casefold() or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", text):
+        return ""
+    if re.search(r"(?i)\b(?:refer\w*|supervisor|manager|employer|company|emergency|recruiter|contact person)\b", str(label or "")):
+        return ""
+    return mine
 
 
 def full_phone() -> str:

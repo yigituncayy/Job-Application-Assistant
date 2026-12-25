@@ -369,9 +369,12 @@ class RepeatableSectionMixin(FormEngineConstants):
                     r"greek|hebrew|ukrainian|bulgarian|croatian|serbian|turkish|deutsch|francais|espanol)\b", own)
                 if asked:
                     if field.options:
-                        for word in ("none", "no knowledge", "not applicable", "no", "nil", "beginner", "basic",
+                        # "Not applicable (Role applied for is outside of Canada)"
+                        # claims a reason; for a Toronto role it was false (TMX).
+                        for word in ("none", "no knowledge", "no", "nil", "not applicable", "beginner", "basic",
                                      "elementary", "a1", "limited"):
-                            hit = next((o for o in field.options if re.match(rf"(?i)\s*{re.escape(word)}\b", str(o))), None)
+                            tail = r"\s*$" if word == "not applicable" else r"\b"
+                            hit = next((o for o in field.options if re.match(rf"(?i)\s*{re.escape(word)}{tail}", str(o))), None)
                             if hit:
                                 return hit
                         return None
@@ -1062,11 +1065,32 @@ class RepeatableSectionMixin(FormEngineConstants):
     def _open_invalid_history_tile(self) -> bool:
         attempts = self.__dict__.setdefault("_invalid_tile_attempts", {})
         try:
+            # Oracle's timeline paints a card's Edit only under the mouse; the
+            # three refused cards showed no button and Submit was pressed
+            # again (KIK, 2026-12-25).
+            refused = self.page.locator('[data-profile-item-tile][data-profile-item-invalid="true"]:visible')
+            for position in range(min(refused.count(), 12)):
+                tile = refused.nth(position)
+                if tile.locator('button:visible').count():
+                    break
+                said = normalize_text(re.sub(r"\s+", " ", tile.inner_text(timeout=1500) or "").strip()[:160])
+                if attempts.get(said, 0) >= 2:
+                    continue
+                tile.scroll_into_view_if_needed(timeout=2000)
+                tile.hover(timeout=2000)
+                self.page.wait_for_timeout(350)
+                if tile.locator('button:visible').count():
+                    break
             tiles = self.page.evaluate(
                 r"""
                 () => {
                   const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
                   const out = [];
+                  // A mark from the last look stays on its card: the repaired
+                  // first card kept "0", the next one got "0" too, and the
+                  // first was opened again (UTenn, KIK, 2026-12-25).
+                  for (const a of ['data-eaa-invalid-tile-edit', 'data-eaa-foreign-tile-delete'])
+                    for (const old of document.querySelectorAll(`[${a}]`)) old.removeAttribute(a);
                   const marked = [...document.querySelectorAll('[class*="invalid" i],[aria-invalid="true"]')]
                     .filter(el => !el.matches('input,select,textarea,[role="combobox"]') && vis(el));
                   for (const tile of marked) {
@@ -1142,6 +1166,9 @@ class RepeatableSectionMixin(FormEngineConstants):
                 continue
             print(f"      [HISTORY-TILE] site eksik diyor, kart açıldı: {str(text)[:90]}")
             obs.event("history.invalid_tile_opened", tile=str(text)[:160])
+            # The next card asks the same labels: without this its required
+            # "Responsibilities" counted as answered (UTenn, 2026-12-25).
+            self._invalidate_dom_generation("history row opened")
             return True
         return False
 
@@ -1367,6 +1394,10 @@ class RepeatableSectionMixin(FormEngineConstants):
                             empty = False
                         if empty:
                             unresolved = [None]  # type: ignore[list-item]
+                    # Still being filled: another card opened now would drop it
+                    # (UTenn: one job's card was left for the next one's).
+                    if unresolved and unresolved != [None]:
+                        editor_open = True
                     if not unresolved:
                         commit.click(timeout=3_000)
                         self.page.wait_for_timeout(1_200)

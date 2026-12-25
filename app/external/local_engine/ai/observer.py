@@ -451,7 +451,7 @@ PAGE_PROBE_JS = deep_script(r"""
   const actions = [];
   const seen = new Set();
   for (const node of E.deepQueryAll(
-    'button, a[href], input[type=submit], input[type=button], [role=button], [onclick], [tabindex="0"], [class*="button" i], [class*="btn" i], [class*="cta" i], [data-testid*="apply" i]'
+    'button, ukg-button, a[href], input[type=submit], input[type=button], [role=button], [onclick], [tabindex="0"], [class*="button" i], [class*="btn" i], [class*="cta" i], [data-testid*="apply" i]'
   )) {
     if (actions.length >= ACTION_CAP) break;
     if (!E.live(node, 0, 0, S)) continue;

@@ -20,7 +20,9 @@ from playwright.sync_api import sync_playwright
 from external_main import _deep_merge
 from app import obs, settings
 from app.external.database import ExternalDatabase
-from app.external.local_fallback import LocalFallbackProcessor
+from urllib.parse import parse_qsl, urlsplit
+
+from app.external.local_fallback import LocalFallbackProcessor, workday_in_english
 from app.external.local_engine.form_engine import FormEngine
 
 
@@ -32,10 +34,14 @@ def main() -> None:
     parser.add_argument("--inspect", action="store_true")
     parser.add_argument("--unattended", action="store_true",
                         help="Run as mode 3: no prompt waits, stuck states end or go to the page agent.")
+    parser.add_argument("--review", action="store_true",
+                        help="Stop before the final Submit until submit_review.txt says send / :skip / :refill.")
     args = parser.parse_args()
     obs.setup("external")
     config = _deep_merge(settings.load(ROOT / "config.json"),
                          settings.load(ROOT / "external_config.json"))
+    if args.review:
+        config.setdefault("local_fallback", {})["review_before_submit"] = True
     folder = ROOT / "data" / "live_audit" / (datetime.now().strftime("%Y%m%d_%H%M%S_") + args.job_id)
     folder.mkdir(parents=True, exist_ok=True)
     db = ExternalDatabase(ROOT / "data" / "external_apply.db")
@@ -114,7 +120,20 @@ def main() -> None:
                 url = scanner._resolve_external_from_selected_detail(args.job_id)
                 if not url:
                     raise RuntimeError("LinkedIn did not resolve an external Apply destination")
-            page.goto(url, wait_until="domcontentloaded", timeout=20000)
+            try:
+                try:
+                    page.goto(workday_in_english(url), wait_until="domcontentloaded", timeout=20000)
+                except Exception as exc:
+                    # A click tracker that aborts carries the posting's address.
+                    inner = [v for _k, v in parse_qsl(urlsplit(url).query) if v.startswith("http")]
+                    if "ERR_ABORTED" not in str(exc) or not inner:
+                        raise
+                    page.goto(inner[0], wait_until="domcontentloaded", timeout=20000)
+            except Exception:
+                # A tab whose site never answers blocks every later connection
+                # to the browser (two jobs lost behind it, 2026-12-25).
+                page.close()
+                raise
             capture(page, "entry")
             if args.inspect:
                 print(page.locator("body").inner_text()[:15000])

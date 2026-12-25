@@ -9,6 +9,7 @@ import re
 from ..probe.vendor_frames import app_frames
 
 from .... import obs
+from . import job_memory
 from ..ai.form_agent_v2 import classify_intent
 from ..answer_engine import AnswerEngine
 from ..database import Database
@@ -464,7 +465,11 @@ class FormEngineCore(FormEngineConstants):
                 "phone", "mobile", "telephone", "telefon", "telefono", "teléfono"
             ))
         )
-        if (field.kind == "tel" and not self._NUMERIC_NOT_PHONE_RX.search(own_hint)) or named_phone:
+        # A former employer's or a supervisor's phone is not the applicant's:
+        # sharing this receipt, their empty boxes were re-verified on every
+        # turn and got the applicant's own number (Paylocity, 2026-12-25).
+        if ((field.kind == "tel" and not self._NUMERIC_NOT_PHONE_RX.search(own_hint)) or named_phone) \
+                and not self._OTHER_OWNER_RX.search(own_hint):
             return f"phone:{self._phone_part_role(field)}"
         # fingerprint is now deliberately rerender-stable.  The old
         # operation key mixed in context_text/options, both of which mutate
@@ -540,6 +545,8 @@ class FormEngineCore(FormEngineConstants):
             option_count=len(field.options or []),
             rows=int(getattr(self, "_same_label_rows", 0) or 0),
         )
+        if not secret:
+            job_memory.remember(str(getattr(getattr(self, "job", None), "job_id", "") or ""), field, str(answer))
         key = self._operation_key(field)
         self._completed_operations[key] = str(answer)
         self._operation_attempts[key] = 0
@@ -659,6 +666,29 @@ class FormEngineCore(FormEngineConstants):
         self._learning_candidates.clear()
         return promoted
 
+    def _page_lists_length_error(self) -> bool:
+        """The page's own error list says some named box is too long (read at most every 2 s)."""
+        cached = getattr(self, "_length_error_seen", None)
+        if cached and time.monotonic() - cached[0] < 2.0:
+            return bool(cached[1])
+        try:
+            found = bool(self.page.evaluate(
+                "() => /exceeds? the max\\w* length|has a max\\w* length of/i.test("
+                "(document.body && document.body.innerText) || '')"))
+        except Exception:  # noqa: BLE001
+            found = False
+        self._length_error_seen = (time.monotonic(), found)
+        return found
+
+    def _refused_as_too_long(self, field: DetectedField) -> bool:
+        """The page's error list names this box and what it holds is over that limit."""
+        if field.kind not in {"text", "textarea"} or not str(field.value or "").strip():
+            return False
+        if not self._page_lists_length_error():
+            return False
+        limit = self._written_length_limit(field)
+        return bool(limit and len(str(field.value)) > limit)
+
     def _operation_already_accepted(
         self,
         field: DetectedField,
@@ -691,8 +721,10 @@ class FormEngineCore(FormEngineConstants):
         # four pages until the loop breaker (2026-12-22).
         if (
             field.kind in {"text", "textarea"}
-            and (not field.valid or str(field.error or "").strip())
             and str(field.value or "").strip()
+            # Taleo marks nothing on the box: only the list at the top says
+            # 'field "Job Title" exceeds the maximum length allowed (25)'.
+            and (not field.valid or str(field.error or "").strip() or self._page_lists_length_error())
         ):
             limit = self._written_length_limit(field)
             if limit and len(str(field.value)) > limit:
@@ -848,6 +880,11 @@ class FormEngineCore(FormEngineConstants):
                             if (/first.?name|given.?name|fore.?name|last.?name|surname|family.?name/.test(hint)) score += 5;
                             if (/country|nationality|citizenship/.test(hint)) score += 4;
                           }
+                          // Questions answered by two clickable divs hold no
+                          // control at all (Paycor's first step, 2026-12-25).
+                          const picks=E.deepQueryAll('div[onclick],span[onclick]')
+                            .filter(el=>!el.children.length && /^\\s*(yes|no)\\s*$/i.test(el.textContent||'') && visible(el)).length;
+                          if (picks>=2) score += 12*Math.floor(picks/2);
                           // A DOCUMENT SLOT MARKS THE APPLICATION. Recruitment
                           // Partners: the page's "Questions? Comments?" Gravity
                           // form (six required boxes) out-scored the JobAdder

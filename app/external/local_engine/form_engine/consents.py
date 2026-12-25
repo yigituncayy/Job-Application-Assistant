@@ -90,6 +90,126 @@ class ConsentMixin(FormEngineConstants):
                 return True
         return False
 
+    def fix_parsed_education_card(self) -> int:
+        """A saved education card the site's CV reader filled wrongly.
+
+        Dayforce shows the parsed degree as a finished card: its Major was
+        "Research Office CRM" and "Not Completed" stood ticked behind Edit,
+        on every application (2026-12-25). Only the card of a school on
+        record is opened, and only what the record says is written.
+        """
+        try:
+            cards = self.page.locator('form[id^="educationHistory"]:has([test-id="educationHistory-edit-button"]:visible)')
+            count = cards.count()
+            if not count:
+                return 0
+            records = [e for e in ((self.profile_data or {}).get("education") or []) if isinstance(e, dict)]
+            fixed = 0
+            for index in range(min(count, 4)):
+                card = cards.nth(index)
+                text = normalize_text(card.inner_text(timeout=1_500))
+                record = next((r for r in records if normalize_text(str(r.get("school") or "")) in text
+                               and str(r.get("school") or "").strip()), None)
+                major = str((record or {}).get("major") or "").strip()
+                seen = card.locator('[test-id="education-history-read-major"]').first
+                if not major or not seen.count() or normalize_text(seen.inner_text(timeout=1_000)) == normalize_text(major):
+                    continue
+                self._check_cancelled()
+                form = self.page.locator(f'form[id="{card.get_attribute("id")}"]').first
+                form.locator('[test-id="educationHistory-edit-button"]').first.click(timeout=2_500)
+                box = form.locator('[test-id="education-history-major-text-input"]').first
+                box.wait_for(state="visible", timeout=3_000)
+                box.fill(major, timeout=2_000)
+                open_degree = form.locator('[test-id="education-history-educationnotcompleted-checkbox"]').first
+                if record.get("end_date") and not record.get("is_current") and open_degree.count() and open_degree.is_checked():
+                    open_degree.uncheck(timeout=2_000)
+                form.locator('[test-id="educationHistory-update-button"]').first.click(timeout=2_500)
+                box.wait_for(state="hidden", timeout=5_000)
+                fixed += 1
+        except Exception as exc:  # noqa: BLE001 - the ordinary fill still runs
+            obs.swallowed(exc, "fix_parsed_education_card")
+            return 0
+        if fixed:
+            print("      ✓ eğitim kartı kayda göre düzeltildi (bölüm / tamamlandı)")
+        return fixed
+
+    def fill_weekly_hours(self) -> int:
+        """A week of day boxes that each open a start and an end time.
+
+        Dayforce's "Work Hours Availability": ticking Sunday opened two
+        required time boxes nobody answered, and the page agent added and
+        deleted rows until the job was dropped (Swish, 2026-12-25). The
+        applicant can work any day; the hours are the ordinary working day.
+        """
+        try:
+            form = self.page.locator('form[id*="workHoursAvailability" i]:visible, [test-id="work-hours"]:visible').first
+            if not form.count():
+                return 0
+            done = 0
+            for day in ("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"):
+                row = form.locator(f'[test-id="work-hours-row-{day}"]').first
+                box = row.locator('input[type="checkbox"]').first
+                if not row.count() or not box.count():
+                    continue
+                self._check_cancelled()
+                if not box.is_checked():
+                    row.locator("label").first.click(timeout=2_000)
+                times = row.locator('input[type="time"]')
+                times.nth(1).wait_for(state="visible", timeout=2_500)
+                for index, hour in ((0, "09:00"), (1, "17:00")):
+                    if not times.nth(index).input_value():
+                        times.nth(index).fill(hour, timeout=2_000)
+                        done += 1
+            if not done:
+                return 0
+            save = form.locator('[test-id="work-hours-update-button"]:visible').first
+            if save.count():
+                save.click(timeout=3_000)
+                self.page.wait_for_timeout(1_500)
+        except Exception as exc:  # noqa: BLE001 - the ordinary fill still runs
+            obs.swallowed(exc, "fill_weekly_hours")
+            return 0
+        print("      ✓ haftalık çalışma saatleri: her gün 09:00-17:00")
+        return 1
+
+    def accept_ticked_privacy_dialog(self) -> int:
+        """A privacy window accepted by its own box, then Save.
+
+        Dayforce lays "Privacy Policy / I agree to the Privacy Statement"
+        over the form; its Save is disabled until the box is ticked, and the
+        dead page behind it was read as a CAPTCHA (2026-12-25).
+        """
+        try:
+            dialog = self.page.locator('[role="dialog"]:visible, [aria-modal="true"]:visible').filter(
+                has_text=re.compile(r"privacy|datenschutz|data protection", re.I)).last
+            if not dialog.count():
+                return 0
+            boxes = dialog.locator('input[type="checkbox"]')
+            others = dialog.locator('input:not([type="checkbox"]):not([type="hidden"]):visible, select:visible, textarea:visible')
+            if boxes.count() != 1 or others.count():
+                return 0
+            said = str(dialog.inner_text(timeout=1_000) or "")
+            if not re.search(r"\b(?:i (?:have read|agree|accept|consent|acknowledge)|ich stimme)\b", said, re.I):
+                return 0
+            save = dialog.locator("button:visible").filter(
+                has_text=re.compile(r"^\s*(?:save|continue|ok|submit|agree|accept|confirm|speichern|weiter)\s*$", re.I)).first
+            if not save.count():
+                return 0
+            box = boxes.first
+            if not box.is_checked():
+                label = dialog.locator("label").first
+                (label if label.count() else box).click(timeout=2_000)
+                if not box.is_checked():
+                    box.check(force=True, timeout=2_000)
+            self.page.wait_for_timeout(300)
+            save.click(timeout=3_000)
+            self.page.wait_for_timeout(1_200)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "accept_ticked_privacy_dialog")
+            return 0
+        print("      ✓ gizlilik penceresi onaylandı")
+        return 1
+
     def accept_privacy_dialog(self) -> int:
         """Open a privacy statement, press its Accept, and prove it took.
 

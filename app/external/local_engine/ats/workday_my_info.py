@@ -363,6 +363,9 @@ def fill_my_information(page: Page, personal: dict) -> tuple[dict[str, str], lis
                     page, f"#{dom_id}", list(SOURCE_PATH)
                 )
                 if not ok:
+                    chip = widgets.select_linkedin_by_category(page, f"#{dom_id}")
+                    ok, value = bool(chip), (chip or value)
+                if not ok:
                     # No LinkedIn row on this tenant (BD): the careers site.
                     site = widgets.select_career_site_source(page, f"#{dom_id}")
                     ok, value = bool(site), (site or value)

@@ -240,6 +240,10 @@ def resolve(
         key = f"{lang_key}_level" if lang_key else ""
         level = str(_fact(facts, applicant, key) or "") if lang_key else ""
         cefr = str(_fact(facts, applicant, f"{lang_key}_cefr") or "") if lang_key else ""
+        if lang_key and not level and not cefr:
+            # A language the record does not name is not spoken: the model sent
+            # "Luxembourgish: Fluent (C1/C2)" (Enovos, 2026-12-22).
+            level = "None"
         if level or cefr:
             if options:
                 direct = language_level_option(options, level, cefr)

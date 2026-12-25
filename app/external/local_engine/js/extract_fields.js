@@ -4,6 +4,35 @@
               // was no e-mail field and the name boxes had no name at all.
               const clean = value => String(value || '').replace(/[\uE000-\uF8FF]/g, ' ').replace(/\s+/g, ' ').trim();
               const norm = value => clean(value).toLowerCase();
+              // YES / NO DRAWN AS TWO CLICKABLE DIVS (Paycor "gnewton": 2026-12-25).
+              // No input, no role, no state but a class: Continue was pressed three
+              // times over two questions nobody had seen. The pair is given the
+              // standard names, and the class keeps aria-checked true to the page.
+              for (const yes of document.querySelectorAll('div[onclick],span[onclick]')) {
+                const plainPick = node => !node.children.length && !node.getAttribute('role') && !node.closest('a,button,label,[role="radiogroup"]');
+                if (!/^(yes|no)$/i.test(clean(yes.textContent)) || !plainPick(yes)) continue;
+                let box = yes.parentElement, picks = [];
+                for (let d = 0; box && d < 3; d += 1, box = box.parentElement) {
+                  picks = [...box.querySelectorAll('div[onclick],span[onclick]')].filter(node => /^(yes|no)$/i.test(clean(node.textContent)) && plainPick(node));
+                  if (picks.length >= 2) break;
+                }
+                if (!box || picks.length !== 2 || norm(picks[0].textContent) === norm(picks[1].textContent)
+                    || box.querySelector('input:not([type="hidden"]),select,textarea')) continue;
+                const asked = [...box.children].find(node => !picks.some(pick => node.contains(pick)) && clean(node.innerText).length > 5);
+                if (!asked) continue;
+                if (!asked.id) asked.id = 'eaa-pair-' + Math.random().toString(36).slice(2, 9);
+                box.setAttribute('role', 'radiogroup');
+                box.setAttribute('aria-labelledby', asked.id);
+                box.setAttribute('aria-required', 'true');
+                const sync = () => picks.forEach(pick => {
+                  const on = String([...pick.classList].some(token => /^(is[-_]?)?(selected|checked|active|chosen)$/i.test(token)));
+                  if (pick.getAttribute('aria-checked') !== on) pick.setAttribute('aria-checked', on);
+                });
+                picks.forEach(pick => pick.setAttribute('role', 'radio'));
+                sync();
+                const watch = new MutationObserver(sync);
+                picks.forEach(pick => watch.observe(pick, {attributes: true, attributeFilter: ['class', 'aria-checked']}));
+              }
               // SAP UI5 SPEAKS ITS OWN DIALECT (Schwarz / Lidl / Kaufland easyapply).
               // Its switch is a role=switch named "Reject", its single-choice table
               // names every radio "Item Selection", and one label ("Zip code / City")
@@ -161,6 +190,9 @@
                 // CKEDITOR: the hidden textarea IS the question; the editor's
                 // chrome (toolbars, the iframe body) is not (ELMO: "Editor
                 // toolbars" was read as a required field, the textarea never).
+                // An open calendar's month and year lists move the calendar;
+                // the date box is the question (STERIS: "Company Name" = 2026).
+                if (node.closest?.('.react-datepicker-popper')) return false;
                 if (node.closest?.('.cke, .cke_editable, .tox-editor-header, .tox-toolbar, .tox-menubar, .mce-toolbar')) return false; // TinyMCE's bar (Deloitte: "Edit View Insert")
                 // A TEMPLATE ROW IS NOT A ROW. Siemens (Avature) keeps each
                 // repeatable section's blank copy in <fieldset hidden
@@ -374,7 +406,17 @@
                 // Attachments fieldset won, and e-mail/password were never read:
                 // Continue x3, four jobs lost (2026-11-11). An uploaded CV with
                 // its document words is the application's own proof.
-                const applicationProof = (submitAction && (hasUpload || documentWords)) || identityForm
+                // NAME, WORK HISTORY AND EDUCATION IN ONE <form> IS THE APPLICATION.
+                // MANTECH's (Avature) second step took the CV one step earlier,
+                // asks "join the Talent Community?" and ends in "Create an
+                // account" + Continue: 65 controls lost 55, General Information
+                // won, and history, degree and password were never read (x5,
+                // 2026-12-25).
+                const historyForm = root.matches('form') && controls.length >= 12
+                  && /\b(?:work|professional|employment) (?:experience|history)\b/i.test(text)
+                  && /\beducation(?:al)?\b/i.test(text)
+                  && controls.some(node => node.matches('input[type="email"]') || /e-?mail/i.test(said(node)));
+                const applicationProof = (submitAction && (hasUpload || documentWords)) || identityForm || historyForm
                   || (hasUpload && applicationWords && controls.length >= 12)
                   || (hasUpload && root.matches('form') && (documentWords || /\b(?:cv|attachments?)\b/i.test(text)));
                 // A LINK IS NAVIGATION, NOT THE FORM'S PURPOSE. Mettler Toledo's
@@ -538,6 +580,28 @@
                     break;
                   }
                 }
+              }
+              // REQUIRED BOXES IN THE SAME PANEL ARE THE SAME APPLICATION. A
+              // Cornerstone step with no <form> and only "Next": the CV block
+              // won, First/Last Name, Email and Full Legal Name above it were
+              // never read and Next was refused (UIC, 2026-12-25). Boxes of
+              // another form, a sign-in or the page's furniture do not count.
+              if (applicationRoot) {
+                let node = applicationRoot.parentElement;
+                let wider = null;
+                for (let depth = 0; node && depth < 12; depth += 1, node = node.parentElement) {
+                  if (!inSurface(node) || node.matches?.('body,html')) break;
+                  if (node.querySelector?.('input[type="password"]') || signsIn(node)) break;
+                  if (node.querySelectorAll(controlSelector).length > 600) break;
+                  const missed = [...node.querySelectorAll(controlSelector)].filter(c =>
+                    !applicationRoot.contains(c) && !(wider && wider.contains(c)) && rawVisible(c)
+                    && (c.required || c.getAttribute('aria-required') === 'true')
+                    && !c.closest('header,nav,footer,aside,[role="banner"],[role="navigation"],[role="contentinfo"],[role="search"],[role="complementary"]')
+                    && !(c.closest('form') && !c.closest('form').contains(applicationRoot)));
+                  if (missed.length) wider = node;
+                  if (node.matches?.('main,[role="main"]')) break;
+                }
+                if (wider) applicationRoot = wider;
               }
               if (applicationRoot) applicationRoot.setAttribute('data-eaa-application-root', '1');
               // ASKED PER ELEMENT, ANSWERED PER REGION. These checks read innerText and
@@ -1006,7 +1070,18 @@
                   if (t.parentElement?.closest?.(WIDGET_TEXT)) continue;
                   parts.push(t.nodeValue);
                 }
-                return parts.join(' ');
+                const own = parts.join(' ');
+                // A CAPTION DRAWN AS A FLOATING PLACEHOLDER IS THE NAME when the
+                // label says nothing else: <label><input><span class=
+                // "..._placeholder">Last name</span></label> took the box
+                // above's name and got the first name (CompatibL, 2026-12-25).
+                if (!usableLabelText(own, true) && label.querySelector('input:not([type="hidden"]),textarea')
+                    && !label.querySelector('select,[role="combobox"],[role="listbox"]')) {
+                  const drawn = [...label.querySelectorAll('[class*="placeholder" i]')]
+                    .filter(n => !n.querySelector('input,textarea')).map(n => usableLabelText(n.innerText, true)).filter(Boolean);
+                  if (drawn.length === 1) return drawn[0];
+                }
+                return own;
               };
               const ownedCountMemo = new Map();
               const ownedControlCount = container => {
@@ -1157,7 +1232,19 @@
 
               const selectToggleCarrier = new Map();
               const refereeMemo = new Map();
+              // "Reference 1" over Name / Email / Phone (Paylocity): the block says
+              // whose they are. The applicant's own name went out as all three
+              // referees (2026-12-25).
+              const refereeBlock = node => {
+                for (let a = node.parentElement, d = 0; a && d < 7; a = a.parentElement, d += 1) {
+                  const boxes = a.querySelectorAll('input:not([type=hidden]),select,textarea').length;
+                  if (boxes > 8) return false;
+                  if (/^\s*(?:(?:professional|personal|work|character|employment)\s+)?(?:reference|referee)\s*(?:#|no\.?\s*)?\d{1,2}\b(?!\s*(?:code|number|id))/i.test(a.innerText || '')) return true;
+                }
+                return false;
+              };
               const refereeForm = node => {
+                if (refereeBlock(node)) return true;
                 const root = node.closest?.('form') || document.body;
                 if (refereeMemo.has(root)) return refereeMemo.get(root);
                 const own = clean(root.innerText || '').slice(0, 20000);
@@ -1181,6 +1268,34 @@
                 if (/^(INPUT|SELECT)$/.test(node.tagName)) {
                   const half = clean(node.getAttribute('aria-label') || '');
                   if (/^(from|to|start|end|begin|completion|graduation)\b.{0,20}\b(year|month|day)$/i.test(half)) return half;
+                }
+                // A LOOSE <mat-label> NAMES THE ONE CONTROL IN ITS BLOCK.
+                // hackajob draws "Minimum expected yearly salary" outside any
+                // mat-form-field; the box had no name and stayed at 0.
+                if (/^(INPUT|MAT-SELECT)$/.test(node.tagName) && !(node.labels && node.labels.length)
+                    && !node.getAttribute('aria-label') && !node.getAttribute('placeholder')) {
+                  for (let up = node.parentElement, d = 0; up && d < 9; up = up.parentElement, d += 1) {
+                    const names = up.querySelectorAll('mat-label');
+                    if (!names.length) continue;
+                    if (names.length === 1 && up.querySelectorAll('input:not([type="hidden"]),mat-select,textarea,select').length === 1) {
+                      const said = clean(names[0].innerText || '').replace(/\s*\*\s*$/, '').trim();
+                      if (said.length >= 2) return said;
+                    }
+                    break;
+                  }
+                }
+                // THE LABEL DRAWN RIGHT ABOVE A LIST IS ITS NAME. Paylocity's
+                // dropdowns have no `for`: "Race and/or Ethnicity" read as
+                // "Gender" and "Degree Obtained" as "Did you Graduate?", so
+                // race and degree went out wrong (Goodwill, 2026-12-25).
+                if (node.getAttribute('role') === 'combobox' && !/^(INPUT|SELECT|TEXTAREA)$/.test(node.tagName)
+                    && !node.getAttribute('aria-labelledby') && !node.getAttribute('aria-label')) {
+                  let above = node.previousElementSibling;
+                  if (!above && node.parentElement && node.parentElement.children.length === 1) above = node.parentElement.previousElementSibling;
+                  if (above && above.tagName === 'LABEL' && !above.getAttribute('for')) {
+                    const said = clean(above.innerText || '').replace(/\(\s*required\s*\)/i, '').trim();
+                    if (said.length >= 2) return said;
+                  }
                 }
                 // A UI5 FILE UPLOADER'S INPUT LIVES IN ITS OWN SHADOW ROOT.
                 // Nothing there names it; the name is the block around the
@@ -1365,7 +1480,15 @@
                   // TWO LABELS MAY NAME ONE ID: Dstny heads each experience card
                   // with <label for=company>Experience #1</label> above the real
                   // "Company" label. The one nearest the control names it.
-                  const all = [...document.querySelectorAll(`label[for="${(window.__eaaEsc||CSS.escape)(labelledId)}"]`)];
+                  let all = [...document.querySelectorAll(`label[for="${(window.__eaaEsc||CSS.escape)(labelledId)}"]`)];
+                  // Avature's money box has a second label that is only "€";
+                  // a sign names nothing while the question stands above it.
+                  const worded = all.filter(lab => /\p{L}/u.test(lab.textContent || ''));
+                  // The sign is kept beside the words: without it a box in
+                  // euros got the lei figure, 9900 (Deloitte Bucharest).
+                  const sign = worded.length
+                    ? (all.filter(lab => !worded.includes(lab)).map(lab => clean(lab.textContent)).find(t => /^[$€£¥₺₹]$/.test(t)) || '') : '';
+                  if (worded.length) all = worded;
                   const reach = lab => {
                     let d = 0;
                     for (let n = node.parentElement; n; n = n.parentElement, d++) if (n.contains(lab)) return d;
@@ -1373,7 +1496,10 @@
                   };
                   const direct = all.length > 1 ? all.sort((a, b) => reach(a) - reach(b))[0] : all[0];
                   const directOwn = Boolean(direct) && ownedControlCount(direct) === 0;
-                  if (direct && usableLabelText(labelOwnText(direct), directOwn)) return usableLabelText(labelOwnText(direct), directOwn);
+                  if (direct && usableLabelText(labelOwnText(direct), directOwn)) {
+                    const words = usableLabelText(labelOwnText(direct), directOwn);
+                    return sign && !words.includes(sign) ? `${words} (${sign})` : words;
+                  }
                 }
                 // AN UPLOAD CARD NAMES ITS OWN HIDDEN INPUT. Paylocity: <label>Upload
                 // Additional Files</label> + a display:none file input in one card,
@@ -2084,7 +2210,7 @@
                     if (spoken && spoken !== clean(twin.getAttribute('value'))) return spoken;
                   }
                 }
-                return clean(control.value || control.innerText);
+                return window.__EAA?.besideText?.(control) || clean(control.value || control.innerText);
               };
 
               // A CHOICE DRAWN ONLY WITH CLASSES. GoHire paints each option as
@@ -2952,6 +3078,11 @@
                 const questionLike = /[?*]/.test(label)
                   || /question|field|form/i.test(String(fieldRoot.className || ''));
                 if (!allBoolean && !stateful && !questionLike) continue;
+                // A CALENDAR'S ARROWS ARE NOT ANSWERS. Infosys' "Today's Date"
+                // was right in its box; the hidden month arrows were read as a
+                // second question of that name and looped (2026-12-25).
+                if (controls.every(c => /^(previous|next|prev) (month|year)$|^[‹›«»<>]$/i.test(
+                    clean(c.getAttribute('aria-label') || c.innerText)))) continue;
 
                 const selected = visuallySelectedChoice(controls);
                 const context = contextFor(fieldRoot);
@@ -3305,7 +3436,10 @@
                   || usableLabelText(container?.innerText || '');
                 const context = contextFor(container);
                 const rect = container.getBoundingClientRect();
-                const key = keyFor(container);
+                // The box may already be tagged for the radio question it also
+                // holds (Paycor: Veteran / Not a Veteran above three tick
+                // boxes): a second tag erased the first (2026-12-25).
+                const key = keyFor(container.hasAttribute('data-eaa-field') ? controls[0] : container);
                 controls.forEach(control => control.setAttribute('data-eaa-checkbox-group', key));
                 rows.push({
                   key,
@@ -3371,6 +3505,9 @@
                 // got "Immediately", and Ashby (Arago) stopped as unrecoverable.
                 // The date input beside the popup is the field.
                 if (list.closest('.react-datepicker,.react-datepicker-popper,.flatpickr-calendar,.ui-datepicker,.air-datepicker,[class*="datepicker" i],[class*="date-picker" i]')) continue;
+                // Avature's skills box offers "Suggestions: AWS, Arabic, ..." under
+                // itself: extra chips, not a question (Deloitte, 2026-12-25).
+                if (list.closest('.SemanticSuggestions,[role="region"][aria-labelledby*="suggestion" i]')) continue;
                 const rows = [...list.querySelectorAll('[role="option"]')].filter(row => rowText(row));
                 if (rows.length < 2) continue;
                 // Its own widget only: a real control beside the list already
@@ -3452,7 +3589,7 @@
                     if (typed.length === 1) dateBox = typed[0];
                   }
                   if (dateBox && (dateBox.type === 'date'
-                      || /^\W*(?:(?:dd|mm|yyyy|yy|tt|jj|jjjj|aaaa|gg)\W+){2}(?:dd|mm|yyyy|yy|tt|jj|jjjj|aaaa|gg)\W*$/i.test(dateBox.getAttribute('placeholder') || ''))) continue;
+                      || /^\W*(?:(?:dd|mm|yyyy|yy|tt|jj|jjjj|aaaa|gg)\W+){1,2}(?:dd|mm|yyyy|yy|tt|jj|jjjj|aaaa|gg)\W*$/i.test(dateBox.getAttribute('placeholder') || ''))) continue;
                 }
                 // A LINK THAT OPENS A POLICY IS NOT A LIST. SuccessFactors'
                 // "Read the Privacy Notice" (a, aria-haspopup=dialog) was read as a
@@ -3722,6 +3859,11 @@
                 // a Quill editor under each question; its colour picker was read
                 // as a 0-option select carrying the question's label and the job
                 // stopped twice (2026-12-19). The editor (.ql-editor) is the field.
+                // The open calendar's own month and year lists.
+                if (node.closest?.('.react-datepicker-popper')) {
+                  node.setAttribute('data-eaa-aux-display','calendar');
+                  continue;
+                }
                 if (node.closest?.('.ql-toolbar,.tox-toolbar,.cke_top,.ProseMirror-menubar,[role="toolbar"]')) {
                   node.setAttribute('data-eaa-aux-display','editor-toolbar');
                   continue;
@@ -3874,6 +4016,21 @@
                     }
                   }
                 }
+                // Zoho draws the Mr./Mrs. list inside the First Name row; only its
+                // wrapper says "Salutation". Called First Name, it was asked to
+                // hold the given name and the form stopped (2026-12-25).
+                // Its "Currently pursuing" tick took the caption "Duration *" above it.
+                const namedByNobody = !clean(node.getAttribute?.('aria-label') || '') && !String(node.getAttribute?.('aria-labelledby') || '')
+                  .split(/\s+/).some(id => id && clean(document.getElementById(id)?.innerText || ''));
+                if ((!explicitOwn || (!node.id && namedByNobody)) && !faceLabel && !apiLabel) {
+                  apiLabel = clean(node.closest?.('crux-picklist-component[cx-prop-label],crux-boolean-component[cx-prop-label]')?.getAttribute('cx-prop-label') || '');
+                }
+                // The box that adds a skill sits behind the chips; its neighbour
+                // chip ("Virtual servers") is not its question (Zoho, 2026-12-25).
+                if (!explicitOwn && !faceLabel && !apiLabel
+                    && /^search and add skills$/i.test(clean(node.getAttribute?.('placeholder') || ''))) {
+                  apiLabel = clean(node.getAttribute('placeholder'));
+                }
                 let label = faceLabel || apiLabel
                   || ((dataLabel && dataLabel.length <= 300 && (!found || machineName || !explicitOwn)) ? dataLabel : found);
                 // A FILE BOX IS NOT CALLED AFTER ITS FORMATS OR ITS FILE. Infineon's
@@ -3891,6 +4048,25 @@
                       .map(x => usableLabelText(x.innerText, true)).find(t => !notAFileName(t));
                     if (named) { label = named; break; }
                   }
+                }
+                // A HIDDEN FILE INPUT THAT BORROWED "EMAIL" BELONGS TO A LATER STEP.
+                // atsondemand keeps the attachments page's inputs in the page
+                // while the e-mail step shows; the CV went at "Email" three
+                // times and the real box stayed empty (Mission Bank, 2026-12-23).
+                // ...unless its own upload card has a title: CareerPlug's CV card
+                // is headed "Resume/CV *" and keeps a hidden "Name" beside the
+                // input, so the CV was never sent (Rysun, 2026-12-25).
+                if (type === 'file' && !visible(node)
+                    && /^(?:e-?mail(?: address)?|(?:first |last |full )?name|(?:mobile |phone )?(?:phone|number|mobile))\s*\*?$/i.test(clean(label))) {
+                  const DOC = /\b(?:resume|résumé|cv|curriculum|lebenslauf|cover letter|anschreiben|motivation|attachments?|documents?|portfolio|transcript|certificates?|photo)\b/i;
+                  let title = '';
+                  for (let up = node.parentElement, d = 0; up && d < 9 && !title; d += 1, up = up.parentElement) {
+                    if (up.matches('form,body,main') || up.querySelectorAll('input[type="file"]').length > 1) break;
+                    title = [...up.querySelectorAll(':scope > label, :scope > legend, :scope > h2, :scope > h3, :scope > h4')]
+                      .map(x => usableLabelText(x.innerText, true)).find(t => t && t.length <= 60 && DOC.test(t)) || '';
+                  }
+                  if (!title) continue;
+                  label = title;
                 }
                 // AN NG-SELECT'S CHOSEN ROW IS ITS VALUE, NOT ITS NAME. Angular's
                 // <ng-select> draws the choice in span.ng-value-label beside
@@ -4045,7 +4221,7 @@
                 let kind = 'text';
                 if (type === 'password') kind = 'password';
                 else if (type === 'file') kind = 'file';
-                else if (node.tagName === 'TEXTAREA' || norm(node.getAttribute('contenteditable')) === 'true' || role === 'textbox') kind = 'textarea';
+                else if (node.tagName === 'TEXTAREA' || norm(node.getAttribute('contenteditable')) === 'true' || (role === 'textbox' && !widgetSelect)) kind = 'textarea';
                 else if (node.tagName === 'SELECT') kind = 'select';
                 else if (tagInputFor(node) || listboxWrapperFor(node)) kind = 'combobox';
                 // A TEL BOX THAT SEARCHES COUNTRIES IS STILL THE PHONE. Tally's
@@ -4193,7 +4369,7 @@
                     }
                     // "Drop or select (.doc / .docx / .pdf)" is an accept
                     // hint, not an uploaded file. Require a real basename.
-                    const fileMatch = nearby.match(/[^\s()[\]{}\/\\,;]*[\p{L}\p{N}_-][^\s()[\]{}\/\\,;]*\.(?:pdf|docx?|rtf|txt|jpg|jpeg|png)\b/iu);
+                    const fileMatch = nearby.match(/[^\s()[\]{}\/\\,;]{0,150}[\p{L}\p{N}_-][^\s()[\]{}\/\\,;]{0,20}\.(?:pdf|docx?|rtf|txt|jpg|jpeg|png)\b/iu);
                     if (fileMatch) value = fileMatch[0];
                   }
                 } else if (kind === 'combobox') {

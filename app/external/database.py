@@ -409,6 +409,9 @@ class ExternalDatabase:
                 if self._NOT_A_RECEIPT_RX.search(f"{subject} {snippet}"):
                     continue
                 # "eurovisionservices.teamtailor-mail.com" names Eurovision Services.
+                # "FIRST LAST - Other Company" is a person at another company, whose
+                # surname settled an employer of the same name as sent (2026-12-23).
+                from_name = re.sub(r"(?i)^\s*[^\W\d_]+(?:\s+[^\W\d_]+){1,2}\s+(?:[-\u2013|@]|at|from)\s+(?!(?:workday|icims|greenhouse|lever|recruit\w*|careers?|jobs|hr|talent)\b)(?=\S)", "", str(from_name or ""))
                 in_sender = any(t == key or (len(key) >= 5 and t.startswith(key))
                                 for t in self._sender_tokens(sender, f"{mcompany} {from_name}"))
                 if not in_sender and key not in self._receipt_tokens(subject):
@@ -533,6 +536,17 @@ class ExternalDatabase:
         ).fetchone()
         if int(blocked or 0) >= self.REGION_CLOSED_MIN and not int(sent or 0):
             return str(one), "REGION_CLOSED"
+        # ITS COUNTRY LIST HAS NO ROW FOR HIM: the form is the company's, so one
+        # such answer settles every advert (Colt twice in ten minutes, 2026-12-26).
+        if not int(sent or 0):
+            recent = (datetime.now(timezone.utc) - timedelta(days=60)).replace(microsecond=0).isoformat()
+            row = self.conn.execute(
+                "SELECT linkedin_job_id FROM external_jobs WHERE company=? COLLATE NOCASE AND linkedin_job_id<>? "
+                "AND status='LOCAL_LOCATION_BLOCKED' AND last_error LIKE 'Ülke listesinde%' AND updated_at>=? LIMIT 1",
+                (str(company).strip(), str(linkedin_job_id), recent),
+            ).fetchone()
+            if row:
+                return str(row[0]), "REGION_CLOSED"
         return "", ""
 
     def resting_same_link(self, row: Any) -> str:

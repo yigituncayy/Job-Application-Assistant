@@ -40,6 +40,11 @@ def _same_row_in_list_words(field, answer: str, left_on: str, off_list: bool) ->
     head = normalize_text(re.sub(r"\([^)]*\)", " ", answer)).replace("/", " ").split()
     if head and all(word in have for word in head):
         return True
+    # "Anadolu" is Anadolu University in the list's words (Lincoln Financial).
+    if re.search(r"(?i)\b(?:school|university|college|institution)\b", str(field.label or "")):
+        kind = {"university", "universitesi", "college", "of", "the", "school"}
+        if have - kind and have - kind == set(head) - kind:
+            return True
     if off_list and _OTHER_ROW_RX.match(left_on) and _OWN_NAME_LIST_RX.search(str(field.label or "")):
         return True
     return False
@@ -153,7 +158,7 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                     # "Other", which is the true row (2026-12-04).
                     and not (
                         re.search(r"(?i)\b(?:school|university|college|institution|hochschule|universit\w*)\b", str(field.label or ""))
-                        and re.fullmatch(r"(?i)\s*(?:other|others|not listed|andere|sonstige|autre)\b.{0,25}", left_on)
+                        and re.fullmatch(r"(?i)\s*(?:no school\s*/\s*other|other|others|not listed|andere|sonstige|autre)\b.{0,25}", left_on)
                     )
                 ):
                     raise ManualCheckpoint(

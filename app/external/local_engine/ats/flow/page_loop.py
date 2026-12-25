@@ -66,7 +66,10 @@ _STATE_JS = r"""
 }
 """
 
-_TRACKING_RX = re.compile(r"(?i)[?&](utm_[a-z]+|source|src|trk|refId|trackingId|gh_src|lever-source)=[^&#]*")
+_TRACKING_RX = re.compile(r"(?i)[?&](utm_[a-z]+|source|src|trk|refId|trackingId|gh_src|lever-source"
+    # A counter or a fresh key is not a new page: intervieweb's "back=61&CSRFHash=..."
+    # hid 60 presses of one menu link (2026-12-25).
+    r"|back|csrf\w*|_csrf|timestamp|ts|nonce|_)=[^&#]*")
 
 
 def _job_key(adapter: Any) -> str:

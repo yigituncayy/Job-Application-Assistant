@@ -16,6 +16,7 @@ on purpose; nothing is invented to fill it.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 from typing import Any
 
@@ -269,7 +270,7 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "education": {
         "major": _words(
-            "field of study", "major", "studienfach", "fachrichtung", "subject",
+            "field of study", "area of study", "major", "studienfach", "fachrichtung", "subject",
             "studiengang", "richting", "carrera", "bolum", "specialisation",
             "specialization", "discipline",
         ),
@@ -304,8 +305,17 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 
+_BARE_YEAR = r"(?:year|jahr|annee|anno|ano|jaar|yil)"
+_BARE_DATE_PART = rf"(?:{_BARE_YEAR}|month|monat|mois|mese|mes|maand|ay)"
+
+
+@lru_cache(maxsize=16_384)
 def _has_word(text: str, words: tuple[str, ...]) -> bool:
-    """Word-start match; a short word ("to", "bis", "ort") must be whole."""
+    """Word-start match; a short word ("to", "bis", "ort") must be whole.
+
+    Remembered: the same labels meet the same word lists on every turn
+    (69,191 calls, 11 s of one form, 2026-12-25).
+    """
     for word in words:
         if not word:
             continue
@@ -359,6 +369,198 @@ class RepeatRowsMixin(FormEngineConstants):
                 seen[1][str(info["signature"])] = dict(info)
         return rows
 
+    @classmethod
+    def _flat_rows_in(cls, fields: list[DetectedField]) -> dict[str, dict[str, Any]]:
+        """Rows of a history drawn as one flat list of boxes, read from its ORDER.
+
+        Moneycorp (Teamtailor) and Supermicro (SuccessFactors) ask "Company Name,
+        Position, Start Date, End Date" three times with no box around a job.
+        Nothing said which job a date belonged to: every past job was sent as
+        starting today (2026-12-24), and the employers were shifted by one.
+        """
+        def stem(field: DetectedField) -> str:
+            return normalize_text(re.sub(r"\([^)]*\)", " ", str(field.label or ""))).strip(" *:")
+
+        out: dict[str, dict[str, Any]] = {}
+        for kind, anchor_role, title_role in (
+            ("work_experience", "company", "job_title"), ("education", "school", "degree"),
+        ):
+            anchors = [i for i, f in enumerate(fields)
+                       if str(f.kind or "") in {"text", "select", "combobox"} and len(stem(f).split()) <= 5
+                       and cls._repeat_field_role(kind, f) == anchor_role]
+            if not anchors:
+                continue
+            # "Position, Company, Start, End": the title opens the row.
+            lead = 1 if all(i and cls._repeat_field_role(kind, fields[i - 1]) == title_role for i in anchors) else 0
+            starts = [i - lead for i in anchors]
+            blocks: list[list[DetectedField]] = []
+            for n, start in enumerate(starts):
+                limit = min(starts[n + 1] if n + 1 < len(starts) else len(fields), start + 12)
+                block: list[DetectedField] = []
+                last_role = 0
+                for f in fields[start:limit]:
+                    # "Month, Year, Month, Year" is one job's from and to.
+                    piece = bool(re.fullmatch(_BARE_DATE_PART, stem(f)))
+                    if sum(stem(f) == stem(g) for g in block) >= (2 if piece else 1) or "?" in str(f.label or ""):
+                        break
+                    if block and kind == "work_experience" and cls._repeat_field_role("education", f) == "school":
+                        break
+                    block.append(f)
+                    # A trailing Country / City is the applicant's own address
+                    # (Greenhouse draws it under the school).
+                    if piece or cls._repeat_field_role(kind, f) not in {"", "country", "location"}:
+                        last_role = len(block)
+                # What follows the row's last own box is the next section's.
+                blocks.append(block[:last_role])
+            # Another section further down (Supermicro asks the last three
+            # employers again as questions) counts from the first record.
+            groups: list[list[list[DetectedField]]] = []
+            ended = -99
+            for start, block in zip(starts, blocks):
+                if not groups or start - ended > 8:
+                    groups.append([])
+                groups[-1].append(block)
+                ended = start + len(block)
+            for group in groups:
+                dated = [{cls._repeat_field_role(kind, f) for f in b} & {"start_date", "end_date"}
+                         or ({"start_date", "end_date"} if sum(bool(re.fullmatch(_BARE_DATE_PART, stem(f))) for f in b) == 4 else set())
+                         for b in group]
+                # A referee's employer is not the applicant's.
+                if any(re.search(r"\b(?:referees?|references?|referenz\w*|referans\w*)\b", stem(f)) for b in group for f in b):
+                    continue
+                if not all(dated) or (len(group) == 1 and dated[0] != {"start_date", "end_date"}):
+                    continue
+                for row, block in enumerate(group):
+                    for f in block:
+                        out[str(f.key)] = {
+                            "flat": kind, "row": row, "of": len(group), "label": stem(f),
+                            "row_labels": [str(g.label or "") for g in block],
+                        }
+        return out
+
+    def _flat_row_info(self, field: DetectedField, boxed: dict[str, Any] | None) -> dict[str, Any] | None:
+        """The flat row of this box, unless the page's own boxes already tell the rows apart."""
+        url = str(getattr(self.page, "url", "") or "")
+        signature = getattr(self, "_last_dom_signature", None)
+        cached = getattr(self, "_flat_rows_cache", None)
+        if not cached or cached[0] != url or cached[1] != signature or signature is None:
+            try:
+                # Opening a list changes the page signature, not the rows: the
+                # reading that holds this very field is recent enough.
+                held = getattr(self, "_extract_cache", None)
+                seen = held[1] if held and any(
+                    f.key == field.key and f.fingerprint == field.fingerprint for f in held[1]) else self.extract_fields()
+                rows = self._flat_rows_in([f for f in seen if f.key])
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_flat_row_info")
+                return None
+            # An answered box can leave the extractor's list; the fuller
+            # reading of the same page keeps the numbering.
+            if cached and cached[0] == url and len(cached[2]) > len(rows):
+                rows = cached[2]
+            cached = (url, signature, rows)
+            self._flat_rows_cache = cached
+        info = cached[2].get(str(field.key or ""))
+        if not info:
+            return None
+        stem = normalize_text(re.sub(r"\([^)]*\)", " ", str(field.label or ""))).strip(" *:")
+        if info["label"] != stem:
+            return None
+        if info["of"] == 1 and ((boxed and self._repeat_section_kind(boxed)) or self._editor_info(field)):
+            return None
+        if boxed and self._repeat_section_kind(boxed):
+            boxes = self._repeat_row_map()
+            told = {(boxes.get(key) or {}).get("row") for key, other in cached[2].items()
+                    if other["flat"] == info["flat"] and other["label"] == info["label"] and other["of"] == info["of"]}
+            if len(told) >= info["of"] and None not in told:
+                return None
+        return info
+
+    def _record_of_named_row(self, kind: str, info: dict[str, Any], records: list[Any]) -> int | None:
+        """The record for this sibling row, by the employer / school it showed first.
+
+        A CV PARSER'S ORDER IS NOT OURS. Dayforce listed the three parsed jobs
+        oldest first; answered by position, the first row became one employer
+        with another one's title, dates and duties, and the latest job was
+        gone (4464808214, 2026-12-25). Rows it left unnamed take the records
+        no other row names, in order. Remembered per page: our own writes
+        must not change it.
+        """
+        if kind == "language" or len(records) < 2 or not info.get("group"):
+            return None
+        url = str(getattr(self.page, "url", "") or "").split("#")[0]
+        memory = self.__dict__.setdefault("_named_rows", {})
+        key = (url, kind, str(info.get("signature") or ""), int(info.get("rows") or 0))
+        if key not in memory:
+            cached = getattr(self, "_extract_cache", None)
+            fields = {str(f.key): f for f in (cached[1] if cached else []) if f.key}
+            names = [self._record_name(kind, r) for r in records]
+            shown: dict[int, int] = {}
+            for box, other in self._repeat_row_map().items():
+                if other.get("signature") != info.get("signature") or other.get("group") != info.get("group"):
+                    continue
+                field = fields.get(str(box))
+                if field is None or self._repeat_field_role(kind, field) not in {"company", "school"}:
+                    continue
+                value = normalize_text(str(field.value or ""))
+                hit = next((i for i, name in enumerate(names) if name and len(value) >= 4 and (
+                    value == name or name.startswith(value) or value.startswith(name))), None)
+                if hit is not None:
+                    shown.setdefault(int(other.get("row") or 0), hit)
+            if len(set(shown.values())) != len(shown):
+                shown = {}
+            if shown:
+                left = iter(i for i in range(len(records)) if i not in shown.values())
+                shown = {row: shown[row] if row in shown else next(left, len(records))
+                         for row in range(int(info.get("rows") or 0))}
+            memory[key] = shown
+        return memory[key].get(int(info.get("row") or 0))
+
+    def _row_by_box_number(self, field: DetectedField, kind: str, records: list[Any], row: int) -> int:
+        """The record whose name stands in the block with this box's own number.
+
+        Counting same-named boxes slips once an answered one leaves the list:
+        the second job's Responsibilities got the first job's (Paylocity,
+        2026-12-25). ids say it outright: workHistory.responsibilities.1 sits
+        with workHistory.companyName.1.
+        """
+        number = re.search(r"(\d+)(?!.*\d)", str(getattr(field, "dom_id", "") or ""))
+        if kind == "language" or not number:
+            return row
+
+        def family(text: str) -> set[str]:
+            return {w.casefold() for w in re.findall(r"[A-Za-z]{6,}", text)}
+
+        try:
+            every = self._scope.evaluate(
+                "() => [...document.querySelectorAll('input:not([type=hidden]),textarea,select')]"
+                ".filter(i => i.id).map(i => [i.id, i.type === 'checkbox' ? '' : i.value || '']).slice(0, 600)") or []
+            boxes = [b for b in every if b[1]]
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_row_by_box_number")
+            return row
+        names = [normalize_text(self._record_name(kind, r) or "") for r in records]
+        found: dict[int, int] = {}
+        for box_id, value in boxes:
+            shown, at = normalize_text(str(value)), re.search(r"(\d+)(?!.*\d)", str(box_id))
+            if at and shown in names and family(str(box_id)) & family(str(field.dom_id)):
+                found.setdefault(int(at.group(1)), names.index(shown))
+        # One numbered name says nothing about how the page numbers its rows.
+        if len(found) >= 2 and len(set(found.values())) == len(found):
+            return found.get(int(number.group(1)), row)
+        # NO NAMES YET, BUT THE PAGE NUMBERS ITS BLOCKS: dStarted_1_month and
+        # dEnded_1_month are one job's two dates. Counted as two "Month"
+        # rows, the first job ended on the second job's date (PageUp, 2026-12-25).
+        dom_id = str(field.dom_id)
+        head, tail = dom_id[: number.start(1)], dom_id[number.end(1):]
+        if not re.search(r"(?i)start|ende?d|end_?date|from|until|respons|duties|descri|role|title|reason", head):
+            return row
+        twins = sorted({int(m.group(1)) for box_id, _v in every
+                        if (m := re.fullmatch(re.escape(head) + r"(\d+)" + re.escape(tail), str(box_id)))})
+        if len(twins) >= 2 and twins[0] in (0, 1) and twins == list(range(twins[0], twins[0] + len(twins))):
+            return int(number.group(1)) - twins[0]
+        return row
+
     def _numbered_row_info(self, field: DetectedField) -> dict[str, Any] | None:
         """A numbered row whose siblings are already answered keeps its group.
 
@@ -390,8 +592,35 @@ class RepeatRowsMixin(FormEngineConstants):
             return 0
 
     @staticmethod
+    def _certificate_row(info: dict[str, Any]) -> bool:
+        """Do these sibling boxes describe one certificate or licence?
+
+        Passports, visas and driving licences have an issuer and a number too:
+        those are other records, not a certificate list.
+        """
+        labels = [normalize_text(str(v or "")) for v in info.get("row_labels") or []]
+        said = " | ".join(labels)
+        if not 2 <= len(labels) <= 14 or re.search(
+                r"\b(?:driv\w*|passport|visa|permit|national id|identity|vehicle|employer|company|school|university|institution|degree)\b", said):
+            return False
+        named = any(len(v.split()) <= 5 and re.search(r"\b(?:licensure|licen[cs]es?|certificat\w*|zertifikat\w*|sertifika\w*)\b", v)
+                    for v in labels)
+        details = any(re.search(r"\b(?:issu\w*|expir\w*|valid until|number|no|id)\b", v) for v in labels)
+        issuer = any(re.fullmatch(r"(?:certification |licen[cs]e )?(?:issuing|certifying) (?:organi[sz]ation|authority|body|agency|institute)", v)
+                     for v in labels)
+        return issuer or (named and details)
+
+    @staticmethod
     def _repeat_section_kind(info: dict[str, Any]) -> str:
-        labels = normalize_text(" ".join(info.get("row_labels") or []))
+        # "May We Contact for Reference?" is asked about the EMPLOYER of the row:
+        # Paylocity's single job card read as a referee's, was left empty and
+        # ticked "Currently Working Here" (Kings III, 2026-12-25).
+        labels = normalize_text(" ".join(
+            t for t in (str(v or "") for v in info.get("row_labels") or [])
+            if not re.match(r"(?i)\W*(?:(?:may|can|could|should) we|ok(?:ay)? to|permission to) (?:contact|call)\b"
+                            r"(?!.*\bmy references?\b)(?=.*\b(?:for|as) (?:an? )?references?\b)", t)))
+        if info.get("flat"):
+            return str(info["flat"])
         heading = normalize_text(str(info.get("heading") or ""))
         # A REFEREE'S ROW IS ANOTHER PERSON'S RECORD. Flexjet's "Reference Name
         # 1 | Email | Company": the Company box read as employment and got
@@ -424,13 +653,23 @@ class RepeatRowsMixin(FormEngineConstants):
         raw = str(field.label or "").strip()
         # Siemens' row flag "Is current study?" is the row's own box: a short
         # label naming only "current" is not a question (2026-10-28).
-        row_flag = len(label.split()) <= 4 and _has_word(label, _ROLE_WORDS["common"]["is_current"])
+        row_flag = (len(label.split()) <= 4 and _has_word(label, _ROLE_WORDS["common"]["is_current"])
+                    # Dayforce asks it with a mark: "Reason For Leaving?"
+                    or kind == "work_experience" and _has_word(label, _ROLE_WORDS["work_experience"]["leaving_reason"])
+                    and len(label.split()) <= 5)
         if not row_flag and ("?" in raw or re.match(
             # Sigma's section heading "APPLY FOR THIS POSITION" labelled every
             # box and the row map typed the job title into First Name.
             r"(?i)^(what|why|how|when|where|which|who|do|does|did|are|is|have|has|can|could|would|will|please|tell|describe|explain|apply)\b",
             raw,
         )):
+            return ""
+        # "Type TO add skills" IS AN INSTRUCTION, not the row's "To" date: the
+        # skills the site had read from the CV became "September 2023" (HPE,
+        # 2026-12-25). A skills box belongs to no job or school either.
+        if re.search(r"\bskills?\b", label) or re.match(
+            r"(?:start |begin )?(?:type|typing|click|press|tap|select|choose|search|enter|drag|drop|upload)\b.*\bto\b", label,
+        ):
             return ""
         # THE APPLICANT'S OWN IDENTITY IS NOT A ROW. CoreWeave's "Preferred Last
         # Name (if different from legal last name)" read "from" as the start
@@ -441,6 +680,12 @@ class RepeatRowsMixin(FormEngineConstants):
         # Science with the major (MDA Space, 2026-12-20).
         if kind == "education" and re.search(r"\b(?:minors?|second major|nebenfach|yan dal|cift anadal)\b", label):
             return "unrecorded"
+        # "Qualification Obtained" / "Grade Obtained" name what was obtained,
+        # not when (Moneycorp).
+        if kind == "education" and re.match(r"(?:qualification|degree|diploma|title)s? (?:obtained|awarded|achieved|gained)\b", label):
+            return "degree"
+        if kind == "education" and re.match(r"(?:grade|mark|result|score)s? (?:obtained|awarded|achieved|gained)\b", label):
+            return ""
         specific = _ROLE_WORDS.get(kind, {})
         # A BARE "Name" IN AN EDUCATION ROW NAMES THE PROGRAMME. Bizneo's
         # Training row ("Name", "Center") got the applicant's full name.
@@ -460,6 +705,14 @@ class RepeatRowsMixin(FormEngineConstants):
                 if _has_word(label, specific[role]):
                     return role
             return ""
+        # "Starting Position" / "Starting Compensation" are what the job began
+        # WITH, not when: both got "April 2025" (Oracle, 2026-12-25).
+        if kind == "work_experience":
+            began = re.match(r"(?:start|starting|beginning|initial|end|ending|final|leaving) "
+                             r"(?:(?:base|annual|hourly|monthly) )?"
+                             r"(?:(compensation|salary|pay|wages?|rate)|(?:job )?(?:position|title|role))\b", label)
+            if began:
+                return "unrecorded" if began.group(1) else "job_title"
         for role in ("start_date", "end_date", "is_current"):
             if _has_word(label, _ROLE_WORDS["common"][role]):
                 # A TYPING BOX IS NOT THE "I WORK HERE" FLAG. hr-manager's
@@ -468,7 +721,10 @@ class RepeatRowsMixin(FormEngineConstants):
                 # it again every round. Such a box is not a row field at all.
                 # Bizneo's "Current/Last role" names the job title: read
                 # on, the row's own vocabulary decides.
-                if role == "is_current" and str(field.kind or "") in {"text", "textarea"}:
+                # A list called "Current Job Title" (Zoho) is such a box too.
+                if role == "is_current" and (str(field.kind or "") in {"text", "textarea"} or (
+                        str(field.kind or "") in {"select", "combobox"}
+                        and re.search(r"\bcurrent (?:job )?(?:title|position|role|employer|company)\b", label))):
                     # Zscaler's plain "Current Title" beside "Current Company"
                     # asks about NOW: the employment policy answers both
                     # ("Not currently employed"); the row map gave it NORTHWIND's
@@ -477,6 +733,10 @@ class RepeatRowsMixin(FormEngineConstants):
                         return ""
                     if kind == "work_experience" and _has_word(label, specific.get("job_title", ())):
                         return "job_title"
+                    # "Last or Current Employer" in each of three job rows got
+                    # "Not currently employed" three times (2026-12-25).
+                    if kind == "work_experience" and re.search(r"\b(?:employer|company|organi[sz]ation)\b(?: name)?\W*$", label):
+                        return "company"
                     return ""
                 return role
         # "Role description" describes duties, not the role's title. Match
@@ -498,6 +758,12 @@ class RepeatRowsMixin(FormEngineConstants):
             r"\b(?:average grade|grade average|grades?|gpa|cgpa|mark|marks|score|note|noten?durchschnitt|"
             r"abschlussnote|not ortalamasi|ortalama|moyenne|nota media|voto)\b", label,
         ) and not re.search(r"\bgraduat", label):
+            return ""
+        # WHO ISSUED A CERTIFICATE IS NOT AN EMPLOYER: Targa's "Issuing
+        # Organization" got the applicant's employer (2026-12-25).
+        if kind == "work_experience" and re.search(
+            r"\b(?:issuing|issuer|issued by|certif\w*|licen[cs]\w*)\b", label,
+        ):
             return ""
         # "Job Title at Recent employer" (EPAM) names the title; the employer
         # is where it was held. It got "NORTHWIND IT and Software A.Ş." (2026-12-11).
@@ -692,6 +958,64 @@ class RepeatRowsMixin(FormEngineConstants):
                 return choice
         return None
 
+    def _close_surplus_editor(self, field: DetectedField, target: Any) -> bool:
+        """An OPEN row editor has no Delete: Cancel it, then delete the closed card.
+
+        Dayforce reads two Education cards out of the CV -- the real one and a
+        junk one it opens for editing. The junk card shows only Update / Cancel,
+        so its required Degree and School stayed empty and the step never moved
+        (Touchmark, LA Times, 2026-12-25). When the closed card is the one with
+        the wrong Major, that card goes and the open editor takes the record.
+        """
+        try:
+            seen = dict(target.evaluate(_SURPLUS_EDITOR_JS) or {})
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_close_surplus_editor.read")
+            return False
+        if not seen.get("editor"):
+            return False
+        cards = [str(c) for c in (seen.get("cards") or [])]
+        swap = -1
+        records = self._history_records("education")
+        if len(records) == 1 and re.search(r"(?i)school|degree|major|education", str(seen.get("text") or "")):
+            major = set(normalize_text(str(records[0].get("major") or records[0].get("field") or "")).split())
+            for index, card in enumerate(cards):
+                shown = re.search(r"(?i)\b(?:major|field of study)\s*:?\s*([^\n|]{3,80})", card)
+                if shown and major and not major & set(normalize_text(shown.group(1)).split()):
+                    swap = index
+                    break
+        if len(cards) != 1 and swap >= 0:
+            swap = -1
+        selector = f'[data-eaa-card-delete="{swap}"]' if swap >= 0 else '[data-eaa-editor-cancel="1"]'
+        try:
+            self._scope.locator(selector).first.click(timeout=1500)
+            self.page.wait_for_timeout(500)
+            if swap < 0:
+                own = self._scope.locator('[data-eaa-surplus-editor="1"]').first
+                if own.count():
+                    trash = own.locator(
+                        'button[aria-label*="delete" i],button[aria-label*="remove" i],button[title*="delete" i]')
+                    if trash.count() == 1:
+                        trash.first.click(timeout=1500)
+                        self.page.wait_for_timeout(400)
+            confirm = self.page.locator(
+                '[role="dialog"]:visible button,[role="alertdialog"]:visible button,[role="tooltip"]:visible button')
+            for index in range(min(confirm.count(), 6)):
+                if re.fullmatch(r"(?i)\s*(?:delete|remove|yes|ok|confirm)\s*", confirm.nth(index).inner_text() or ""):
+                    confirm.nth(index).click(timeout=1500)
+                    self.page.wait_for_timeout(400)
+                    break
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_close_surplus_editor.click")
+            return False
+        print(f"      [ROW] {field.label[:60]}: "
+              + ("yanlış bölümlü kart silindi, açık satır kayıttan doldurulacak" if swap >= 0
+                 else "kayıt dışı açık satır kapatıldı ve silindi"))
+        obs.event("history.surplus_editor_closed", label=str(field.label or "")[:120], swapped=swap >= 0)
+        self._invalidate_dom_generation("surplus history editor closed")
+        self._repeat_row_cache = None
+        return True
+
     def _drop_surplus_history_row(self, field: DetectedField) -> bool:
         """Delete a FILLED row the profile has no record for, with its own Delete.
 
@@ -722,7 +1046,8 @@ class RepeatRowsMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_drop_surplus_history_row.mark")
             return False
         if verdict != "marked":
-            return False
+            tries[try_key] = tries.get(try_key, 0) + 1
+            return self._close_surplus_editor(field, target)
         button = self._scope.locator('[data-eaa-row-delete="1"]').first
 
         def accept(dialog) -> None:
@@ -807,12 +1132,46 @@ class RepeatRowsMixin(FormEngineConstants):
             return None, False
         return None, False
 
+    def _bare_date_role(self, kind: str, field: DetectedField) -> str:
+        """The date a row's bare "Month" / "Year" box is a piece of, or "".
+
+        A degree row's only "Year" is the year it was finished: Lincoln
+        (SuccessFactors) got this year from the calendar rule (2026-12-25).
+        "Month, Year, Month, Year" is from and to: without a role the second
+        and third job got the first job's dates (Workday, 2026-12-08).
+        """
+        year, part = _BARE_YEAR, _BARE_DATE_PART
+        if kind not in {"education", "work_experience"} or not re.fullmatch(part, normalize_text(field.label)):
+            return ""
+        try:
+            fields = self.extract_fields()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_bare_date_role")
+            return ""
+        at = next((i for i, f in enumerate(fields) if f.key == field.key), None)
+        if at is None:
+            return ""
+        bare = [bool(re.fullmatch(part, normalize_text(f.label))) for f in fields]
+        first = last = at
+        while first and bare[first - 1]:
+            first -= 1
+        while last + 1 < len(fields) and bare[last + 1]:
+            last += 1
+        run = [normalize_text(f.label) for f in fields[first:last + 1]]
+        if kind == "education" and len(run) == 1 and re.fullmatch(year, run[0]):
+            return "end_date"
+        half = len(run) // 2
+        if len(run) in {2, 4} and run[:half] == run[half:]:
+            return "start_date" if at - first < half else "end_date"
+        return ""
+
     def _repeat_row_answer(
         self, field: DetectedField, observe_only: bool = False,
     ) -> tuple[str, str] | None:
         """("answer", v), ("blank", "") when the record is silent, ("surplus", "") past the last record, or None."""
         info = self._repeat_row_map().get(str(field.key or "")) or self._numbered_row_info(field)
         editor = False
+        info = self._flat_row_info(field, info) or info
         # Sibling boxes that name no record (Oracle's Start Date / End Date
         # widgets are two boxes of "Month | Year") are not history rows; the
         # editor around them is.
@@ -828,6 +1187,12 @@ class RepeatRowsMixin(FormEngineConstants):
             info = info or self._shadow_row_info(field)
         if not info:
             return None
+        # A CERTIFICATE BLOCK WITH NO CERTIFICATE ON RECORD IS A SURPLUS ROW. Taleo
+        # (Scripps, 2026-12-25) drew one: a model put courses only studied into
+        # "Number/ID" and the job's dates and employer went in beside them.
+        if self._certificate_row(info):
+            held = [c for c in list((getattr(self, "profile_data", None) or {}).get("certifications") or []) if c]
+            return None if held else ("surplus", "")
         kind = self._repeat_section_kind(info)
         if not kind:
             return None
@@ -857,6 +1222,13 @@ class RepeatRowsMixin(FormEngineConstants):
                 return ("reference", "")
             return None
         role = self._repeat_field_role(kind, field)
+        role = role or self._bare_date_role(kind, field)
+        # The employer's trade is not on record: one memorised answer went under
+        # all three jobs ("Consulting Services" for a shop and a glass maker).
+        if (not role and kind == "work_experience" and not field.required and re.fullmatch(
+                r"(?:type of (?:business|industry|company)|industry(?: type)?|business type|company type|employer type)",
+                normalize_text(str(field.label or "")).strip(" *:"))):
+            return ("blank", "")
         if not role:
             return None
         records = self._history_records(kind)
@@ -872,8 +1244,34 @@ class RepeatRowsMixin(FormEngineConstants):
             # collected three NORTHWIND jobs and eight Turkish rows. Read the
             # cards themselves as well.
             cards = getattr(self, "_saved_card_texts", None)
-            if callable(cards):
-                outside += " " + normalize_text(" ".join(cards(field)))
+            on_cards = normalize_text(" ".join(cards(field))) if callable(cards) else ""
+            outside += " " + on_cards
+            listed_text = normalize_text(str(info.get("cards") or ""))
+            # ...unless that "list" is the whole page again.
+            if len(listed_text) < 0.7 * max(1, len(normalize_text(str(info.get("outside") or "")))) or len(listed_text) < 400:
+                on_cards += " " + listed_text
+
+            # A MAJOR IS SHOWN ONLY ON A CARD. SuccessFactors offers "Computer
+            # Engineering" among its suggested skills; the degree was read as
+            # already listed and the only education row stayed empty (2026-12-25).
+            def shown(record: Any) -> bool:
+                if kind != "education":
+                    return self._record_shown(kind, record, outside)
+                name = self._record_name(kind, record)
+                if name and name in outside:
+                    return True
+                # A skill chip says "Computer Engineering" too (Kyndryl's 150
+                # parsed chips): a degree CARD has a year or a degree word by it.
+                for key in ("major", "field", "degree"):
+                    value = normalize_text(str(record.get(key) or "")) if isinstance(record, dict) else ""
+                    if len(value) < 8:
+                        continue
+                    for hit in re.finditer(re.escape(value), on_cards):
+                        near = on_cards[max(0, hit.start() - 80):hit.start()] + " " + on_cards[hit.end():hit.end() + 80]
+                        if re.search(r"\b(?:19|20)\d{2}\b|\b(?:bachelor\w*|master\w*|bsc|msc|degree|diploma|universit\w*|school|gpa)\b", near):
+                            return True
+                return False
+
             # THE EDITOR REMEMBERS ITS RECORD. Oracle keeps the saved cards
             # inside the editor's own box, so "the first record not shown"
             # was NORTHWIND for every new editor: three identical NORTHWIND rows. A
@@ -888,13 +1286,13 @@ class RepeatRowsMixin(FormEngineConstants):
             # box keeps its stamp, so it took the same language again
             # (Elevato: English twice, then "unanswered" for ever).
             if (kind == "language" and stamp.isdigit() and info.get("empty")
-                    and any(self._record_shown(kind, r, outside) for r in records)):
+                    and any(shown(r) for r in records)):
                 stamp = ""
             # ...and one editor box serves every job on Taleo's career site: it
             # is saved into the list, emptied and opened again with the same
             # stamp. NORTHWIND went in five times (City of Richmond, 2026-12-22).
             if (kind != "language" and stamp.isdigit() and info.get("empty") and int(stamp) < len(records)
-                    and self._record_shown(kind, records[int(stamp)], outside)):
+                    and shown(records[int(stamp)])):
                 stamp = ""
             used = self._editor_records_used.setdefault(
                 (str(getattr(self.page, "url", "") or "").split("#")[0], kind), set()
@@ -941,7 +1339,7 @@ class RepeatRowsMixin(FormEngineConstants):
                     (i for i, record in enumerate(records)
                      if (i not in used or (kind == "language" and info.get("empty")))
                      and self._record_name(kind, record)
-                     and not self._record_shown(kind, record, outside)),
+                     and not shown(record)),
                     len(records),
                 )
                 if row < len(records) and not observe_only:
@@ -954,6 +1352,11 @@ class RepeatRowsMixin(FormEngineConstants):
                         obs.swallowed(_obs_exc, "_repeat_row_answer.stamp")
         else:
             row = int(info.get("row") or 0)
+            named = self._record_of_named_row(kind, info, records)
+            if named is not None:
+                row = named
+            elif role not in {"company", "school"}:
+                row = self._row_by_box_number(field, kind, records, row)
         if row >= len(records):
             if editor and kind == "language" and records and info.get("empty"):
                 # Every language is listed: the emptied editor asks nothing.
@@ -1127,6 +1530,14 @@ class RepeatRowsMixin(FormEngineConstants):
                     obs.swallowed(_obs_exc, "_repeat_row_answer.level_options")
             candidates = self._proficiency_option_candidates(language, level)
             if field.options:
+                # "Speaking Proficiency: Yes / No" has no rungs: the fluent rule
+                # answers it. A model said Yes for A2 German (STERIS).
+                polar = {str(o).strip().casefold(): str(o) for o in field.options if str(o).strip()}
+                if len(polar) <= 4 and {"yes", "no"} <= set(polar) and not re.search(r"[1-9]|[abc][12]\b", " ".join(polar)):
+                    from ..ai.option_matching import level_is_fluent
+
+                    return ("answer", polar["yes" if level_is_fluent(
+                        normalize_text(str(level or "")), normalize_text(str(cefr or ""))) else "no"])
                 placed = language_level_option(list(field.options), level, cefr)
                 if placed:
                     return ("answer", placed)
@@ -1188,6 +1599,13 @@ class RepeatRowsMixin(FormEngineConstants):
             current = bool(record.get("is_current"))
             if field.kind == "checkbox":
                 return ("answer", "Yes" if current else "No")
+            # RINA (SuccessFactors) asks it as "Current" / "Prior".
+            rows = [str(o) for o in (field.options or [])]
+            named = [o for o in rows if re.match(
+                r"(?i)\s*(?:current|present|aktuell)" if current
+                else r"(?i)\s*(?:prior|previous|past|former|not current|fr[uü]her)", o)]
+            if len(named) == 1:
+                return ("answer", named[0])
             return ("answer", "Yes" if current else "No")
         if role == "leaving_reason":
             # An internship ends; that is its reason. Other jobs: the record
@@ -1271,6 +1689,12 @@ class RepeatRowsMixin(FormEngineConstants):
                 ) for o in field.options or [] if normalize_text(str(o)) == want), None) or choice
             if not choice:
                 choice = next((o for o in field.options or [] if normalize_text(str(o)) in _OTHER_ROWS), None)
+            # A paged list paints its first 100 rows; "Other" is further down and
+            # is searched like any other row (SuccessFactors School: the writer
+            # was left on "Christian Brothers University", 2026-12-25).
+            if not choice and role == "school" and field.kind == "combobox" and not observe_only \
+                    and len(field.options or []) >= 50:
+                choice = next((o for o in self._typed_rows(field, "Other") if normalize_text(str(o)) in _OTHER_ROWS), None)
             return ("answer", choice) if choice else None
         if role == "degree" and not field.options and str(field.value or "").strip():
             # The list is closed, its shown row is enough: "1st level degree
@@ -1287,6 +1711,12 @@ class RepeatRowsMixin(FormEngineConstants):
             # got "B.Sc." typed and committed nothing. Never above the record.
             if not choice and role == "degree":
                 choice = degree_option(list(field.options), {"education": [record]}, {}) or None
+                # A long list draws its first 100 rows only; the plain level
+                # is found by its word (Avature: "Bachelor Degree (Poland)"
+                # was the one bachelor row on screen, 2026-12-25).
+                if not choice and not observe_only and field.kind == "combobox" and len(field.options) >= 50 \
+                        and re.match(r"(?i)\s*b\.?\s*(?:sc|s|eng|a)\b|\s*bachelor", value):
+                    choice = degree_option(self._typed_rows(field, "Bachelor"), {"education": [record]}, {}) or None
             return ("answer", choice) if choice else None
         # THE BOX HOLDS THE RECORD IN PLAIN LATIN LETTERS. Eurobank refuses
         # "A.Ş." and "&"; the writer folded them, and the record's own spelling
@@ -1324,6 +1754,34 @@ def _record_option(value: str, options: list[str]) -> str | None:
             return row
     return None
 
+
+_SURPLUS_EDITOR_JS = r"""el => {
+  for (const a of ['data-eaa-surplus-editor','data-eaa-editor-cancel','data-eaa-card-delete'])
+    document.querySelectorAll('['+a+']').forEach(x => x.removeAttribute(a));
+  const say = b => (b.innerText || b.getAttribute('aria-label') || '').replace(/\s+/g,' ').trim();
+  for (let box = el.parentElement, d = 0; box && d < 16; d += 1, box = box.parentElement) {
+    if (box.matches('body,main')) break;
+    const buttons = [...box.querySelectorAll('button')].filter(b => b.getBoundingClientRect().width > 0);
+    const cancel = buttons.filter(b => /^cancel$/i.test(say(b)));
+    const save = buttons.filter(b => /^(?:update|save)$/i.test(say(b)));
+    if (!cancel.length && !save.length) continue;
+    if (cancel.length !== 1 || save.length !== 1 || box.querySelector('input[type="file"]')
+        || box.querySelectorAll('input:not([type=hidden]),select,textarea').length > 14) return {};
+    box.setAttribute('data-eaa-surplus-editor', '1');
+    cancel[0].setAttribute('data-eaa-editor-cancel', '1');
+    const cards = [];
+    for (const card of (box.parentElement ? [...box.parentElement.children] : [])) {
+      if (card === box || card.querySelector('input:not([type=hidden]),select,textarea')) continue;
+      const trash = [...card.querySelectorAll('button')].filter(b =>
+        /delete|remove/i.test((b.getAttribute('aria-label') || b.title || say(b))));
+      if (trash.length !== 1) continue;
+      trash[0].setAttribute('data-eaa-card-delete', String(cards.length));
+      cards.push(card.innerText || '');
+    }
+    return {editor: true, text: box.innerText || '', cards};
+  }
+  return {};
+}"""
 
 _SURPLUS_ROW_JS = r"""
 el => {

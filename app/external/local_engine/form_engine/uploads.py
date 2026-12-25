@@ -84,7 +84,7 @@ el => {
 
 _SLOT_FILES_JS = r"""
 () => {
-  const DOC = /[^\s\/]+\.(pdf|docx?|odt|rtf|txt|png|jpe?g)\b/ig;
+  const DOC = /[^\s\/]{1,200}\.(pdf|docx?|odt|rtf|txt|png|jpe?g)\b/ig;
   const DEL = /(delete|remove|entfernen|l(o|ö)schen|verwijder|supprimer|eliminar|rimuovi|sil\b|kald(ı|i)r)/i;
   const out = [];
   [...document.querySelectorAll('input[type="file"]')].forEach((input, i) => {
@@ -387,13 +387,11 @@ class FileUploadMixin(FormEngineConstants):
             seen_scope_ids.add(id(scope))
             try:
                 inputs = scope.locator('input[type="file"]')
-                for index in range(min(inputs.count(), 40)):
-                    inp = inputs.nth(index)
-                    names = inp.evaluate(
-                        "el => [...(el.files || [])].map(file => String(file.name || ''))"
-                    ) or []
-                    if any(Path(str(name)).name.casefold() == wanted.casefold() for name in names):
-                        return True
+                names = inputs.evaluate_all(
+                    "els => els.slice(0, 40).flatMap(el => [...(el.files || [])].map(file => String(file.name || '')))"
+                ) or []
+                if any(Path(str(name)).name.casefold() == wanted.casefold() for name in names):
+                    return True
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "_resume_upload_persisted_anywhere")
             try:
@@ -1100,6 +1098,10 @@ class FileUploadMixin(FormEngineConstants):
         that will not take the file here is still tried by the ordered pass and
         by the upload rescue below.
         """
+        try:
+            self._watch_network()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "documents_first_pass.watch_network")
         # ONCE PER PAGE, not once per job. Rohde & Schwarz asks for the CV on
         # its second page ("Application folder"); the pass had already run on
         # the method chooser before it, and the CV was never attached.
@@ -1273,6 +1275,27 @@ class FileUploadMixin(FormEngineConstants):
             self.page.wait_for_timeout(500)
             self._invalidate_dom_generation("parse notice closed")
 
+    def _watch_network(self) -> None:
+        """Follow the page's own XHR/fetch calls from now on."""
+        if getattr(self, "_net_page", None) is self.page:
+            return
+        self._net_page, self._net_open, self._net_last = self.page, set(), time.monotonic()
+
+        def started(request) -> None:
+            if request.resource_type in {"xhr", "fetch"} and not re.search(
+                    r"analytics|tracking|telemetry|/collect|pixel|doubleclick|px\.ads", request.url):
+                self._net_open.add(request)
+                self._net_last = time.monotonic()
+
+        def ended(request) -> None:
+            if request in self._net_open:
+                self._net_open.discard(request)
+                self._net_last = time.monotonic()
+
+        self.page.on("request", started)
+        self.page.on("requestfinished", ended)
+        self.page.on("requestfailed", ended)
+
     def _await_resume_parse_settle(self, budget_s: float = 12.0) -> None:
         """Let a CV parser finish writing the form before the engine does.
 
@@ -1282,10 +1305,12 @@ class FileUploadMixin(FormEngineConstants):
         Wait for the network to go quiet, then for the boxes' values to stop
         changing, before the ordered pass writes anything.
         """
-        try:
-            self.page.wait_for_load_state("networkidle", timeout=int(budget_s * 1000 * 0.6))
-        except Exception as _obs_exc:  # noqa: BLE001 - long-polling pages never idle
-            obs.swallowed(_obs_exc, "_await_resume_parse_settle.idle")
+        # The page's own data calls, not "networkidle": that fires once per
+        # navigation, and a tracker pinging every 2 s held it for 7 s.
+        self._watch_network()
+        quiet_by = time.monotonic() + budget_s * 0.6
+        while time.monotonic() < quiet_by and (self._net_open or time.monotonic() - self._net_last < 0.8):
+            self.page.wait_for_timeout(100)
         snapshot_js = (
             "() => [...document.querySelectorAll('input:not([type=hidden]):not([type=file]),textarea,select')]"
             ".map(e => e.value).join('\\u0001')"
@@ -1582,6 +1607,8 @@ class FileUploadMixin(FormEngineConstants):
                     " const t = (n.innerText || '').replace(/\\s+/g, ' ').trim();"
                     " if (t && !first) first = t;"
                     " if (t && rx.test(t)) return (label + ' ' + t).trim().slice(0, 300);"
+                    # The page behind an open window names every slot it has.
+                    " if (n.matches('[role=dialog],[role=alertdialog],dialog,[aria-modal=true]')) break;"
                     " if (n.querySelectorAll('iframe').length > 1) break; }"
                     " return (label + ' ' + first).trim().slice(0, 300); }"
                 ) or "")
@@ -1618,6 +1645,9 @@ class FileUploadMixin(FormEngineConstants):
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_upload_through_frame_inputs.set")
                 continue
+            # An upload window still wants its own "Upload" and "Done"
+            # (PeopleSoft): the file stood in it unsent and Next was refused.
+            self._upload_in_window(Path(str(document)), chosen=True)
             # Evidence, not hope: the page names the attached file. HR-ON
             # names it in the frame that HOLDS the upload frame, not in the
             # top document, and strips the separators ("ZoeSampleCV.pdf"):
@@ -1690,7 +1720,6 @@ class FileUploadMixin(FormEngineConstants):
             return 0
         if self._resume_widget_rescue_attempts >= 3:
             return 0
-        self._resume_widget_rescue_attempts += 1
 
         # First: native file inputs, even when visually hidden by a custom dropzone.
         try:
@@ -1737,6 +1766,11 @@ class FileUploadMixin(FormEngineConstants):
         except Exception:
             tagged = []
 
+        # A page with no uploader is not an attempt: a wizard that never changes
+        # its address spent all three on Terms and Yes/No steps, and its own
+        # "Upload a new resume" was never pressed (PeopleSoft, 2026-12-25).
+        if tagged:
+            self._resume_widget_rescue_attempts += 1
         for item in tagged:
             try:
                 accept = str(item.get("accept") or "")
@@ -1786,6 +1820,10 @@ class FileUploadMixin(FormEngineConstants):
                   const candidates=[...document.querySelectorAll('button,[role="button"],label,[tabindex]')].filter(visible);
                   const out=[]; let seq=0;
                   for(const el of candidates){
+                    // A STEP OF THE WIZARD IS NOT AN UPLOADER. PeopleSoft's sidebar
+                    // ("3 Resume", "4 Additional Attachment(s)") was clicked and its
+                    // "You may not proceed" window locked Next (2026-12-25).
+                    if(el.hasAttribute('aria-current') || el.closest('[stepnumber],[role=tab],[role=tablist],nav,[class*="step-button" i],[class*="step-link" i]')) continue;
                     const own=clean([el.innerText,el.textContent,el.getAttribute('aria-label'),el.getAttribute('title')].filter(Boolean).join(' '));
                     // THE CONTROL'S OWN NAME DECIDES ITS SLOT. Celonic's
                     // paperclip box is named "Anschreiben" by aria-labelledby;
@@ -1816,6 +1854,8 @@ class FileUploadMixin(FormEngineConstants):
         except Exception:
             buttons = []
 
+        if buttons and not tagged:
+            self._resume_widget_rescue_attempts += 1
         for item in buttons:
             loc = self._scope.locator(
                 f'[data-eaa-v62-resume-button="{item.get("key")}"]'
@@ -1845,7 +1885,9 @@ class FileUploadMixin(FormEngineConstants):
                     inputs = loc.locator('input[type="file"]')
                     if not inputs.count():
                         inputs = self._scope.locator('input[type="file"]')
-                        if inputs.count() > 1:
+                        if not inputs.count() and self._upload_in_window(resume):
+                            inputs = self._scope.locator('[data-eaa-none]')
+                        elif inputs.count() > 1:
                             continue
                     for j in range(min(inputs.count(), 30)):
                         inp = inputs.nth(j)
@@ -1870,6 +1912,72 @@ class FileUploadMixin(FormEngineConstants):
             except Exception:
                 continue
         return 0
+
+    def _upload_in_window(self, resume: Path, wait_s: float = 4.0, *, chosen: bool = False) -> bool:
+        """Work an upload window: choose from this computer, Upload, Done.
+
+        PeopleSoft's "Upload a new resume" opens "File Attachment" -- often an
+        iframe over the page -- whose "My Device" raises the file chooser, then
+        "Upload" sends it and "Done" returns. Only controls inside an open
+        dialog of this same site are pressed. ``chosen``: the file is already
+        in the window's own input, only Upload and Done are left.
+        """
+        from urllib.parse import urlsplit
+
+        device = re.compile(r"^\W*(?:my (?:device|computer)|(?:from |upload from )(?:my |your )?(?:device|computer)|choose files?|select files?|browse(?: files?)?)\W*$", re.I)
+        dialog = "[role=dialog],[role=alertdialog],dialog[open],[aria-modal=true]"
+        host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+
+        def scopes():
+            found = []
+            for frame in self.page.frames:
+                try:
+                    if frame is self.page.main_frame or (urlsplit(str(frame.url or "")).hostname or "").casefold() != host:
+                        continue
+                    holder = frame.frame_element()
+                    if holder.is_visible() and holder.evaluate("(el, q) => !!el.closest(q)", dialog):
+                        found.append(frame.locator("body"))
+                except Exception as _obs_exc:  # noqa: BLE001 - a frame going away
+                    obs.swallowed(_obs_exc, "_upload_in_window.frame")
+            boxes = self.page.locator(dialog)
+            for i in range(min(boxes.count(), 6)):
+                if boxes.nth(i).is_visible():
+                    found.append(boxes.nth(i))
+            return found
+
+        def press(name, budget_s: float, chooser: bool = False) -> bool:
+            deadline = time.monotonic() + budget_s
+            while time.monotonic() < deadline:
+                for box in scopes():
+                    button = box.get_by_role("button", name=name)
+                    for i in range(min(button.count(), 4)):
+                        one = button.nth(i)
+                        if not one.is_visible() or not one.is_enabled():
+                            continue
+                        if not chooser:
+                            one.click(timeout=2_500)
+                            return True
+                        with self.page.expect_file_chooser(timeout=4_000) as info:
+                            one.click(timeout=2_500)
+                        info.value.set_files(str(resume))
+                        return True
+                self.page.wait_for_timeout(250)
+            return False
+
+        try:
+            if chosen and not scopes():
+                return False
+            if not chosen and not press(device, wait_s, chooser=True):
+                return False
+            sent = press(re.compile(r"^\W*upload\W*$", re.I), 8.0)
+            done = press(re.compile(r"^\W*(?:done|finish(?:ed)?|ok)\W*$", re.I), 25.0)
+            print(f"      [UPLOAD] yükleme penceresi: dosya seçildi; Upload={'evet' if sent else 'yok'}, Done={'evet' if done else 'yok'}")
+            obs.event("upload.window", sent=sent, done=done)
+            self.page.wait_for_timeout(1_200)
+            return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_upload_in_window")
+            return False
 
     def _recover_file_input(self, field: DetectedField, answer: str = ""):
         """Find a usable file input after the tagged one disappeared.
@@ -2261,6 +2369,27 @@ class FileUploadMixin(FormEngineConstants):
         return ""
 
     def _file_slot(self, field: DetectedField) -> str:
+        """The slot, read once per control and step.
+
+        A Phenom page draws ten empty "additional file" inputs; each was asked
+        a dozen browser questions after every single answer, four seconds a
+        field, and the job ran out of its time (2026-12-25).
+        """
+        if not field.dom_id:
+            return self._read_file_slot(field)
+        key = (str(getattr(self.page, "url", "") or ""), field.frame_url, field.dom_id, field.label,
+               field.context_text, bool(field.required), field.accept)
+        memo = getattr(self, "_file_slot_memo", None)
+        if not isinstance(memo, dict):
+            memo = self._file_slot_memo = {}
+        kept = memo.get(key)
+        if kept and time.monotonic() - kept[0] < 25:
+            return kept[1]
+        slot = self._read_file_slot(field)
+        memo[key] = (time.monotonic(), slot)
+        return slot
+
+    def _read_file_slot(self, field: DetectedField) -> str:
         """Which document an upload control is asking for.
 
         The label-derived answer is then checked against the step the control
@@ -3273,10 +3402,21 @@ class FileUploadMixin(FormEngineConstants):
                       // button and was force-clicked -- a privacy tab opened
                       // instead of an upload, twice per attempt.
                       const legalRx=/(privacy|datenschutz|terms|cookie|policy|legal|imprint|impressum|disclaimer)/i;
+                      // Taleo's progress bar: "Go to page: Attach Your Resume" with
+                      // href="#" submits the flow and blanked the survey page
+                      // (Raymond James, 2026-12-25).
+                      const stepRx=/\b(go|return|back|jump) to (the )?(page|step|section)\b/i;
                       const leavesPage=el=>{
+                        if(stepRx.test(ownText(el))) return true;
                         const href=clean(el.closest('a[href]')?.getAttribute('href'));
                         return !!href && !/^(#|javascript:)/i.test(href);
                       };
+                      // The step names of that bar are no evidence for a control beside
+                      // it: on a short page every button had "Attach Your Resume" above it.
+                      const stepNames=[...document.querySelectorAll('a[title],a[aria-label],button[title],button[aria-label]')]
+                        .filter(a=>stepRx.test(`${a.title||''} ${a.getAttribute('aria-label')||''}`))
+                        .map(a=>clean(a.innerText)).filter(Boolean);
+                      const withoutSteps=t=>stepNames.reduce((s,n)=>s.split(n).join(' '),t);
                       document.querySelectorAll(`[${marker}]`).forEach(el=>el.removeAttribute(marker));
                       document.querySelectorAll(`[${rootMarker}]`).forEach(el=>el.removeAttribute(rootMarker));
                       const nodes=[...document.querySelectorAll(
@@ -3290,7 +3430,7 @@ class FileUploadMixin(FormEngineConstants):
                         let semanticText='';
                         let cur=el;
                         for(let depth=0; cur && depth<6; depth++, cur=cur.parentElement){
-                          const t=clean(cur.innerText || cur.textContent || '');
+                          const t=withoutSteps(clean(cur.innerText || cur.textContent || ''));
                           if(!t || t.length>=1000 || !resumeRx.test(t)) continue;
                           // The nearest bounded ancestor carrying Resume/CV is
                           // the only admissible semantic slot. If it also names

@@ -10,7 +10,7 @@ import signal
 import threading
 import time
 from pathlib import Path
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import urlparse, urlsplit, unquote
 from typing import Any
 
 from playwright.sync_api import BrowserContext, Page
@@ -193,6 +193,23 @@ def _scanner_tab(url: str) -> bool:
         return True
     host = low.split("://", 1)[-1].split("/", 1)[0]
     return host.endswith("indeed.com") and not host.startswith(("smartapply.", "secure.", "profile."))
+
+
+def workday_in_english(url: str) -> str:
+    """The same Workday posting at its English address.
+
+    LinkedIn linked an English Toronto advert to /fr-CA/; the applications were
+    dropped as "form language is not English" (2026-12-25). No language in the
+    address draws the tenant's own. A tenant without en-US falls back by
+    itself, and the language gate still reads the page.
+    """
+    # Meta's posting page carries an AI chat with its own CV box and job lists;
+    # it was filled as the application. The form has its own address.
+    meta = re.search(r"(?i)metacareers\.com/(?:profile/)?(?:jobs|job_details)/(\d+)", unquote(str(url or "")))
+    if meta:
+        return f"https://www.metacareers.com/profile/create_application/{meta.group(1)}/"
+    url = re.sub(r"(?i)^(https?://[\w.-]+\.myworkdayjobs\.com/)(?!en-|tr-)[a-z]{2}-[a-z]{2}(?=/)", r"\1en-US", str(url or ""))
+    return re.sub(r"(?i)^(https?://[\w.-]+\.myworkdayjobs\.com/)(?![a-z]{2}-[a-z]{2}/)(?=[^/?]+/(?:job|details)/)", r"\1en-US/", url)
 
 
 class LocalFallbackProcessor:
@@ -429,7 +446,7 @@ class LocalFallbackProcessor:
         r"(?:open|available|active|accepting)"
         # Phenom (BRP): "We're sorry...the job you are trying to apply for is
         # no longer available", over a list of other jobs with Apply buttons.
-        r"|\b(?:position|job|vacancy|role)\s+(?:that\s+)?you\b.{0,45}\bis\s+no\s+longer\s+(?:open|available|active)\b"
+        r"|\b(?:position|job|vacancy|role)\s+(?:that\s+)?you\b.{0,45}\b(?:is\s+no\s+longer\s+(?:open|available|active)|has\s+(?:been\s+)?(?:filled|closed|expired))\b"
         r"|\bno\s+longer\s+accepting\s+applications\b"
         # Fitzii (Survalent) and UltiPro (Modern Niagara), 2026-12-12.
         r"|\b(?:job\s+opening|position|job|vacancy|role|posting|opportunity)\s+is\s+(?:not\s+currently|currently\s+not)\s+"
@@ -576,6 +593,7 @@ class LocalFallbackProcessor:
         honour skip/pause, up to the configured navigation budget. A page
         that committed but never finished parsing is still read as it is.
         """
+        url = workday_in_english(url)
         budget_ms = max(7_000, int(self.local_cfg.get("navigation_timeout_ms", 15_000)))
         try:
             page.goto(url, wait_until="commit", timeout=budget_ms)
@@ -4494,12 +4512,25 @@ class LocalFallbackProcessor:
                                   && !/search|newsletter|subscribe|suche|zoek|buscar/i.test((e.name || '') + ' ' + (e.id || '') + ' ' + (e.placeholder || '')))
                                 .length;
                               if (fields > 2) return '';
+                              // The page has its own way in: FIU's "Apply for Job" stood beside
+                              // the complaints office's address (2026-12-25).
+                              if ([...document.querySelectorAll('button,a[href],[role=button]')].some(b =>
+                                /^\s*(?:apply|apply now|apply (?:for|to) (?:this |the )?(?:job|position|role)|apply online)\s*$/i.test(b.innerText || '')
+                                && !/^mailto:/i.test(b.getAttribute('href') || '') && b.getBoundingClientRect().height > 8)) return '';
                               // A mailto link whose own block speaks of an application.
                               const privacyAddr = addr => /^(gdpr|privacy|datenschutz|data\.?protection|dataprotection|dpo|dsb|dsgvo|no-?reply|unsubscribe|legal|compliance)\b/i.test(String(addr).split('@')[0])
                                 // Oracle's "accommodation-request_mb@oracle.com" is for disabled
                                 // applicants, not the way in (2026-12-22).
-                                || /accommodat|accessib|disabilit|barrierefrei/i.test(String(addr));
-                              const privacyText = /accessibility (?:assistance|accommodation|needs)|(?:reasonable|workplace) (?:accommodation|adjustment)|accommodation (?:for|due|request)|datenschutz|privacy|gdpr|dsgvo|data protection|protection des donn|protezione dei dati|protecci[oó]n de datos|gegevensbescherming|avg\b/i;
+                                || /accommodat|accessib|disabilit|barrierefrei|title-?ix|^(?:eeo|ada|equity|police|hotline)\b/i.test(String(addr));
+                              const privacyText = /need(?:s|ing)? (?:an? )?accommodation|accessibility (?:assistance|accommodation|needs)|(?:reasonable|workplace) (?:accommodation|adjustment)|accommodation (?:for|due|request)|datenschutz|privacy|gdpr|dsgvo|data protection|protection des donn|protezione dei dati|protecci[oó]n de datos|gegevensbescherming|avg\b/i;
+                              // Avature's method page holds the CV box itself (Deloitte).
+                              if (document.querySelector('form input[type=file]')) return '';
+                              // A page with its own Apply button takes applications there:
+                              // GlobalFoundries' "global.compliance@" and Kimball's
+                              // recruiting@ closed two open portals (2026-12-25).
+                              if ([...document.querySelectorAll('a[href^="http"],button')].some(b => b.offsetWidth > 2
+                                  && /^\s*(?:apply(?: now| online| here| for (?:this )?(?:job|position|role))?|jetzt bewerben|online bewerben)\s*$/i.test(b.innerText || '')
+                                  && !b.disabled)) return '';
                               const apply = /\b(cv|resume|résumé|lebenslauf|curriculum|apply|application|applications|candidat\w*|bewerb\w*|sollicit\w*|aplikac\w*|ba[sş]vur\w*|candidatura|postuler|candidature)\b/i;
                               for (const a of document.querySelectorAll('a[href^="mailto:"]')) {
                                 const r = a.getBoundingClientRect();
@@ -5069,6 +5100,10 @@ class LocalFallbackProcessor:
                             except Exception as _obs_exc:  # noqa: BLE001
                                 obs.swallowed(_obs_exc, "captcha_leave_open.audit")
                             missing = leave_gaps()
+                        # A closed tab reports no gap: a half-filled form was
+                        # filed as "form tamam" (2026-12-25).
+                        if page.is_closed():
+                            missing = ["sekme kapandı, form okunamadı"]
                         status = "CAPTCHA_PENDING" if not missing else "LOCAL_MANUAL_REQUIRED"
                         note = "form tamam; CAPTCHA + gönder sende" if not missing else (
                             "eksik: " + ", ".join(missing[:6]))

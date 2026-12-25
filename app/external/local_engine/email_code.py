@@ -118,7 +118,7 @@ _LINK_WORDS = (
     "registration", "signup", "sign-up", "setpassword", "set-password",
     "passwordreset", "password-reset", "reset-password", "resetpassword", "reset_password",
     "aktivieren", "bestatigen", "bestätigen", "dogrula", "doğrula", "onayla",
-    "oobcode", "passwordless", "auth/action",
+    "oobcode", "passwordless", "auth/action", "actid=",
 )
 
 #: Passwordless sign-in ("magic link") words. Measured Mercor mail:
@@ -132,7 +132,7 @@ _WEAK_LINK_WORDS = ("signin", "sign-in", "login", "log-in", "magic", "callback")
 _TOKEN_KEYS = {
     "token", "code", "key", "otp", "oobcode", "ticket", "hash", "signature",
     "sig", "nonce", "t", "k", "confirmation_token", "verification_token",
-    "access_token", "magic", "link",
+    "access_token", "magic", "link", "actid",
 }
 
 #: Never these, whatever else the URL says. Unsubscribe lives in the same mail
@@ -233,6 +233,17 @@ def _code_in(text: str, length: int = 0) -> str:
     # A LINK IS NOT A CODE. Equinix's unsubscribe URL carries "...fc258410b..."
     # in a hex token; read as the 6-digit code it beat the real "BQO59".
     text = re.sub(r"(?:https?://|www\.)\S+", " ", str(text or ""))
+    # THE JOB'S NUMBER IS NOT THE CODE. Stanford's Oracle mail says "Verify your
+    # identity for <job title> - 201130": six digits beside "verify", typed as
+    # the code and refused (2026-12-24). Without it the real code is found; a
+    # mail whose only number stands there keeps it.
+    posting = re.sub(
+        r"(?i)(\b(?:for|position|job|role|requisition|application)\b[^\n:]{2,120}?\s[-\u2013\u2014#(]\s*)[0-9]{4,8}(?![A-Za-z0-9])",
+        r"\1", text)
+    if posting != text:
+        code = _code_in(posting, length)
+        if code:
+            return code
     lowered = text.casefold()
 
     def near_words(start: int, end: int) -> bool:
@@ -561,14 +572,14 @@ _LOGIN_CODE_MAIL = re.compile(
 _USED_CODES_FILE = Path(__file__).resolve().parents[3] / "data" / "external_runtime" / "used_email_codes.json"
 
 
-def _used_codes() -> set[str]:
-    """Codes typed in the last day (kept as hashes; the codes are never stored)."""
+def _used_codes() -> dict[str, float]:
+    """Codes typed in the last day and when (hashes; the codes are never stored)."""
     try:
         rows = json.loads(_USED_CODES_FILE.read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001
-        return set()
+        return {}
     cutoff = time.time() - 86400
-    return {h for h, at in dict(rows).items() if float(at) >= cutoff}
+    return {h: float(at) for h, at in dict(rows).items() if float(at) >= cutoff}
 
 
 def _code_hash(code: str) -> str:
@@ -621,8 +632,18 @@ def fetch_verification_code(
             # A CODE ALREADY TYPED IS SPENT. Two TheFork applications a minute
             # apart: the second took the first one's code (same subject, still
             # inside the time window) and was refused (2026-11-13).
-            if not code or _code_hash(code) in used:
+            if not code:
                 return ""
+            spent_at = used.get(_code_hash(code))
+            if spent_at is not None:
+                # ...unless the site mailed it AGAIN after that: Volkswagen's
+                # SuccessFactors sends the same six digits twice (2026-12-25).
+                try:
+                    sent = email.utils.parsedate_to_datetime(_header(message, "Date")).timestamp()
+                except Exception:  # noqa: BLE001
+                    sent = 0.0
+                if sent < spent_at:
+                    return ""
             # "ikanopeople" (portal) is "ikano.people@ikano.se" (sender).
             squashed = re.sub(r"[^a-z0-9]", "", haystack)
             if not wanted or any(word in haystack or re.sub(r"[^a-z0-9]", "", word) in squashed

@@ -41,6 +41,7 @@ from __future__ import annotations
 from app import applicant
 
 import re
+import time
 
 from playwright.sync_api import Page
 
@@ -200,6 +201,10 @@ _SCALE_LEVELS = {
     "fortgeschritten": 4, "c1": 4,
     "intermediate": 3, "conversational": 3, "conversant": 3, "working": 3, "mittelstufe": 3,
     "b1": 3, "b2": 3,
+    # "Basic / Good / Fluent": the unknown middle rows were skipped and C1
+    # English was saved as Basic (Vivicta, 2026-12-25).
+    "excellent": 5, "very good": 4, "sehr gut": 4, "business fluent": 4, "negotiation": 4,
+    "verhandlungssicher": 4, "upper intermediate": 3, "good": 3, "working knowledge": 3, "competent": 3,
     "classroom study": 2, "classroom": 2, "limited working": 2, "limited": 2,
     "elementary": 2, "grundkenntnisse": 2, "a2": 2,
     "slight exposure": 1, "some exposure": 1, "exposure": 1,
@@ -774,7 +779,11 @@ def _scale_choice(rows, wanted_level: int) -> str:
     fitting = [item for item in ranked if item[0] <= wanted_level]
     if not fitting:
         return ""
-    return max(fitting, key=lambda item: item[0])[1]
+    best = max(fitting, key=lambda item: item[0])
+    if wanted_level - best[0] >= 2:
+        obs.event("workday.language_understated", level="WARNING", held=int(wanted_level), chosen=str(best[1])[:60],
+                  rows=[str(row)[:60] for row in rows][:14])
+    return best[1]
 
 
 _ROW_LISTBOXES_JS = r"""(row) => {
@@ -958,6 +967,20 @@ def fill_education(page: Page, education: list[dict]) -> int:
             )
             if not chosen:
                 print(f"      ! [WORKDAY] Degree: {option} listede bulunamadı")
+
+        # A REQUIRED LIST WITH NO ROWS CANNOT BE ANSWERED BY ANYBODY. ProMach's
+        # Degree offers only "Select One"; the section itself is optional and
+        # the degree stands in the CV, so the row is taken out again.
+        if f"#{row}--degree" in widgets.EMPTY_LISTS:
+            print("      ! [WORKDAY] Degree listesi boş; isteğe bağlı eğitim satırı kaldırılıyor (CV'de yazıyor)")
+            obs.event("workday.education_row_dropped", row=row)
+            try:
+                if page.evaluate(_DELETE_ROW_JS, row):
+                    page.locator('[data-eaa-delete-row="1"]').first.click(timeout=5_000)
+                    page.wait_for_timeout(900)
+                    continue
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "workday_my_experience.drop_education")
 
         # Field of Study is a PROMPT: typed, then chosen, and the chip is the
         # only proof. Typing alone leaves it empty on the submitted form.
@@ -1201,6 +1224,57 @@ def skills_from_profile(profile: dict) -> list[str]:
     return [_SKILL_NAMES.get(key, key.replace("_", " ").title()) for key in ranked][:6]
 
 
+#: Words that name the same skill again. Anything else narrows it to a product
+#: the record does not hold: "Microsoft 365" became "Microsoft 365 GCC High",
+#: "DNS" became "BIND DNS" (ProMach, 2026-12-25).
+_SKILL_FILLER = frozenset(
+    "ad microsoft ms amazon google cisco vmware server servers service services administration admin administrator "
+    "management software platform platforms system systems operating os technology technologies tool tools "
+    "protocol protocols networking network support configuration installation the and of for in language "
+    "programming scripting script scripts cloud computing suite office o365 m365 environment environments skills".split()
+)
+
+
+def _same_skill(row: str, wanted: str) -> bool:
+    extra = set(re.findall(r"[a-z0-9+#.]+", row)) - set(re.findall(r"[a-z0-9+#.]+", wanted))
+    initials = "".join(word[0] for word in wanted.split())
+    return all(word in _SKILL_FILLER or word == initials for word in extra)
+
+
+def _drop_narrowed_chips(page: Page, skills: list[str]) -> list[str]:
+    """Take out a chip an older draft saved for a product he never recorded.
+
+    The picker learned to refuse "Microsoft 365 GCC High" and "BIND DNS", but
+    the tenant kept them in the profile and every later application to it sent
+    them again (ProMach, 2026-12-25). Only a chip that NARROWS one of his own
+    skills goes; one he may have added himself is not ours to judge.
+    """
+    wanted = [_norm(skill) for skill in skills]
+    dropped: list[str] = []
+    for _ in range(8):
+        items = page.locator('[data-automation-id="formField-skills"] [data-automation-id="selectedItem"]')
+        try:
+            said = [_norm(items.nth(i).inner_text(timeout=800)) for i in range(min(items.count(), 40))]
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_my_experience.skill_chips")
+            break
+        wrong = next((i for i, chip in enumerate(said) if chip not in dropped
+                      and any(re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", chip) for w in wanted)
+                      and not any(_same_skill(chip, w) for w in wanted)), None)
+        if wrong is None:
+            break
+        dropped.append(said[wrong])
+        try:
+            items.nth(wrong).locator('[data-automation-id="DELETE_charm"]').first.click(timeout=2_000)
+            page.wait_for_timeout(350)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_my_experience.skill_drop")
+    if dropped:
+        print(f"      [WORKDAY] Skills: kayıtta olmayan eski seçim kaldırıldı: {' | '.join(dropped)[:160]}")
+        obs.event("workday.skills_dropped", chips=dropped[:8])
+    return dropped
+
+
 def fill_skills(page: Page, skills: list[str]) -> int:
     """"Type to Add Skills": search each skill, click its row, keep the chip.
 
@@ -1223,6 +1297,7 @@ def fill_skills(page: Page, skills: list[str]) -> int:
         except Exception:  # noqa: BLE001
             return []
 
+    _drop_narrowed_chips(page, skills)
     added = 0
     for skill in skills:
         wanted = _norm(skill)
@@ -1248,7 +1323,8 @@ def fill_skills(page: Page, skills: list[str]) -> int:
                 break
             rows = [_norm(row).split(":")[-1].strip() for row in widgets._rows(page)]
             exact = [row for row in rows if row == wanted]
-            words = [row for row in rows if re.search(rf"(?<![a-z0-9]){re.escape(wanted)}(?![a-z0-9])", row)]
+            words = [row for row in rows if re.search(rf"(?<![a-z0-9]){re.escape(wanted)}(?![a-z0-9])", row)
+                     and _same_skill(row, wanted)]
             pick = exact[0] if exact else (min(words, key=len) if words else "")
             if pick and widgets._click_row(page, pick):
                 page.wait_for_timeout(400)
@@ -1407,13 +1483,32 @@ def press_next(page: Page) -> bool:
                 )
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "workday_my_experience.next_error")
+            # Two jobs of one tenant stood here with no errorMessage on the page:
+            # whatever it does say, and how it looks, is kept.
+            try:
+                if not said:
+                    said = " | ".join(page.evaluate(r"""() => {
+                      const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+                      const named = e => String(e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].innerText)
+                        || (e.closest('[data-automation-id^="formField"]') || {}).innerText || e.id || '').replace(/\s+/g, ' ').trim().slice(0, 70);
+                      const out = [...document.querySelectorAll('[role="alert"],[data-automation-id*="error" i],[data-automation-id*="alert" i]')]
+                        .filter(vis).map(e => e.innerText.replace(/\s+/g, ' ').trim().slice(0, 90)).filter(Boolean);
+                      for (const e of document.querySelectorAll('[aria-invalid="true"]')) if (vis(e)) out.push('invalid: ' + named(e));
+                      return [...new Set(out)].slice(0, 5);
+                    }""") or [])
+                from pathlib import Path
+                shot = Path("data/external_debug/local") / f"workday_next_stuck_{int(time.time())}.png"
+                page.screenshot(path=str(shot), full_page=True, timeout=8_000)
+                print(f"      [SS] Next sonrası ekran: {shot}")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "workday_my_experience.stuck_evidence")
         print(
             "      [WORKDAY] Next basıldı; sonraki adım"
             if moved else
             "      ! [WORKDAY] Next basıldı ama sayfa değişmedi" + (f"; hata: {said}" if said else "")
         )
         obs.event("workday.experience_next" if moved else "workday.experience_next_stuck",
-                  level="INFO" if moved else "WARNING")
+                  level="INFO" if moved else "WARNING", said=said[:400])
         return moved
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "workday_my_experience.press_next")

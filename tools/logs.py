@@ -556,13 +556,41 @@ def cmd_questions(args: argparse.Namespace) -> int:
     return 0
 
 
+#: Lines that say nothing about why one application stopped.
+_JOB_NOISE = {"ORDERED-SCROLL", "PERF", "PERF-LI", "FEEDBACK", "AI-CONTEXT", "AI-PAYLOAD", "AI-HEALTH", "SKIP-TITLE", "SKIP-EASY"}
+
+
+def _job_records(engine: str | None, job_id: str) -> Iterator[dict[str, Any]]:
+    """Every record of one job, oldest first, from EVERY run.
+
+    The lines are matched as bytes and only the matches are parsed: 300 MB of
+    runs answer in seconds, where reading the last few runs missed the job.
+    """
+    needle = f'"job_id": "{job_id}"'.encode()
+    for path in sorted(run_files(engine, None), key=lambda p: p.stat().st_mtime):
+        data = path.read_bytes()
+        at = data.find(needle)
+        while at >= 0:
+            end = data.find(b"\n", at)
+            end = len(data) if end < 0 else end
+            try:
+                yield json.loads(data[data.rfind(b"\n", 0, at) + 1:end])
+            except ValueError:
+                pass
+            at = data.find(needle, end)
+
+
 def cmd_job(args: argparse.Namespace) -> int:
-    files = run_files(args.engine, args.runs)
     found = 0
-    for record in read_many(files):
-        if str(record.get("job_id", "")) != str(args.job_id):
-            continue
+    run = ""
+    for record in _job_records(args.engine, str(args.job_id)):
         found += 1
+        if args.brief and (record.get("tag") in _JOB_NOISE or record.get("level") == "DEBUG"
+                           or record.get("event") == "form.detected"):
+            continue
+        if record.get("run_id") != run:
+            run = record.get("run_id")
+            print(f"--- {run}")
         level = record.get("level", "")
         name = record.get("event", "")
 
@@ -777,6 +805,7 @@ def main() -> int:
     p.set_defaults(func=cmd_questions)
 
     p = sub.add_parser("job", help="tek bir ilanin tum kaydi")
+    p.add_argument("--brief", action="store_true", help="olcum/gurultu satirlari olmadan")
     p.add_argument("job_id")
     p.add_argument("--runs", type=int, default=50)
     p.set_defaults(func=cmd_job)

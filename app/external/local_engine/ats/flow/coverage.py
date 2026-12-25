@@ -48,6 +48,12 @@ def execute(run: Any) -> PhaseResult:
     # find anything different to fix. Give the page one settle tick first.
     adapter.page.wait_for_timeout(200)
     adapter.form._close_stray_select_panel()
+    false_claims = adapter.form.correct_self_identification()
+    if false_claims:
+        raise ManualCheckpoint(
+            "Kayda aykırı beyan düzeltilemedi: " + ", ".join(false_claims[:3]),
+            code="false_self_identification", recoverable=False,
+        )
     coverage_issues = adapter.form.application_coverage_issues()
     if coverage_issues:
         print(

@@ -295,6 +295,20 @@ def resolve(
                 "short_reason": "where the applicant actually lives"}
 
     if intent == "VISA_SPONSORSHIP":
+        # "INDICATE ALL COUNTRIES for which you require sponsorship ... For
+        # example, France, India" asks for names, not Yes/No (HPE, 2026-12-25).
+        if not options and re.search(
+            r"\b(?:indicate|list|name|specify|state|which|what)\b[^.?]{0,40}\b(?:countr(?:y|ies)|locations?)\b[^.?]{0,90}\b(?:sponsor\w*|visa|permit)\b",
+            normalize_text(question),
+        ):
+            where = person.job_country(job)
+            if not where:
+                return None
+            needed = not _job_needs_no_permit(job, question) and person.needs_sponsorship(where)
+            return {"status": "planned", "intent": "SPONSORSHIP_COUNTRIES", "action": "fill_text",
+                    "value": where.english if needed else "N/A", "confidence": 0.98,
+                    "grounding_keys": ["requires_visa_sponsorship"],
+                    "short_reason": "the job's country, where a permit is needed"}
         claim = read_legal_claim(question)
         named = (
             legal_truth(claim, facts=facts, applicant=applicant, job=job)
@@ -363,6 +377,15 @@ def resolve(
                 }
             if required_sponsorship:
                 choice = _match_any(options, ("Yes, will need sponsorship", "I need sponsorship", "Need sponsorship", "Yes"))
+                if not choice:
+                    # TWO YES ROWS: "currently require" and "currently hold
+                    # temporary work authorization, but will require". He holds
+                    # none (Palo Alto Networks, 2026-12-25).
+                    yes_rows = [str(o) for o in options if re.match(r"(?i)\s*yes\b", str(o))]
+                    honest = [o for o in yes_rows if not re.search(
+                        r"(?i)\b(?:hold|have|am on|on an?)\b.{0,30}\b(?:authori[sz]ation|visa|permit|opt|ead)\b", o)]
+                    if len(yes_rows) > 1 and len(honest) == 1:
+                        choice = honest[0]
             else:
                 choice = _match_any(options, (
                     "I am eligible to work and won't need sponsorship", "I will not need sponsorship",

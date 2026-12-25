@@ -556,6 +556,11 @@ _BARE_PERMIT_ANSWERS = {
 
 def answer_asserts_standing(answer: str) -> bool:
     """True when the answer states that the applicant holds a permit/right."""
+    # EXAMPLES IN BRACKETS ARE NOT THE APPLICANT'S STATUS. "Yes - I currently
+    # require company visa sponsorship (including, but not limited to: H-1B,
+    # ... or ongoing Green Card process)" was refused as a pending
+    # application, the only true row of the list (Workday, 2026-12-25).
+    answer = re.sub(r"(?is)\(\s*(?:including|incl\.|e\.?\s?g\.?|such as|for example|z\.\s?b\.).*?(?:\)|$)", " ", str(answer or ""))
     said = normalize_text(answer)
     if not said:
         return False

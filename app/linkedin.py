@@ -184,12 +184,16 @@ root => {
   };
   for (const radio of radios) {
     let card = radio.closest('label') || radio;
+    // 2026-12: the outermost card is a display:contents box (0x0) around a
+    // visible one; the card is on screen when any of its boxes is.
+    let drawn = shown(radio) || shown(card);
     for (let n = card.parentElement, depth = 0; n && depth < 8; n = n.parentElement, depth++) {
       if (own(n).length > 1) break;
       card = n;
+      drawn = drawn || shown(n);
       if (n === root) break;
     }
-    if (!shown(card) && !shown(radio)) continue;
+    if (!drawn) continue;
     if (fileRx.test(String(card.innerText || card.textContent || ''))) return true;
     if (fileRx.test(String(radio.getAttribute('aria-label') || ''))) return true;
   }
@@ -1301,6 +1305,8 @@ class LinkedInApplyBot:
             "LinkedIn Apply açıldı"
         )
         root = self._wait_for_apply_root(timeout=6)
+        if root is None and self._pass_safety_reminder():
+            root = self._wait_for_apply_root(timeout=8)
         if root is None:
             # The click can land while the pane is still hydrating and do
             # nothing (CARMA, 2026-09-25: no dialog after 12s, button idle).
@@ -1359,7 +1365,8 @@ class LinkedInApplyBot:
             # ekranı sanıp Next'e basma; doğrudan tek-sayfa akışına geç.
             if (
                 (step_no == 1 and self._first_step_has_resume(root))
-                or self._is_single_page_application(root)
+                # The final summary also shows contact + CV + Follow.
+                or (stage != "REVIEW" and self._is_single_page_application(root))
             ):
                 return self._complete_single_page_application(
                     root,
@@ -2114,6 +2121,25 @@ class LinkedInApplyBot:
             )
         )
         return matches[0][2]
+
+    def _pass_safety_reminder(self) -> bool:
+        """LinkedIn's "Job search safety reminder" stands before the form
+        (Kartaca, 2026-12-25); its own "Continue applying" opens it."""
+        dialog = self.page.locator("[role='dialog'], dialog").filter(
+            has_text=re.compile(r"safety reminder|güvenlik hatırlat", re.I)
+        )
+        button = dialog.locator("button, a, [role='button']").filter(
+            has_text=re.compile(r"^\s*(continue applying|başvuruya devam et)\s*$", re.I)
+        )
+        try:
+            if not button.count() or not button.first.is_visible():
+                return False
+            button.first.click(timeout=4000)
+            print("    LinkedIn güvenlik hatırlatması geçildi.")
+            return True
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_pass_safety_reminder")
+            return False
 
     def _wait_for_apply_root(self, timeout: float = 12) -> Locator | None:
         deadline = time.monotonic() + timeout

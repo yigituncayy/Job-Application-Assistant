@@ -31,12 +31,93 @@ from pathlib import Path
 from typing import Any
 
 from ..... import obs
+from ...dom_utils import _captcha_solution_present
 from ...exceptions import ManualCheckpoint
 from ...models import SubmissionResult
 from ...utils import normalize_text
-from .outcome import PhaseResult, carry_on, repeated_click, restart
+from .outcome import PhaseResult, carry_on, phone_format_retried, repeated_click, restart
 
 NAME = "submit"
+
+
+#: The captions of a certificate entry on a read-only review page.
+_CERT_CAPTION = re.compile(
+    r"(?i)(?:licen[cs]ure|licen[cs]e|certificat\w*)(?: ?/ ?(?:licen[cs]\w*|certificat\w*))?(?: (?:name|number|type|id))?|"
+    r"number ?/ ?id|issu(?:ing|ed by)\b.{0,24}|issuer|(?:issue|expir\w*|expiry|effective)(?: date)?|date (?:issued|received)|"
+    r"location|country|region|province.{0,10}|edit|remove.{0,24}|add .{0,30}|[-|*:]*"
+)
+_CERT_OWNER = re.compile(r"(?i)(number ?/ ?id|(?:licen[cs]e|certificat\w*) (?:number|id|name)|issuing (?:organi[sz]ation|authority|body|agency)|issuer)\W*")
+
+
+def false_certificate_on_review(text: str, profile: dict[str, Any] | None) -> str:
+    """A certificate the page is about to state for an applicant who holds none.
+
+    A SAVED DRAFT REOPENS AT ITS LAST PAGE. Taleo kept the certificate block an
+    earlier run had filled wrongly, a later run landed straight on "Review and
+    Submit", and it was sent with it: the block's own page, where the row rules
+    clear it, was never opened (2026-12-25).
+    """
+    if [c for c in list((profile or {}).get("certifications") or []) if c]:
+        return ""
+    lines = [re.sub(r"\s+", " ", line).strip() for line in str(text or "").splitlines()]
+    lines = [line for line in lines if line]
+    if not any(re.fullmatch(r"(?i)issuing (?:organi[sz]ation|authority|body|agency)\W*|issuer\W*", line) for line in lines):
+        return ""
+    for here, after in zip(lines, lines[1:]):
+        if _CERT_OWNER.fullmatch(here) and not _CERT_CAPTION.fullmatch(after) and len(after) <= 120 \
+                and not re.fullmatch(r"(?i)\W*|n/?a|none|not (?:specified|applicable)|optional|required", after):
+            return f"{here}: {after}"
+    return ""
+
+
+def _reopen_certificate_section(adapter: Any) -> bool:
+    """Press the review page's own "Edit" of the certificate section, twice at most.
+
+    There the row rules find the block and remove it (Targa, 2026-12-25).
+    """
+    tries = int(getattr(adapter, "_certificate_edits", 0) or 0)
+    if tries >= 2:
+        return False
+    adapter._certificate_edits = tries + 1
+    try:
+        marked = adapter.page.evaluate(r"""() => {
+          document.querySelectorAll('[data-eaa-cert-edit]').forEach(n => n.removeAttribute('data-eaa-cert-edit'));
+          const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+          const edits = [...document.querySelectorAll('a,button,[role=button]')].filter(e => {
+            const name = clean([e.innerText, e.getAttribute('title'), e.getAttribute('aria-label')].join(' '));
+            return /\bedit\b/i.test(name) && /certif|licen[cs]/i.test(name) && name.length < 160
+              && e.getBoundingClientRect().height > 2;
+          });
+          if (edits.length !== 1) return '';
+          edits[0].setAttribute('data-eaa-cert-edit', '1');
+          return clean(edits[0].getAttribute('title') || edits[0].innerText);
+        }""")
+        if not marked:
+            return False
+        adapter.page.locator('[data-eaa-cert-edit="1"]').first.click(timeout=4_000)
+        adapter.page.wait_for_timeout(2_500)
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "submit.reopen_certificate")
+        return False
+    print(f"      [SUBMIT-GATE] kayıtta olmayan sertifika; bölüm düzeltiliyor: {str(marked)[:90]}")
+    adapter.mark_progress()
+    return True
+
+
+def _stated_false_certificate(adapter: Any) -> str:
+    try:
+        from ...dom_utils import page_text
+
+        stated = false_certificate_on_review(
+            page_text(adapter.page), getattr(adapter.form, "profile_data", None))
+        # While its boxes are still editable the row rules own the block.
+        if stated and any(re.search(r"(?i)\bissu(?:ing|er)\b|licen[cs]ure|number ?/ ?id", str(f.label or ""))
+                          for f in adapter.form.extract_fields()):
+            return ""
+        return stated
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "submit.false_certificate")
+        return ""
 
 
 def _question_keys(adapter: Any) -> set[tuple[str, str]]:
@@ -197,6 +278,17 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     adapter = run.adapter
     action = run.action
     step = run.step
+    # ASKED ON EVERY PRESS, NOT ONLY ON WHAT IS CALLED A SUBMIT: Targa's draft
+    # went out through a press classified as Next.
+    stated = _stated_false_certificate(adapter)
+    if stated:
+        obs.event("submit.false_certificate_held", level="WARNING", stated=stated[:160])
+        if _reopen_certificate_section(adapter):
+            return restart("inceleme sayfasındaki sahte sertifika bölümü düzeltmeye açıldı")
+        raise ManualCheckpoint(
+            "Gönderim tutuldu; kayıtta olmayan sertifika: " + stated[:200],
+            code="truth_sweep_blocked", recoverable=False,
+        )
     if run.submit_like:
         # Pre-step CAPTCHA checks are deliberately deferrable while the
         # application is being filled. At the final action boundary the
@@ -258,7 +350,8 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         except Exception as exc:  # noqa: BLE001
             obs.swallowed(exc, "submit.oauth_back")
         return restart("oauth consent refused")
-    if repeated_click(adapter, str(run.action_label or "")):
+    if repeated_click(adapter, str(run.action_label or "")) and not phone_format_retried(
+            adapter, str(run.action_label or "")):
         # A BOT CHECK HOLDS THE BUTTON, NOT A LOOP. Husky's Next stood still
         # three times behind Cloudflare Turnstile ("Turnstile widget not yet
         # rendered"); that is the person's step, like any CAPTCHA.
@@ -378,6 +471,10 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         for _ in range(8):
             adapter.page.wait_for_timeout(180)
             adapter.check_security()
+            # Before its content is read as "new questions": the same window
+            # lists other openings, one was picked and nearly applied to.
+            if _press_send_anyway(adapter.page):
+                continue
             try:
                 post_click_issues = adapter.form.validation_required_issues_all_scopes()
             except Exception:
@@ -639,7 +736,7 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         # A BOT CHECK OPENED BY THE SUBMIT IS THE PERSON'S STEP. Schwarz (UI5)
         # shows Friendly Captcha "I am human" in a dialog after Apply; filed
         # UNCONFIRMED, its tab was closed (2026-12-21).
-        if not evidence.confirmed and _captcha_widget_on_page(adapter.page):
+        if not evidence.confirmed and _captcha_widget_on_page(adapter.page) and not _captcha_solution_present(adapter.page):
             obs.event("apply.captcha_after_submit", frame="widget")
             raise ManualCheckpoint(
                 "Gönderimden sonra CAPTCHA açıldı; çözüp gönder.",
@@ -899,12 +996,86 @@ def _site_said_no(page: Any) -> str:
         return ""
 
 
+_SAVE_PROMPT_JS = r"""() => {
+  const seen = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+    return r.width > 4 && r.height > 4 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const ask = /\b(?:save|update|keep|store)\b[^?]{0,80}\b(?:changes?|documents?|resume|cv)\b[^?]{0,60}\b(?:profile|presence|account)\b[^?]{0,20}\?/i;
+  for (const d of document.querySelectorAll('[role=dialog],[role=alertdialog],dialog[open]')) {
+    if (!seen(d)) continue;
+    const text = String(d.innerText || '').replace(/\s+/g, ' ').trim();
+    if (text.length > 400 || !ask.test(text) || d.querySelector('input:not([type=hidden]),textarea,select')) continue;
+    const no = [...d.querySelectorAll('button,[role=button]')].filter(seen)
+      .filter(b => /^(?:no|no,? thanks?|not now|don['\u2019]?t save)$/i.test(String(b.innerText || '').trim()));
+    if (no.length !== 1) continue;
+    no[0].setAttribute('data-eaa-save-no', '1');
+    return text.slice(0, 160);
+  }
+  return '';
+}"""
+
+
+def _decline_save_prompt(page: Any) -> bool:
+    """"Save these changes to your profile?" between the press and the send.
+
+    UltiPro asks it after Submit; the application waits for the answer. The
+    solved Turnstile under it was reported as an open CAPTCHA (2026-12-25).
+    "No" sends the application and leaves the stored profile as it was.
+    """
+    try:
+        text = str(page.evaluate(_SAVE_PROMPT_JS) or "")
+        if not text:
+            return False
+        page.locator('[data-eaa-save-no="1"]').first.click(timeout=3_000)
+        page.wait_for_timeout(1200)
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "submit.save_prompt")
+        return False
+    print(f"      [SUBMIT] profil kaydetme sorusu 'No' ile geçildi: {text[:90]}")
+    obs.event("apply.save_prompt_declined", text=text)
+    return True
+
+
+_SEND_ANYWAY_JS = r"""() => {
+  const seen = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+  for (const box of document.querySelectorAll('[role=dialog],[role=alertdialog],dialog[open],[aria-modal=true]')) {
+    if (!seen(box)) continue;
+    const hit = [...box.querySelectorAll('button,[role=button],input[type=submit],input[type=button]')].filter(seen)
+      .filter(el => /^(?:submit|send|apply)(?: (?:the |my |your )?application)? anyway$/i.test(String(el.innerText || el.value || '').replace(/\s+/g, ' ').trim()));
+    if (!hit.length) continue;  // one copy per layout (phone / desktop)
+    hit[0].setAttribute('data-eaa-send-anyway', '1');
+    return String(box.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  }
+  return '';
+}"""
+
+
+def _press_send_anyway(page: Any) -> bool:
+    """Meta reads the CV after Submit: "we couldn't seem to find information on
+    your resume ... You can still apply" [Cancel] [Submit anyway]. Nothing is
+    sent until it is pressed; the job was recorded as submitted under it
+    (2026-12-25)."""
+    try:
+        text = str(page.evaluate(_SEND_ANYWAY_JS) or "")
+        if not text:
+            return False
+        page.locator('[data-eaa-send-anyway="1"]').first.click(timeout=3_000)
+        page.wait_for_timeout(2000)
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "submit.send_anyway")
+        return False
+    print(f"      [SUBMIT] 'yine de gönder' penceresi onaylandı: {text[:90]}")
+    obs.event("apply.send_anyway", text=text)
+    return True
+
+
 def _hold_while_submit_in_flight(adapter: Any, action: Any, submit_before: Any):
     """Wait out a submit that is still working; a challenge goes to the person."""
     started = time.monotonic()
     deadline = started + 45.0
     waited = False
     while time.monotonic() < deadline:
+        if _decline_save_prompt(adapter.page) or _press_send_anyway(adapter.page):
+            started = time.monotonic()  # the send starts now
         challenge = _visible_captcha_challenge(adapter.page)
         if challenge:
             obs.event("apply.captcha_after_submit", frame=challenge)

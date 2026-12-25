@@ -13,6 +13,7 @@ from .... import obs
 from ..models import DetectedField
 from ..utils import find_option, normalize_text
 import re
+from typing import Any
 from .common import (
     Scope,
 )
@@ -192,6 +193,50 @@ class ValidationMixin(FormEngineConstants):
             and str(other.label or "").strip().casefold() == label
             for other in fields
         )
+
+    def correct_self_identification(self) -> list[str]:
+        """Veteran / disability answers the record denies, put right before Next/Submit.
+
+        Whatever wrote them -- a stray click on an open list, the site, a
+        draft -- "Yes, I have a disability" and "I identify as a protected
+        veteran" are claims about the person (three went out, 2026-12-25).
+        Returns the labels that still claim it.
+        """
+        from ..ai.option_matching import _explicit_sensitive_answer
+        from ..ai.policy_demographics import _polar_sentence_option, _stated_polarity
+
+        def false_claims() -> list[tuple[Any, str]]:
+            found = []
+            for field in self.extract_fields():
+                if field.kind not in {"select", "combobox", "radio"} or not str(field.value or "").strip():
+                    continue
+                topic = re.search(r"(?i)\bveterans?\b|\bdisabilit(?:y|ies)\b", f"{field.label} {field.value}")
+                if not topic:
+                    continue
+                stated = _explicit_sensitive_answer(topic.group(0), {}, {"personal": dict(self.answer_engine.profile.personal)})
+                if not stated or _stated_polarity(stated[0]) is not False:
+                    continue
+                value = re.split(r"(?i),?\s+(?:but|just not)\b", str(field.value))[0]
+                if re.match(r"(?i)\s*(?:yes\b|i (?:am|identify|have)\b)", value) and _stated_polarity(value) is not False:
+                    found.append((field, stated[0]))
+            return found
+
+        try:
+            wrong = false_claims()
+            for field, stated in wrong:
+                rows = [str(o) for o in (field.options or self._discover_live_options(field) or [])]
+                row = next((o for o in rows if normalize_text(o) == normalize_text(stated)), None) \
+                    or _polar_sentence_option(rows, wanted=False)
+                print(f"      [TRUTH-GATE] {field.label[:60]}: '{str(field.value)[:60]}' kayda aykırı -> {row or 'satır yok'}")
+                if row:
+                    try:
+                        self.fill_field(field, row)
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "correct_self_identification.write")
+            return [str(field.label or "")[:120] for field, _ in false_claims()] if wrong else []
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "correct_self_identification")
+            return []
 
     def application_coverage_issues(self) -> list[str]:
         """Return unanswered real application questions before Next/Submit.
@@ -477,6 +522,8 @@ class ValidationMixin(FormEngineConstants):
                 // An empty list's placeholder is not its error: Dilawri's optional Province
                 // (react-select, "Please select" tied by aria-describedby) blocked Submit.
                 if(el.closest?.('[class*="placeholder" i],[id$="-placeholder"]')) continue;
+                { const ph=[...(el.querySelectorAll?.('[class*="placeholder" i],[id$="-placeholder"]')||[])].map(x=>clean(x.innerText||x.textContent||'')).filter(Boolean);
+                  if(ph.length && !req.test(ph.reduce((t,x)=>t.replace(x,' '),text))) continue; }
                 // A question's description is not its error (Zscaler/Greenhouse:
                 // "Please enter your full address including ... postal/pin code"
                 // under Home Address held a finished form).
@@ -1094,6 +1141,10 @@ class ValidationMixin(FormEngineConstants):
                           // An empty list's placeholder is not its error: Dilawri's optional Province
                           // (react-select, "Please select" tied by aria-describedby) blocked Submit.
                           if(el.closest?.('[class*="placeholder" i],[id$="-placeholder"]')) continue;
+                          // ...nor the boxes around it: PrimeVue's empty optional Suffix list
+                          // ("Please select") was reported from its two wrappers (Phenom).
+                          { const ph=[...(el.querySelectorAll?.('[class*="placeholder" i],[id$="-placeholder"]')||[])].map(x=>clean(x.innerText||x.textContent||'')).filter(Boolean);
+                            if(ph.length && !reqText.test(ph.reduce((t,x)=>t.replace(x,' '),text))) continue; }
                           // A CONDITIONAL INSTRUCTION IS NOT A FAULT. Taleo's
                           // "If you are currently employed with this employer,
                           // please enter the text ..." held a finished Work
@@ -1206,7 +1257,10 @@ class ValidationMixin(FormEngineConstants):
                       const resumeRx=/(resume|curriculum vitae|lebenslauf|özgeçmiş|ozgecmis|\bcv\b)/i;
                       const uploadRx=/(upload|choose|attach|browse|drag\s*&?\s*drop|click to upload)/i;
                       // "Candidate_CV.pdfRemove" (UniCredit): the chip's button is glued to the name.
-                      const fileNameRx=/[^\s]+\.(?:[pP][dD][fF]|[dD][oO][cC][xX]?|[rR][tT][fF]|[oO][dD][tT])(?![a-z0-9])/;
+                      // One character before the dot is enough: "[^\s]+" re-read a hidden
+                      // box holding the whole CV as one 100 KB word from every letter
+                      // and froze the tab for minutes (SilkRoad, 2026-12-25).
+                      const fileNameRx=/[^\s]\.(?:[pP][dD][fF]|[dD][oO][cC][xX]?|[rR][tT][fF]|[oO][dD][tT])(?![a-z0-9])/;
                       // A FILENAME IS NOT ALWAYS TEXT.
                       //
                       // innerText never contains an input's value, and Infoniqa

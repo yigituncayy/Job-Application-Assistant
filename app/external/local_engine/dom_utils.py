@@ -61,7 +61,9 @@ def find_clickable(
     # Submit application</a>, invisible to this search -- three finished
     # applications stopped as "no Submit button" (2026-11-04..06).
     selector: str = ("button, a[href], input[type=submit], input[type=button], [role=button], "
-                     'a[class*="btn" i], a[class*="button" i]'),
+                     # UKG (UltiPro) draws "Apply now" as <ukg-button>: no
+                     # button, no role, no tabindex (Martin Sprocket, 2026-12-25).
+                     'a[class*="btn" i], a[class*="button" i], ukg-button'),
 ) -> Locator | None:
     """Find a visible enabled clickable using text/aria/title/value separately.
 
@@ -166,7 +168,7 @@ def find_clickable(
                     out.push({
                       index: i, key: key, x: r.x, y: r.y, variants: variants,
                       inNav: inNav,
-                      isButton: el.tagName === 'BUTTON'
+                      isButton: /^(?:UKG-)?BUTTON$/.test(el.tagName)
                                 || el.getAttribute('role') === 'button',
                     });
                   }
@@ -194,7 +196,10 @@ def find_clickable(
 
             if skip_navigation and row.get("inNav"):
                 continue
-            variants = [str(v) for v in (row.get("variants") or [])]
+            # An arrow is not part of the name: UCSD's "Create Account \u25ba" matched
+            # no pattern anchored at the end (2026-12-24).
+            variants = [re.sub(r"[\s\u2190-\u21ff\u25a0-\u25ff\u2794-\u27bf\u00bb\u203a]+$", "", str(v)) or str(v)
+                        for v in (row.get("variants") or [])]
             if not variants:
                 continue
             if any(pattern.search(value) for pattern in exclude_patterns for value in variants):
@@ -263,10 +268,34 @@ el => {
 """
 
 
+#: The applicant's account is never deleted by this program. A plain "Delete"
+#: (a history row's own button) counts only inside a box about the account.
+_ACCOUNT_DELETION_JS = r"""el => {
+  const node = el.closest('button,a,[role=button],input') || el;
+  const own = String(node.innerText || node.value || node.getAttribute('aria-label') || '').trim();
+  const rx = /\b(?:delete|deactivate|close|remove)\s+(?:my |your |this )?(?:account|profile)\b|\b(?:konto|profil)\s+l[oö]schen\b|supprimer (?:mon|le) (?:compte|profil)|hesab[ıi]m?[ıi]? (?:sil|kapat)/i;
+  if (own.length < 80 && rx.test(own)) return own;
+  if (!/^(?:yes,? )?(?:delete|deactivate|confirm|yes)$/i.test(own)) return '';
+  const box = node.closest('[role=dialog],dialog,[class*=modal i],form');
+  return box && rx.test(String(box.innerText || '').slice(0, 1500)) ? own : '';
+}"""
+
+
+def _refuse_account_deletion(locator: Locator) -> None:
+    try:
+        named = str(locator.evaluate(_ACCOUNT_DELETION_JS, timeout=1_000) or "")
+    except Exception:  # noqa: BLE001 - unreadable: the click reports it
+        return
+    if named:
+        obs.event("action.account_deletion_refused", level="WARNING", label=named[:60])
+        raise RuntimeError(f"Hesap silme düğmesine basılmaz: {named[:60]}")
+
+
 def safe_click(locator: Locator, *, timeout: int = 8_000) -> None:
     # click() already scrolls when needed. A separate unbounded scroll wait
     # doubled the cost of stale/hidden targets before any click was attempted.
     _refuse_click_behind_dialog(locator)
+    _refuse_account_deletion(locator)
     # A LINK THAT LEAVES THE BROWSER IS NOT AN APPLY STEP. AXSWISE's page has
     # "jobs@approach-cyber.com"; the supervisor picked it and Brave asked to
     # open a mail app ("Open Pick an app?"), a system dialog the run cannot
@@ -306,6 +335,37 @@ def safe_click(locator: Locator, *, timeout: int = 8_000) -> None:
         raise failure
     _refuse_force_onto_a_way_out(locator)
     locator.click(timeout=timeout, force=True)
+
+
+def clear_of_cover(locator: Locator) -> None:
+    """Before a forced click: bring the control out from under a sticky bar.
+
+    A forced click presses a POINT. Kyndryl's phone-code box had scrolled to
+    just under the site's fixed menu; the press opened "Join Talent Community"
+    and the application was gone (2026-12-25). Still a foreign link there
+    after centring: raise, nothing is pressed.
+    """
+    probe = r"""(el, centre) => {
+      if (centre) el.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'});
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) return '';
+      const hit = el.getRootNode().elementFromPoint?.(r.left + r.width / 2, r.top + r.height / 2);
+      // Off screen: the browser would scroll it just into view, under the bar.
+      if (!hit) return 'offscreen';
+      if (hit === el || el.contains(hit) || hit.contains(el)) return '';
+      const link = hit.closest?.('a[href]');
+      return link && !link.contains(el) && !el.contains(link)
+        && !/^(?:#|javascript:)/i.test(link.getAttribute('href') || '') ? 'link' : 'covered';
+    }"""
+    try:
+        covered = str(locator.evaluate(probe, False) or "")
+        if covered:
+            covered = str(locator.evaluate(probe, True) or "")
+    except Exception as exc:  # noqa: BLE001 - cannot tell: the click decides
+        obs.swallowed(exc, "clear_of_cover")
+        return
+    if covered == "link":
+        raise RuntimeError("Kontrolün üstünde sitenin başka bağlantısı duruyor; tıklanmadı.")
 
 
 #: The open modal's name when this control sits behind it, else "".
@@ -530,6 +590,10 @@ EMAIL_MARKERS = (
     "kontrollera din e post", "tjek din e mail",
     "bekraeft din e mail", "bekræft din e mail",
     "verifiera din e post", "vahvista sahkopostisi",
+    # "Verification code" in the other languages (Academic Work, 2026-12-25).
+    "verifieringskod", "bekraeftelseskode", "bekræftelseskode", "bekreftelseskode", "verifiseringskode",
+    "vahvistuskoodi", "kod weryfikacyjny", "overovaci kod", "codice di verifica", "code de verification",
+    "codigo de verificacion", "codigo de verificacao", "cod de verificare", "ellenorzo kod",
 )
 
 TWO_FACTOR_MARKERS = (
@@ -719,7 +783,11 @@ def classify_security_challenge_text(text: str, *, active_captcha: bool = False)
         or _account_verification_page(normalized)
     ):
         return "email_verification"
-    if _TWO_FACTOR_RE.search(normalized):
+    found = _TWO_FACTOR_RE.search(normalized)
+    # A privacy notice that MENTIONS it ("we may ... conduct two-factor
+    # authentication", Dayforce 2026-12-25) is no wall: the bare name of the
+    # thing makes one only on a short page, an instruction makes one anywhere.
+    if found and (len(normalized) <= _SHORT_PAGE_CHARS or not re.search(r"2fa|two\W?factor|zwei\W?faktor", found.group(0))):
         return "two_factor"
     if active_captcha or _STRONG_CAPTCHA_RE.search(normalized):
         return "captcha"

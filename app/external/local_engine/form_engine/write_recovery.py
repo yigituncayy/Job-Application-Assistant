@@ -314,23 +314,32 @@ class WriteRecoveryMixin(FormEngineConstants):
                     const hint=norm(parts.join(' '));
                     const low=norm(value);
                     let bad=false;
+                    // A writing box whose question mentions a phone or an e-mail
+                    // ("list three references (Name, Email, Phone)") holds prose.
+                    const prose=el.tagName==='TEXTAREA';
                     if(/leave this field blank|do not fill this field|honeypot/.test(hint)) bad=true;
-                    else if((el.type==='email'||/\bemail\b/.test(hint)) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) bad=true;
-                    else if(/linkedin/.test(hint) && /url|profile|link|linkedin/.test(hint) && !/^https?:\/\//i.test(value)) bad=true;
+                    else if(!prose && (el.type==='email'||/\bemail\b/.test(hint)) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) bad=true;
+                    else if(!prose && /linkedin/.test(hint) && /url|profile|link|linkedin/.test(hint) && !/^https?:\/\//i.test(value)) bad=true;
                     else if(/(^|\b)(address|street address|address line 1)(\b|$)/.test(hint) && !/email address/.test(hint) && (/dear hiring manager|sincerely|kind regards/.test(low)||value.length>260)) bad=true;
                     else if(/cover letter|motivation letter|motivation statement|why (?:are|were) you interested|why (?:do|would) you want to join|interest in joining|why (?:are|were) you applying|why this role/.test(hint)
                       && /^(yes|no|true|false|evet|hayir|hayır|ja|nein|oui|non|si|sim|nee|nej)$/.test(low)) bad=true;
                     else if(/(^|\b)(first name|last name|surname|family name|full name|name)(\b|$)/.test(hint)
                       && (value.includes('@')||/dear hiring manager|sincerely/.test(low)||value.length>130
                         || /^(yes|no|true|false|evet|hayir|hayır)$/.test(low))) bad=true;
-                    else if(/(^|\b)(phone|phone number|telephone|mobile|gsm)(\b|$)/.test(hint)
+                    else if(!prose && /(^|\b)(phone|phone number|telephone|mobile|gsm)(\b|$)/.test(hint)
                       && (/[^\d\s()+\-./]/.test(value) || (value.match(/\+/g)||[]).length>1 || String(value).replace(/\D/g,'').length>15)) bad=true;
                     else if(/(^|\b)(address line 2|address 2|street|street address|city|state|province|postal|zip)(\b|$)/.test(hint)
                       && !/phone|mobile|telephone/.test(hint)
                       && /^\+?[\d\s()\-./]{9,}$/.test(value)
                       && String(value).replace(/\D/g,'').length>=9) bad=true;
+                    // A CV parser put the surname in "Suffix" (Phenom, 2026-12-25).
+                    else if(/^(name |generational )?suffix\b/.test(norm(ownName))
+                      && !/^(jr|sr|junior|senior|i{1,3}|iv|v|vi|esq|ph\.?d|m\.?d|mba|cpa|n\/a|none)\.?$/.test(low)) bad=true;
                     if(bad){
-                      el.value='';
+                      // React keeps a plain .value assignment out of its state.
+                      const proto=el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
+                      const set=Object.getOwnPropertyDescriptor(proto,'value')?.set;
+                      if(set) set.call(el,''); else el.value='';
                       el.dispatchEvent(new Event('input',{bubbles:true}));
                       el.dispatchEvent(new Event('change',{bubbles:true}));
                       changed++;
@@ -806,6 +815,31 @@ class WriteRecoveryMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_relocate_field")
             return None
         return match
+
+    def _empty_stale_text(self, field: DetectedField) -> bool:
+        """Blank means blank: take out the text an older draft left here.
+
+        Atlanta's saved profile held an invented volunteering paragraph and an
+        essay under "If Yes, Explain" of a No. Both were "left empty" for five
+        rounds while the site refused them as too long (2026-12-25).
+        """
+        shown = str(field.value or "").strip()
+        if field.required or field.kind not in {"text", "textarea"} or not shown \
+                or re.fullmatch(r"(?i)\W*(?:n/?a|none|not applicable|entf[äa]llt|-+)\W*", shown):
+            return False
+        try:
+            box = self.field_locator(field.key)
+            box.fill("", timeout=2_000)
+            box.press("Tab", timeout=1_000)
+            self.page.wait_for_timeout(200)
+            if str(box.input_value(timeout=1_000) or "").strip():
+                return False
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_empty_stale_text")
+            return False
+        print(f"      [STALE-TEXT] {str(field.label or '')[:60]}: eski taslağın yazısı silindi")
+        obs.event("field.stale_text_removed", label=str(field.label or "")[:120], chars=len(shown))
+        return True
 
     def _mark_deliberate_blank(self, field: DetectedField) -> None:
         """Record that leaving this optional question empty IS the answer.

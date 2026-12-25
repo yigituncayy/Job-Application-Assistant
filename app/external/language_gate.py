@@ -39,6 +39,12 @@ _STOPWORDS: dict[str, frozenset[str]] = {
     "lv": frozenset("un ir ar no par mēs mūsu jūsu vai kas uz kā lai".split()),
 }
 
+#: Words English writes too say nothing about another language: "Do you have
+#: a ..." ten times over read as Czech ("a", "do") and dropped an English
+#: Taleo form (Targa, 2026-12-25).
+_ENGLISH_TOO = frozenset("a an and as at be by do for from he i in is it me no of on or per pro so such the to we".split())
+_STOPWORDS = {lang: stops if lang == "en" else stops - _ENGLISH_TOO for lang, stops in _STOPWORDS.items()}
+
 #: Question words that exist in one language only. A form's labels are short
 #: ("Miksi olisit meille paras vaihtoehto?") and carry almost no function words.
 _LABEL_WORDS: dict[str, re.Pattern[str]] = {
@@ -63,6 +69,11 @@ def text_language(text: str) -> tuple[str, float]:
     if total < 25:
         return "", 1.0
     best = max(counts, key=counts.get)
+    # ONE LETTER REPEATED IS NOT A LANGUAGE. Targa's English Taleo form read as
+    # Czech twice (2026-12-25): lists and "'s" are full of lone letters. Real
+    # text uses many different function words, most of them longer.
+    if best != "en" and len({w for w in words if len(w) > 1 and w in _STOPWORDS[best]}) < 4:
+        return "", 1.0
     return best, counts["en"] / max(1, counts[best])
 
 
@@ -84,6 +95,10 @@ def non_english_labels(text: str) -> str:
             return lang
     best = max(counts, key=counts.get)
     if counts[best] < 8 or best in applicant.working_language_codes():
+        return ""
+    # "Bachelor's", "Master's", "Associate's" in every education row left eight
+    # lone "s": Czech (Targa, third time). See text_language.
+    if len({w for w in words if len(w) > 1 and w in _STOPWORDS[best]}) < 3:
         return ""
     return best if counts["en"] / max(1, counts[best]) < 0.6 else ""
 
@@ -124,6 +139,10 @@ def required_language(text: str) -> str:
     (2026-12-11). A language named as a plus/advantage, or as an alternative
     to English, does not count."""
     for sentence in re.split(r"(?<=[.!?•\n;])\s+|\s+[•·▪]\s+", str(text or "")):
+        # The form's own typed answer ("I have a basic proficiency in German
+        # (A2)") is no demand; an English-only job was dropped on it (2026-12-25).
+        if re.search(r"\b(?:I am|I'm|I have|I've|I speak|I hold|my)\b", sentence) or re.search(r"(?i)\bbasic proficiency\b", sentence):
+            continue
         match = _REQ_RX.search(sentence)
         if not match or _OPTIONAL_RX.search(sentence) or sentence.rstrip().endswith("?"):
             continue

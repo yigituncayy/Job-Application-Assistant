@@ -27,6 +27,8 @@ from __future__ import annotations
 import re
 import time
 
+from typing import Any
+
 from playwright.sync_api import Page
 
 from .... import obs
@@ -34,6 +36,9 @@ from .... import obs
 #: How long to wait for a popup Workday paints after the click. Measured:
 #: rows were absent at 55ms and present at ~600ms.
 _POPUP_TIMEOUT_MS = 2_500
+_PLACEHOLDER_ROWS = {"select one", "auswahlen", "auswählen", "selecionar um", "seleccionar una", "selectionnez une option"}
+#: Buttons whose list held nothing but its placeholder after the long wait.
+EMPTY_LISTS: set[str] = set()
 
 #: How far a virtualised list is walked before it is given up on. The
 #: Degree list of a live tenant is 225 rows deep.
@@ -289,6 +294,7 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), c
     deadline = _POPUP_TIMEOUT_MS
     scrolls = 0
     steady, last_rows = 0, []
+    patience = 5_000  # once, for a list that so far shows only "Select One"
     words = [_norm(word) for word in _choices(containing)]
     while deadline > 0 and not row:
         shown_rows = [_tail(item) for item in _rows(page, scope)]
@@ -321,7 +327,12 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), c
             break
         page.wait_for_timeout(150)
         deadline -= 150
+        if deadline <= 0 and patience and not [r for r in shown_rows if r and r not in _PLACEHOLDER_ROWS]:
+            deadline, patience = patience, 0
     if not row:
+        EMPTY_LISTS.discard(selector)
+        if not patience and not [r for r in last_rows if r and r not in _PLACEHOLDER_ROWS]:
+            EMPTY_LISTS.add(selector)
         obs.event(
             "workday.listbox_rows_missing",
             level="WARNING", selector=selector, wanted=str(choices[0])[:40],
@@ -374,7 +385,7 @@ def select_dial_code(page: Page, selector: str, dial: str, names) -> str:
     for term in _choices(names):
         try:
             page.keyboard.press("Escape")
-            box.click(timeout=3_000)
+            _open_box(page, box)
             page.wait_for_timeout(300)
             box.fill("", timeout=1_000)
             box.press_sequentially(term, delay=35, timeout=4_000)
@@ -423,6 +434,34 @@ def _best_containing(rows: list[str]) -> str:
     return rows[0]
 
 
+def _open_box(page: Page, box: Any) -> None:
+    """Click a prompt box; when something covers it, focus it instead.
+
+    Palo Alto's "How Did You Hear About Us?" timed out on every one of ten
+    clicks (3 s each) and the page was given up (2026-12-25). What lies over
+    the box is written to the log.
+    """
+    try:
+        box.click(timeout=1_500)
+        return
+    except Exception:  # noqa: BLE001 - the second way in follows
+        pass
+    over = box.evaluate(
+        """e => { e.scrollIntoView({block: 'center'});
+            const r = e.getBoundingClientRect();
+            const t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            return `${Math.round(r.width)}x${Math.round(r.height)} ` + (!t ? 'nothing' : t === e ? 'itself'
+                : t.tagName + '#' + t.id + ' ' + (t.getAttribute('data-automation-id') || '') + ' ' + (t.innerText || '').slice(0, 60)); }""",
+        timeout=2_000,
+    )
+    obs.event("workday.box_covered", over=str(over)[:160])
+    try:
+        box.click(timeout=1_500)
+    except Exception:  # noqa: BLE001
+        box.focus(timeout=1_000)
+        page.keyboard.press("Enter")
+
+
 def search_prompt_for(page: Page, selector: str, term: str) -> str:
     """Type ``term``, press Enter, and return the chip Workday commits, or "".
 
@@ -447,7 +486,7 @@ def search_prompt_for(page: Page, selector: str, term: str) -> str:
         return chip()
     try:
         box = page.locator(selector).first
-        box.click(timeout=3_000)
+        _open_box(page, box)
         page.wait_for_timeout(250)
         box.fill("", timeout=1_000)
         box.press_sequentially(term, delay=35, timeout=4_000)
@@ -511,7 +550,7 @@ def select_prompt_with_chip(
             # restored draft from reading like a control nobody touched.
             obs.event("workday.prompt_already", selector=selector, chip=leaf[:40])
             return True
-        box.click(timeout=3_000)
+        _open_box(page, box)
         if search:
             # A LONG LIST IS SEARCHED, A SHORT TREE IS WALKED. The country
             # dial list holds every country; typing narrows it to the rows
@@ -567,6 +606,97 @@ def select_prompt_with_chip(
     return ok
 
 
+_LINKEDIN_CATEGORY = re.compile(
+    r"\b(?:job (?:boards?|sites?|portals?|search)|social (?:media|networks?|networking)|online|internet|"
+    r"jobb[öo]rsen?|soziale (?:medien|netzwerke)|web)\b", re.I)
+
+
+#: A row that names no site, only the kind LinkedIn is ("Local Job Board / Job Portal").
+_GENERIC_JOB_SITE = re.compile(
+    r"(?:(?:other|local|online|external|internet) )*job ?(?:boards?|portals?|sites?)"
+    r"(?: (?:or )?(?:(?:other|local|online|external|internet) )*job ?(?:boards?|portals?|sites?))*(?: other)?")
+
+
+def select_linkedin_by_category(page: Page, selector: str) -> str:
+    """Open the tenant's OWN categories that can hold LinkedIn; the chip or "".
+
+    Vivicta's tree says "Job Sites" and "Social Media" where the fixed path
+    knew "Job Board" only: My Information never passed (2026-12-25).
+    """
+    if not _await_control(page, selector, what="prompt"):
+        return ""
+    box = page.locator(selector).first
+
+    def chip() -> str:
+        return str(page.evaluate(_CHIP_JS, selector) or "").strip()
+
+    def opened() -> list[str]:
+        # The walk before this one can leave the list open: a click then CLOSED
+        # it and the tree read as empty (Vivicta, second run 2026-12-25).
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(300)
+        try:
+            box.fill("", timeout=1_000)
+        except Exception:  # noqa: BLE001 - an empty box is all that is wanted
+            pass
+        for _ in range(2):
+            _open_box(page, box)
+            page.wait_for_timeout(900)
+            rows = list(_rows(page))
+            if rows:
+                return rows
+        return []
+
+    try:
+        top = opened()
+        generic: tuple[str, str] | None = None
+        obs.event("workday.source_categories", seen=", ".join(top)[:240])
+        for category in [row for row in top if _LINKEDIN_CATEGORY.search(row)][:4]:
+            if not opened() or not _click_row(page, _tail(category)):
+                continue
+            page.wait_for_timeout(1_200)
+            rows = list(_rows(page))
+            obs.event("workday.source_category", category=category[:60], seen=", ".join(rows)[:300])
+            leaf = next((row for row in rows if re.search(r"linked[il]n", _norm(row).replace(" ", ""))), "")
+            if leaf and _click_row(page, _tail(leaf)):
+                page.wait_for_timeout(500)
+                if chip():
+                    page.keyboard.press("Escape")
+                    return chip()
+            if generic is None:
+                kind = next((row for row in rows if _GENERIC_JOB_SITE.fullmatch(
+                    " ".join(re.sub(r"[^a-z ]", " ", _norm(row)).split()))), "")
+                generic = (category, kind) if kind and kind not in top else None
+        # LinkedIn is a job portal: a row that names only the kind is true.
+        if generic and opened() and _click_row(page, _tail(generic[0])):
+            page.wait_for_timeout(1_200)
+            if _click_row(page, _tail(generic[1])):
+                page.wait_for_timeout(500)
+                if chip():
+                    page.keyboard.press("Escape")
+                    return chip()
+        # Nowhere in the tree: "Other" is the true row, not another job site.
+        other = next((row for row in top if _norm(row) in {"other", "others", "andere", "sonstige", "autre", "otro"}), "")
+        career = {_norm(name) for name in CAREER_SITE_CATEGORIES} & {_norm(row) for row in top}
+        if other and not career and opened() and _click_row(page, _tail(other)):
+            page.wait_for_timeout(1_000)
+            if not chip():
+                shown = list(_rows(page))
+                # Inside "Other" the only row can be another "Other".
+                rows = shown if shown != top else []
+                obs.event("workday.source_category", category=other[:60], seen=", ".join(rows)[:300])
+                leaf = next((row for row in rows if re.search(r"(?i)linkedin|other", row)), "")
+                if leaf and _click_row(page, _tail(leaf)):
+                    page.wait_for_timeout(500)
+            if chip():
+                page.keyboard.press("Escape")
+                return chip()
+        page.keyboard.press("Escape")
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_widgets.source_category")
+    return ""
+
+
 #: Where an advert found on LinkedIn is applied to when a tenant's source tree
 #: has no LinkedIn row: the employer's own careers site.
 CAREER_SITE_CATEGORIES: tuple[str, ...] = (
@@ -588,7 +718,7 @@ def select_career_site_source(page: Page, selector: str) -> str:
     box = page.locator(selector).first
     for category in CAREER_SITE_CATEGORIES:
         try:
-            box.click(timeout=3_000)
+            _open_box(page, box)
             if not _wait_for_rows(page, category):
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(300)

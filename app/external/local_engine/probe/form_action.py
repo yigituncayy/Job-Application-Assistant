@@ -384,6 +384,17 @@ def find_form_action(page: Any) -> tuple[Any, str, list[dict[str, Any]]]:
     if len(same) > 1:
         best = min(same, key=lambda r: (int(r.get("distance") or 0), int(r.get("top") or 0)))
         usable = [best] + [r for r in usable if r not in same]
+    # A SIDE-BAR LINK DOES NOT TIE WITH THE FORM'S BUTTON. W3Global floats
+    # <a href="submit-resume">Submit</a> beside every page; 83 points against
+    # 105 for the form's own "APPLY NOW" left no owner and the link was
+    # pressed (2026-12-25). A button inside the form beats a link that is not.
+    if str(best.get("tag") or "") != "a" and int(best.get("distance") or 0) <= 1:
+        usable = [best] + [
+            r for r in usable if r is not best and not (
+                str(r.get("tag") or "") == "a" and int(r.get("distance") or 0) >= 4
+                and not re.match(r"(?i)\s*(?:#|javascript:|$)", str(r.get("href") or ""))
+            )
+        ]
     if len(usable) > 1 and best["score"] - usable[1]["score"] < CLEAR_LEAD:
         return None, "", scan
     locator = best["scope"].locator(f'[data-eaa-form-action="{best["index"]}"]').first

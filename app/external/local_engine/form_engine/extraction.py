@@ -1557,6 +1557,33 @@ class FieldExtractionMixin(FormEngineConstants):
         result = self._drop_job_alert_card(result)
         result.sort(key=lambda field: float(field.top or 0.0))
         result = self._dial_before_number(result)
+        # Paylocity's address block abroad says "Locality" and "Administrative
+        # Area": no rule knew them, the models took 40 s and Goodwill stopped.
+        for box in result:
+            plain = re.sub(r"[^a-z ]", "", str(box.label or "").casefold().replace("required", "")).strip()
+            if plain in {"locality", "administrative area"} and box.kind in {"text", "combobox", "select"}:
+                box.label = "City" if plain == "locality" else "Province / State"
+        # "Salary Range [ ] to [ ]": the second box is named only "to" and got a
+        # motivation sentence (Paylocity Ambrell, 2026-12-23).
+        for pos, box in enumerate(result):
+            if box.kind in {"text", "number"} and re.fullmatch(r"(?i)\W*(?:to|from|bis|von|max(?:imum)?|min(?:imum)?)\W*", str(box.label or "")):
+                pay = next((f for f in (result[pos - 1:pos] + result[pos + 1:pos + 2]) if f.kind in {"text", "number"} and re.search(
+                    r"(?i)\b(?:salary|compensation|pay|gehalt\w*|wage)\b", str(f.label or ""))), None)
+                if pay is not None:
+                    box.label = f"{str(pay.label).strip(' *:')} (maximum)" if re.search(
+                        r"(?i)to|bis|max", str(box.label)) else f"{str(pay.label).strip(' *:')} (minimum)"
+        # "Name / Contact Number / Years Known" three times is a list of
+        # referees: the applicant's own name was written as each of them
+        # (Supermicro). The person who is KNOWN for years is somebody else.
+        for pos, box in enumerate(result):
+            if re.match(r"(?i)\W*(?:years? known|how long have you known|known since)\b", str(box.label or "")):
+                for other in result[max(0, pos - 5):pos][::-1]:
+                    if re.match(r"(?i)\W*(?:referee|years? known)", str(other.label or "")):
+                        break
+                    if not re.match(r"(?i)\W*(?:full |first |last )?name\b|\W*(?:contact|phone|e-?mail|company|employer|title|occupation|relation|address)", str(other.label or "")):
+                        break
+                    other.label = f"Referee {str(other.label).strip()}"
+                box.label = f"Referee {str(box.label).strip()}"
         # "Security Question #1 / Answer" three times (Dayforce sign-up): each
         # answer is named after its question, and is a secret like a password.
         for asked, box in zip(result, result[1:]):
@@ -1847,6 +1874,10 @@ class FieldExtractionMixin(FormEngineConstants):
         german_name = german_profile_name_kind(raw)
         if german_name:
             return {"full_name": "Full Name", "first_name": "First Name", "last_name": "Last Name"}[german_name]
+        # A BOX THAT SAYS "Suffix" IS NOT THE SURNAME whatever its name is:
+        # STERIS' (Phenom) name="lastName" box got the surname (2026-12-25).
+        if re.fullmatch(r"(?:(?:name|generational) )?suffix", raw_n.strip(" *:")):
+            return raw
         error_text = re.sub(r"\s+", " ", error or "").strip()
 
         # Browser/server validation can name the exact field even when the
@@ -1940,6 +1971,10 @@ class FieldExtractionMixin(FormEngineConstants):
                             r"\bstreet\b", padded) and re.search(r"\b(?:zip|postal|post) ?code\b", padded) and re.search(r"\bcity\b", padded):
                         continue
                     if value == "Country" and any(x in base for x in ("phone", "dial", "calling", "prefix")):
+                        continue
+                    # "Your current location (city and country)" asks for both;
+                    # renamed City it got "Istanbul" alone (Deloitte).
+                    if value in {"City", "Country"} and re.search(r"\bcity (?:and|or|,) ?country\b|\bcity country\b", padded):
                         continue
                     # "Please state your gender:" uses the verb. Ericsson's
                     # (SuccessFactors) gender list became "Province / State",
