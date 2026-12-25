@@ -2608,6 +2608,17 @@ class ExternalLinkedInScanner:
                 # only POSITIVELY CONFIRMED external CTAs may be clicked.
                 # V55 allowed "none" to fall through into the resolver, whose
                 # separate naive Apply finder could click LinkedIn Apply.
+                # A SIGNED-OUT PANEL SAYS NOTHING ABOUT THE ADVERT: LinkedIn
+                # dropped the session as the card opened and a good job was
+                # closed as "unknown" (2026-12-26). It is opened once more.
+                reopened = self.__dict__.setdefault("_reopened_after_login", set())
+                if apply_kind != "external" and job_id not in reopened and self.session_lost():
+                    reopened.add(job_id)
+                    self.db.set_status(job_id, "DISCOVERED", "LinkedIn session dropped while opening")
+                    pending.insert(0, candidate)
+                    self.await_session("ilan açılırken")
+                    print("Sonuç: oturum düşmüştü; ilan bir kez daha açılacak")
+                    continue
                 if apply_kind != "external":
                     debug = self._save_debug(job_id, "apply_kind_unknown")
                     self.db.set_status(

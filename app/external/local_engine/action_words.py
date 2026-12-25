@@ -297,6 +297,7 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     # A chat launcher is never the form's button (HR4 "Open Intercom Messenger"
     # outscored "POST" under the CanadaOne form).
     "intercom", "open messenger", "live chat", "chat with us", "open chat",
+    "support chat", "chat support", "start chat", "open support",
     "use last application", "use previous application",
     "back to job posting", "return to job posting", "back to job description",
     "back to search", "back to results", "return to search",

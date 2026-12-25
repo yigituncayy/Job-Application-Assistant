@@ -141,6 +141,9 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             if _re.search(WITHOUT_CV_RX, _said, _re.I):
                 print(f"      ! AI hedefi reddedildi (CV'siz başvuru): {_said.strip()[:60]}")
                 ai_target = None
+            elif _re.search(r"(?i)\b(?:support|live|open|start) chat\b|\bchat (?:with|support)\b|\bmessenger\b", _said):
+                print(f"      ! AI hedefi reddedildi (destek sohbeti): {_said.strip()[:60]}")
+                ai_target = None
         if ai_target is not None and not adapter._starter_is_inside_active_form(ai_target):
             ai_label = adapter._action_label(ai_target)
             ai_t0 = time.perf_counter()
