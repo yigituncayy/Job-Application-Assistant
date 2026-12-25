@@ -2516,17 +2516,28 @@ class AccountFlowManager:
             except Exception as exc:  # noqa: BLE001
                 obs.swallowed(exc, "verification.email_box")
         if box is None:
-            return False
+            # THE ADDRESS WAS GIVEN ON THE PAGE BEFORE. iSolved's "Almost
+            # There!" holds only "Send verification code"; nobody pressed it and
+            # the mailbox was read for 4 minutes (2026-12-26). A page with a
+            # phone box would send the code to the phone instead.
+            try:
+                named = str(button.inner_text(timeout=800) or "").strip()
+                phone = self.page.locator('input[type="tel"]:visible').count()
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "verification.send_code_only")
+                return False
+            if phone or not re.fullmatch(r"(?i)(?:send|get|request)\s+(?:me\s+)?(?:an?\s+|the\s+|my\s+)?(?:verification\s+|access\s+)?(?:code|otp)", named):
+                return False
         self._verification_attempts.add(key)
         try:
-            if normalize_text(box.input_value(timeout=800)) != normalize_text(email):
+            if box is not None and normalize_text(box.input_value(timeout=800)) != normalize_text(email):
                 box.fill(email, timeout=2_000)
             self._code_requested_at = time.time()
             safe_click(button, timeout=5_000)
         except Exception as exc:  # noqa: BLE001
             obs.swallowed(exc, "verification.send_code_click")
             return False
-        print("      -> e-posta yazıldı, doğrulama kodu istendi")
+        print("      -> doğrulama kodu e-postaya istendi")
         obs.event("account.email_code_requested", portal=(urlsplit(url).hostname or ""))
         return True
 

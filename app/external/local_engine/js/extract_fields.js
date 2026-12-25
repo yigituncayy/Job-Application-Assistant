@@ -4550,6 +4550,17 @@
                     .map(id => document.getElementById(id)).filter(Boolean) : [];
                   const said = clean(heads.map(h => h.innerText || h.textContent || '').join(' '));
                   if (said) ownLabel = said;
+                  // Deel has no group: <p>question</p> above a box labelled "Your
+                  // answer". Twelve questions shared one name, and "require
+                  // sponsorship?" got a sales sentence (2026-12-26).
+                  for (let up = node.parentElement, d = 0; !said && up && d < 7; d += 1, up = up.parentElement) {
+                    if ([...up.querySelectorAll('input:not([type=hidden]),select,textarea')]
+                      .some(x => x !== node && x.getAttribute('aria-hidden') !== 'true')) break;
+                    const asked = clean([...up.children]
+                      .filter(x => !x.contains(node) && (x.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING))
+                      .map(x => clean(x.innerText || '')).filter(t => t && t !== clean(label)).join(' ')).replace(/\s*\*\s*$/, '');
+                    if (asked.length >= 8 && asked.length <= 1500) { ownLabel = asked.slice(0, 700); break; }
+                  }
                 }
                 // A BARE "MONTH" / "YEAR" BOX IS HALF OF A NAMED DATE. Eurobank
                 // draws "From" / "To" as plain text above MONTH + YEAR pairs;

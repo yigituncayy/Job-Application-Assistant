@@ -1072,6 +1072,12 @@ def _classify_intent(
             # read "adi" (Turkish "name") and became first name (Analog
             # Devices, 2026-11-12).
             found = ""
+        # "Please list any languages that you are fluent in": the box wants the
+        # record's list; a model added an A2 language as fluent (2026-12-26).
+        if not found and not options and re.search(
+                r"\b(?:list|name|state|tell us|indicate)\b[^?]{0,40}\blanguages\b|\b(?:which|what) languages\b[^?]{0,20}\b(?:speak|fluen\w*|know)\b", own) \
+                and not re.search(r"\b(?:programming|coding|script\w*|query|markup|software|development|code)\b", own):
+            return "LANGUAGE_FLUENCY"
         return found or "UNKNOWN"
 
     # Country follow-up fields must preserve the parent answer domain. A generic
@@ -1279,7 +1285,6 @@ def _classify_intent(
         "dil seviyesi", "taalniveau", "c1", "c2", "b2",
     )):
         return "LANGUAGE_FLUENCY"
-
     if _contains_any(text, ("how soon can you start",)) and _contains_any(text, ("in days", "days")):
         return "START_DELAY_DAYS"
     if _contains_any(text, ("hours per week", "weekly hours", "hours are you available", "availability per week"))             and not _contains_any(text, ("salary", "gross", "compensation", "wage", "gehalt", "remuneration")):

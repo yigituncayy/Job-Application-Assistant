@@ -4024,6 +4024,11 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
                 "Zorunlu hukuki beyan doğru olarak işaretlenemez "
                 f"({claim.topic}, {claim.country or 'ülke yok'}): {selected_field.label[:120]}"
             )
+    # THE TRUE ANSWER SAYS "DO NOT APPLY". "Are you a US citizen? No (PLEASE DO
+    # NOT APPLY)" kept Apply disabled and was read three times (2026-12-26).
+    if selected_field.kind in {"radio", "checkbox", "select", "combobox"} and re.search(
+            r"(?i)\b(?:please )?do not (?:apply|proceed|continue)\b", str(answer)):
+        raise LocationBlocked(f"İşveren bu cevabı verenin başvurmamasını istiyor: {str(answer)[:90]}")
     answer = _price_in_fixed_currency(engine, selected_field, fields, str(answer))
     return AnswerDecision(selected_field, answer, chosen_meta, chosen_from_ai)
 

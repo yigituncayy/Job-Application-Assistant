@@ -3661,7 +3661,8 @@ class LocalFallbackProcessor:
         # stale SIGINT handler into later jobs.
         hot_skip_previous = None
         job_id = str(row["linkedin_job_id"])
-        final_url = str(row["final_url"] or row["external_url"] or "")
+        from .board_lookup import posting_address
+        final_url = posting_address(str(row["external_url"] or "")) or str(row["final_url"] or row["external_url"] or "")
         # Bind before the early skip checks below, so a job that never starts
         # is still attributable in `tools/logs.py job <id>`.
         obs.set_current(job_id=job_id, ats=str(row["ats"] or "") or "unknown")

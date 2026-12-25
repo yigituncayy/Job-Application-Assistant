@@ -303,6 +303,7 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     "search for all opportunities", "view all jobs", "all opportunities",
     "browse jobs", "similar jobs", "job alerts", "view openings", "view all openings",
     "send me jobs", "email me jobs", "notify me", "create job alert",
+    "create an alert", "create a job alert",
     # Supportwave: "looks like an annual figure ... Convert to monthly / Keep as
     # entered". The engine already wrote the monthly figure; converting /12 wrecks it.
     "convert to monthly", "convert to annual", "convert to yearly",
@@ -414,6 +415,7 @@ NON_APPLICATION_WORDS: tuple[str, ...] = (
     # "Send Me Jobs" pressed as the application (2026-10-19).
     "send me jobs", "email me jobs", "e-mail me jobs", "send me similar jobs",
     "notify me", "get job alerts", "create job alert", "create alert", "set up alert",
+    "create an alert", "create a job alert",
     # Checking on an application already made. Amazon's header "Application
     # status" was pressed as the advert's Apply and the run ended on its
     # check_application_status page.

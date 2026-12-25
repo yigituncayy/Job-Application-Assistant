@@ -181,6 +181,16 @@ class FieldWriterMixin(FormEngineConstants):
             pattern = str(target.evaluate("n => n.getAttribute('pattern') || ''") or "") if target.count() else ""
         except Exception:  # noqa: BLE001
             pattern = ""
+        if not pattern and answer and not answer.isdigit() and re.match(r"\D{0,12}\d", answer):
+            # The box says it in words, and only once text is in it: the
+            # figure is kept for every later pass (Deel, 2026-12-26).
+            from ..ats.flow.hard_gate import digits_only_box
+
+            try:
+                if digits_only_box(target, str(getattr(self.job, "job_id", "") or ""), str(field.label)):
+                    pattern = "^[0-9]*$"
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_fit_to_pattern.words")
         if not pattern or not answer:
             return answer
         try:

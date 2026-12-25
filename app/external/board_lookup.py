@@ -202,6 +202,24 @@ def names_board_job(url: str) -> bool:
         r"//[^/]*(?:greenhouse\.io|ashbyhq\.com|smartrecruiters\.com|linkedin\.com|indeed\.com)/", str(url), re.I)
 
 
+def posting_address(url: str) -> str:
+    """The posting's own page when the link given drops it on the way, else "".
+
+    Cornerstone's old ``/ats/careersite/search.aspx/requisition/<n>?site=<s>``
+    redirects to the careers home without the number: an open job was looked
+    for in the site's search and left (2026-12-26).
+    """
+    from urllib.parse import parse_qs, urlsplit
+
+    parts = urlsplit(str(url or ""))
+    found = re.search(r"(?i)/ats/careersite/search\.aspx/requisition/(\d+)", parts.path)
+    query = {k.casefold(): v[0] for k, v in parse_qs(parts.query).items()}
+    if not found or not (parts.hostname or "").endswith(".csod.com") or not query.get("site", "").isdigit():
+        return ""
+    tenant = query.get("c") or parts.hostname.split(".")[0]
+    return f"https://{parts.hostname}/ux/ats/careersite/{query['site']}/home/requisition/{found.group(1)}?c={tenant}&source=LinkedIn"
+
+
 def direct_form(url: str, company: str, title: str, handles: Iterable[str] = ()) -> str:
     """The board's own form for an employer page that names the job by id.
 
