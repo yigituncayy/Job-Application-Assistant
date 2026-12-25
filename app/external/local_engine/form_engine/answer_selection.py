@@ -425,6 +425,13 @@ def _without_remote_only(field: DetectedField, answer: str) -> str:
     return alt
 
 
+_EMPLOYER_POLICY_RX = re.compile(r"(?i)^\W*i (?:hereby )?(?:understand|acknowledge|recogni[sz]e) (?:and (?:agree|accept|acknowledge) )?that\b")
+_STATUS_NOUN_RX = re.compile(
+    r"(?i)\b(?:citizen\w*|nationality|passport|visas?|sponsor\w*|immigration|green ?card|residen\w+|(?:work|residence) permit"
+    r"|(?:authori[sz]\w+|eligib\w+|right|entitled|permitted|allowed|legally)\s+(?:to\s+)?(?:legally\s+)?(?:work|live|be employed|employment)"
+    r"|work authori[sz]ation)\b")
+
+
 def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) -> str:
     """Name the untrue statement this answer would make, or "".
 
@@ -447,6 +454,11 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
     # above it mentioned citizenship; the box was refused three times and
     # the application stopped.
     if _is_read_acknowledgement(label):
+        return ""
+    # "I UNDERSTAND THAT <the employer's policies>" NAMES NO STATUS OF HIS.
+    # "My eligibility for specific terms ... of employment must be confirmed in
+    # writing" was read as a work permit and the last page refused (2026-12-26).
+    if _EMPLOYER_POLICY_RX.search(label) and not _STATUS_NOUN_RX.search(label):
         return ""
     # AN AGE BRACKET IS NOT A STATUS CLAIM, even led by "If you require a work
     # permit": ASML's "under 30 / above 30" (Dutch HSM threshold, 2026-11-28).
