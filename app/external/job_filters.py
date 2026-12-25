@@ -43,8 +43,10 @@ DEFAULT_REQUIRED_TITLE_WORDS: tuple[str, ...] = (
     r"workplace", r"workspace", r"support\w*", r"soporte", r"destek\w*", r"lähituki\w*",
     r"linux", r"unix", r"windows", r"server\w*", r"sysadmin", r"it[- ]admin\w*",
     r"administrat(?:or|ors|ör|eur|ore|ora|ador|orin)\w*", r"administrador\w*",
-    r"data ?-?cent(?:er|re)s?", r"datacenter", r"noc", r"technician", r"technicien", r"t[ée]cnico",
-    r"techniker\w*", r"teknisyen\w*", r"informati\w*", r"bilgi", r"computer", r"hosting",
+    r"data ?-?cent(?:er|re)s?", r"datacenter", r"noc",
+    # "Technician" alone is no field: electricians, aircraft, cooling and
+    # repair jobs were applied to on that one word (2026-12-26).
+    r"pc", r"remote hands", r"wireless", r"wi-?fi", r"informati\w*", r"bilgi", r"computer", r"hosting",
     r"vmware", r"virtuali\w*", r"citrix", r"storage", r"backup", r"platform",
     r"unified communications", r"ip", r"ipx", r"voice core", r"directory services?",
     r"cluster", r"hypercare", r"monitoring", r"command cent(?:er|re)", r"deployment",
@@ -93,12 +95,23 @@ def blocked_title_word(title: str, config: dict[str, Any] | None) -> str:
     required = section.get("required_title_words")
     needed = tuple(required or ()) if required is not None else (
         DEFAULT_REQUIRED_TITLE_WORDS if applicant.works_in_it() else ())
+    # THE TITLE ITSELF NAMES THE OTHER FIELD: "High Lift System Specialist",
+    # "Signaling Systems Engineer - ETCS", "DSP System Engineer". The advert
+    # check needs the page open; the card already says it.
+    if required is None and needed and _OTHER_FIELD_TITLE.search(text) and not _IT_TITLE.search(text):
+        return _OFF_PROFILE
     if needed and not re.search(
         r"(?<![\w])(?:" + "|".join(str(w) for w in needed if str(w).strip()) + r")(?![\w])", text, re.I
     ):
         return _OFF_PROFILE
     return ""
 
+
+
+_OTHER_FIELD_TITLE = re.compile(
+    r"\b(?:flight|avionics?|aircraft|aerospace|propulsion|hydraulic\w*|high[- ]lift|hypersustentateurs?|carburant|payload|"
+    r"spacecraft|satellites?|signal?ling|etcs|ertms|rolling stock|mbse|dsp|fpga|rf|power systems?|scada|plc|hvac|robotics?|"
+    r"mechanical|mechatronic\w*|electrical|electrician|elektroniker|industrial automation|uas|uav|radar|automotive|ups)\b", re.I)
 
 
 #: "SYSTEMS ENGINEER" IS ALSO AN AIRCRAFT'S, A TRAIN'S AND A WAFER MACHINE'S.
