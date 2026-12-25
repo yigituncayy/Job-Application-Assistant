@@ -153,6 +153,29 @@ class CredentialVault:
         }
         self._save(data)
 
+    def security_answer(self, url: str, question: str) -> str:
+        """This host's answer to a recovery question: random, made once, kept here.
+
+        A portal that insists on "What was your first pet?" (Dayforce sign-up)
+        gets a word nobody can guess instead of an invented fact.
+        """
+        host = _host(url)
+        name = " ".join(str(question or "").split()).casefold()
+        if not host or not name:
+            return ""
+        data = self._load()
+        shelf = data.get("__security_answers__")
+        shelf = shelf if isinstance(shelf, dict) else {}
+        own = shelf.setdefault(host, {})
+        try:
+            return _dpapi_unprotect(base64.b64decode(str(own[name]))).decode("utf-8")
+        except Exception:  # noqa: BLE001 - none yet, or another Windows user's
+            answer = "".join(secrets.choice(string.ascii_lowercase) for _ in range(12))
+        own[name] = base64.b64encode(_dpapi_protect(answer.encode("utf-8"))).decode("ascii")
+        data["__security_answers__"] = shelf
+        self._save(data)
+        return answer
+
     def get_default_password(self) -> str:
         record = self._load().get("__default_password__")
         if not isinstance(record, dict):

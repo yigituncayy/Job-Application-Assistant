@@ -2019,6 +2019,8 @@ class FileUploadMixin(FormEngineConstants):
                   if re.search(r"[a-z0-9*]", token.strip().casefold())]
         if not tokens:
             return True
+        # Dayforce writes accept="doc,docx,pdf,rtf", without the dots.
+        tokens = [f".{token}" if re.fullmatch(r"[a-z0-9]{2,5}", token) else token for token in tokens]
         # A bare "*" or "*.*" means any file (InnoTech key.work: accept="*"
         # was read as "not PDF" and the CV was never sent).
         if any(token in {"*", "*.*", "*/*", "application/*"} for token in tokens):

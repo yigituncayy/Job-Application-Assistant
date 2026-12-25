@@ -83,11 +83,15 @@ def _refuse_captcha_guarded_sign_in(adapter: Any) -> None:
     try:
         shape = page.evaluate(
             "() => ({pw: document.querySelectorAll('input[type=password]').length,"
-            " files: document.querySelectorAll('input[type=file]').length})"
+            " files: document.querySelectorAll('input[type=file]').length,"
+            # Dayforce's sign-up goes on after the e-mail: its "Security
+            # Questions" step carries the same badge and has no e-mail to leave.
+            " recovery: /security question|multi-?factor authentication method/i.test(document.body.innerText || '')"
+            "   && !document.querySelector('input[type=email],input[name*=email i],input[autocomplete=username]')})"
         )
     except Exception:  # noqa: BLE001
         return
-    if int(shape.get("pw") or 0) or int(shape.get("files") or 0):
+    if int(shape.get("pw") or 0) or int(shape.get("files") or 0) or shape.get("recovery"):
         return
     if not _captcha_widget_on_page(page):
         return
@@ -655,9 +659,44 @@ def success_modal_result(adapter: Any) -> Any:
     )
 
 
+#: "Short Message Service (SMS) Consent" over the form (Dayforce): the refusal
+#: is ticked and the dialog's own Save is marked.
+_SMS_CONSENT_JS = r"""() => {
+  const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const said = el => String(el.innerText || el.value || '').replace(/\s+/g, ' ').trim();
+  for (const box of [...document.querySelectorAll('[role="dialog"],dialog[open]')].filter(vis)) {
+    const no = [...box.querySelectorAll('label')].find(l => vis(l)
+      && /\b(?:do not|don't) (?:consent|agree|wish|want)\b.{0,40}\b(?:sms|text)\b/i.test(said(l)));
+    const go = [...box.querySelectorAll('button')].find(b => vis(b) && /^(save|ok|continue|confirm|submit)$/i.test(said(b)));
+    if (!no || !go) continue;
+    no.setAttribute('data-eaa-sms-no', '1'); go.setAttribute('data-eaa-sms-go', '1');
+    return said(no);
+  }
+  return '';
+}"""
+
+
+def _decline_sms_consent(page: Any) -> bool:
+    try:
+        said = str(page.evaluate(_SMS_CONSENT_JS) or "")
+        if not said:
+            return False
+        page.locator('[data-eaa-sms-no="1"]').first.click(timeout=3_000)
+        page.wait_for_timeout(200)
+        page.locator('[data-eaa-sms-go="1"]').first.click(timeout=3_000)
+        page.wait_for_timeout(700)
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "action.decline_sms_consent")
+        return False
+    print(f"      [ACTION] SMS onay penceresi: {said[:60]}")
+    return True
+
+
 def _close_notice_modal(adapter: Any) -> bool:
     """Close a dialog that only shows text; once per page."""
     page = adapter.page
+    if _decline_sms_consent(page):
+        return True
     # Never close the dialog that says the application went (see above).
     if success_modal_result(adapter) is not None:
         return False

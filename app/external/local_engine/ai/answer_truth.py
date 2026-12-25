@@ -148,6 +148,10 @@ def _skill_hits(question: str, profile_data: dict[str, Any]) -> list[tuple[str, 
 def _asked(label: str) -> str:
     """The sentence actually asked: the last one ending in '?', else the label."""
     text = re.sub(r"\s+", " ", str(label or "")).strip()
+    # "a valid U. S. driver's license?" is one sentence: cut after "S." the
+    # country was gone and the Turkish licence answered Yes (Morgan Corp).
+    text = re.sub(r"\b([A-Z])\. ?(?=[A-Z]\.)", r"\1.", text)
+    text = re.sub(r"\b((?:[A-Z]\.){2,})(?=\s+[a-z])", lambda m: m.group(1).replace(".", ""), text)
     parts = [p for p in re.split(r"(?<=[.?!])\s+", text) if p.strip()]
     asked = next((p for p in reversed(parts) if "?" in p), text)
     asked = re.sub(r"[*:]+\s*$", "", asked)
@@ -486,7 +490,10 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     # personnel ... services Dell provides to your employer?" and "Are Dell
     # personnel on site at your employer's facilities?" went Yes from a model
     # for an applicant who is not employed.
+    # "Will you require sponsorship by your employer?" is about the permit; a
+    # "No" here fought the legal reader's Yes on every pass (Booz Allen).
     if not _NEGATED.search(q) and re.search(r"\byour (?:current |present )?employer\b|\bcurrent employer\b", q) \
+            and not re.search(r"\b(?:sponsor\w*|visa|work permit|legally work)\b", q) \
             and not re.search(r"\b(?:previous|former|past|last|most recent|prior) employers?\b", q) \
             and personal.get("currently_employed") is False:
         return "no", "not currently employed"

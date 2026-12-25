@@ -119,7 +119,9 @@ def _polar_sentence_option(options, *, wanted: bool):
         if o != neutral and normalize_text(o)
         and not re.match(r"(?:select|choose|please select|seciniz|bitte)\b", normalize_text(o))
     ]
-    denying = [o for o in rows if _stated_polarity(o) is False]
+    # "I am a Veteran, but do not fall into any of the categories" affirms:
+    # what stands before "but" is the claim (Booz Allen, 2026-12-25).
+    denying = [o for o in rows if _stated_polarity(re.split(r"(?i),?\s+but\b", str(o))[0]) is False]
     affirming = [o for o in rows if o not in denying]
     picked = affirming if wanted else denying
     return picked[0] if len(picked) == 1 and (denying and affirming) else None
@@ -224,10 +226,46 @@ _DECLINED_CONSENT = re.compile(
 )
 
 
+def _never_in_government_row(question, options, facts, applicant):
+    """The "I have never been employed by a Government Entity" row.
+
+    Booz Allen lists six sentences about government service; the model found
+    no such fact and four applications stopped there (2026-12-24). The
+    recorded "government official: No" picks the only row that says never.
+    """
+    if not re.search(r"\bgovernment\b", normalize_text(question)):
+        return None
+    if _stated_polarity(str(_fact(facts, applicant, "government_official") or "")) is not False:
+        return None
+    rows = [o for o in options or [] if re.match(
+        r"i (?:have|was) never (?:been |worked |served )", normalize_text(o))
+        and "government" in normalize_text(o)]
+    return rows[0] if len(rows) == 1 else None
+
+
 def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
 ):
+    never_row = _never_in_government_row(question, options, facts, applicant)
+    if never_row:
+        return {
+            "status": "planned", "intent": intent, "action": "select_option",
+            "value": never_row, "confidence": 0.98, "grounding_keys": ["government_official"],
+            "short_reason": "never employed by a government (recorded)",
+        }
+    # A BOX THAT DECLINES WHAT IS ANSWERED BELOW IT STAYS EMPTY. ADP draws "I
+    # decline to identify my race and ethnicity" over both lists; the record
+    # answers them, and the ticked box fought the lists until the page looped
+    # (Arnold, 2026-12-25).
+    if (str(kind or "").casefold() == "checkbox" and not required and re.match(
+            r"i (?:decline|do not wish|prefer not|choose not)\b.{0,40}\b(?:identify|disclose|answer|provide|say)\b",
+            normalize_text(question)) and _explicit_sensitive_answer(question, facts, applicant, [])):
+        return {
+            "status": "planned", "intent": intent, "action": "skip_optional", "value": "",
+            "confidence": 0.98, "grounding_keys": [],
+            "short_reason": "the recorded answer is given instead of declining",
+        }
     if intent in {"SENSITIVE_MANUAL", "VOLUNTARY_DEMOGRAPHICS"}:
         # A LONE BOX UNDER AN EQUAL-OPPORTUNITY STATEMENT IS ITS ACKNOWLEDGEMENT,
         # not a gender question. IQVIA's Workday Voluntary Disclosures box

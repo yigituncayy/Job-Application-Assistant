@@ -914,6 +914,10 @@ def _profile_checklist(engine: FormEngine, field: DetectedField) -> tuple[str, s
     # their own owner (_language_list_answer) with levels.
     if re.search(r"\blanguage|\bsprache|\bidioma|\blangue|\btaal\b|\bdil\b", str(field.label or ""), re.I):
         return None
+    # Nor a list of offices: every site is wanted (policy_location). "Which
+    # locations are you applying for?" ticked "Remote" alone (Prior Labs).
+    if re.search(r"\b(?:locations?|offices?|cities)\b", str(field.label or ""), re.I):
+        return None
     import json as _json
 
     data = dict(getattr(engine, "profile_data", {}) or {})
@@ -1289,6 +1293,8 @@ def not_a_question(field: DetectedField) -> bool:
     """
     label = str(field.label or "")
     options = [str(o) for o in (field.options or [])]
+    if re.match(r"(?i)\W*security question\b", label):
+        return False
     return bool(
         re.search(_CARD_RX, label)
         or sum(1 for o in options if re.search(_CARD_RX, o)) >= 2
@@ -1330,6 +1336,27 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     chosen: tuple[DetectedField, str] | None = None
     chosen_from_ai = False
     chosen_meta: dict[str, Any] = {"source": "UNKNOWN", "intent": ""}
+
+    # RECOVERY QUESTIONS OF A NEW ACCOUNT. The n-th list takes a row no other
+    # list holds; the answer is a random word kept in the vault, never a story
+    # about the applicant (Dayforce, 2026-12-25).
+    security = re.match(r"(?i)\W*(answer to )?security question\b\D{0,5}(\d*)", str(field.label or ""))
+    if security and security.group(1):
+        nth = next((i for i, f in enumerate(fields) if f.key == field.key), 0)
+        row = str(getattr(fields[nth - 1], "value", "") or "") if nth else ""
+        from ..credential_vault import CredentialVault
+
+        vault = CredentialVault(engine.answer_engine.profile.config.path("credential_vault"))
+        secret = vault.security_answer(str(engine.page.url or ""), row or str(field.label))
+        if secret:
+            return AnswerDecision(field, secret, {"source": "PROFILE", "intent": "PROFILE_PASSWORD"}, False)
+    elif security and field.kind in {"select", "combobox"}:
+        taken = {normalize_text(str(f.value or "")) for f in fields if f.key != field.key}
+        rows = [str(o) for o in (field.options or engine._discover_live_options(field) or [])
+                if "?" in str(o) and normalize_text(str(o)) not in taken]
+        if rows:
+            row = rows[min(int(security.group(2) or 1), len(rows)) - 1]
+            return AnswerDecision(field, row, {"source": "PROFILE", "intent": "ACCOUNT_SECURITY"}, False)
 
     # A JOB CARD IS NOT A QUESTION. Microsoft's apply page listed other
     # openings ("Senior Sales Specialist ... Multiple Locations + 1 more Posted
@@ -1609,7 +1636,8 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # the policy typed "No" into it twice before the security hold noticed.
     # Left empty, the security gate owns it (captcha_policy).
     if field.kind in {"text", "number", "textarea"} and re.search(
-        r"\bcaptcha\b|security code|code from the image|kod z obrazka|g[uü]venlik kodu|sicherheitscode",
+        # "Are you an LLM?" (Prior Labs) is the same check in words: the person's.
+        r"^\W*are you (?:an? )?(?:llm|large language model|robot|bot|human|ai|ai agent)\s*\?|\bcaptcha\b|security code|code from the image|kod z obrazka|g[uü]venlik kodu|sicherheitscode",
         f"{field.label} {getattr(field, 'dom_id', '') or ''}", re.I,
     ):
         print(f"      [SECURITY] CAPTCHA kutusu cevaplanmaz: {field.label[:60]}")
@@ -1886,9 +1914,10 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         and len(list(field.options or [])) >= 10
     ):
         from ..country_names import is_home_country
+        from ..utils import is_home_demonym  # "Turkish" in EBA's nationality list
         if classify_intent(field.label, field.context_text, kind=field.kind,
                            options=list(field.options)) in _COUNTRY_FACT_INTENTS \
-                and not any(is_home_country(str(o)) for o in field.options) \
+                and not any(is_home_country(str(o)) or is_home_demonym(str(o)) for o in field.options) \
                 and not_applicable_option(list(field.options)) is None:
             _skip(ignored_optional, field, f"ülke listesinde {applicant.home().name} yok (opsiyonel)")
             engine._deferred_operations.add(engine._operation_key(field))
@@ -2717,6 +2746,9 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         prev = next((fields[i] for i in range(at - 1, max(-1, at - 6), -1)
                      if at > 0 and re.search(source_rx, str(fields[i].label or ""))), None)
         source = str(getattr(prev, "value", "") or "").strip() if prev is not None else ""
+        if source and prev is not None and re.search(r"(?i)job board|website", str(field.label or "")) \
+                and re.search(r"(?i)^\W*(?:job|online|internet)?\W*(?:job)? ?(?:boards?|sites?|websites?)\W*$", source):
+            source = "LinkedIn"  # "Which job board?" under "Job Board" got "Job Board job posting"
         if source and prev is not None:
             chosen = (field, f"{source} job posting" if not re.search(r"(?i)posting|advert|ad\b", source) else source)
             chosen_meta = {"source": "SOURCE_DETAIL", "intent": "SOURCE_DETAIL"}

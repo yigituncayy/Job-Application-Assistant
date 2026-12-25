@@ -1496,6 +1496,11 @@ class AnswerSelectionMixin(FormEngineConstants):
             return "full_name"
         if label in {"name", "your name"}:
             return "full_name"
+        # "Please enter your full residential address, including street address,
+        # city, state, and ZIP code" got the postcode alone (Morgan Corp, 2026-12-25).
+        if re.search(r"\b(?:full|complete|current|home|residential)\b[a-z ]{0,25}\baddress\b", label) \
+                and re.search(r"\bstreet\b", label) and re.search(r"\b(?:zip|post(?:al)?) ?code\b", label):
+            return "street_address"
         if re.search(r"(^|\b)(postal code|postcode|post code|zip code|zip)(\b|$)", label):
             return "postal_code"
         if re.search(r"(^|\b)(city|town|concelho|municipality|municipio|município|localidade)(\b|$)", label):

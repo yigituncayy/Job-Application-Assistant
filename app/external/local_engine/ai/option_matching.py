@@ -585,6 +585,7 @@ def neutral_demographic_option(options: list[str]) -> str | None:
         "I don't want to answer", "I do not want to answer",
         "I do not wish to self-identify", "I don't wish to self-identify",
         "I choose not to self-identify", "Choose not to self-identify",
+        "I do not wish to provide this information",
         "I decline to self-identify", "Decline to state",
         "Prefer not to disclose", "I prefer not to disclose",
         "I don't wish to disclose", "I do not wish to disclose",

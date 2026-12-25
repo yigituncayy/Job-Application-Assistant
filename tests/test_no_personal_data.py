@@ -35,7 +35,11 @@ def _identifying(data: dict) -> set[str]:
 def test_the_code_names_nobody() -> None:
     if not REAL.exists():
         pytest.skip("no real profile on this computer")
-    wanted = _identifying(json.loads(REAL.read_text(encoding="utf-8")))
+    mine = json.loads(REAL.read_text(encoding="utf-8"))
+    sample = json.loads(REAL.with_name("profile.example.json").read_text(encoding="utf-8"))
+    if all((mine.get("personal") or {}).get(k) == (sample.get("personal") or {}).get(k) for k in ("email", "last_name")):
+        pytest.skip("profile.json is still the invented example person")
+    wanted = _identifying(mine)
     files = [p for p in (ROOT / "app").rglob("*") if p.suffix in {".py", ".js", ".json"}
              and "__pycache__" not in p.parts and p.name not in {"profile.json", "career_knowledge.json"}]
     files += [*(ROOT / "tests").rglob("*.py"), *(ROOT / "tests" / "fixtures").glob("*.json"),

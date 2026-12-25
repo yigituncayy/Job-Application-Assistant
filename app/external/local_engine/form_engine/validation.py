@@ -146,6 +146,13 @@ class ValidationMixin(FormEngineConstants):
                             )
             has_error = bool(str(field.error or "").strip()) or not field.valid
             if not answered and (field.required or has_error):
+                # Left empty on purpose, and the page names no fault: ADP keeps
+                # aria-invalid="true" over an empty message ("Did someone refer
+                # you ... provide their name"), and the coverage audit already
+                # accepts it (2026-12-25).
+                if not field.required and not str(field.error or "").strip() \
+                        and op_key in getattr(self, "_resolved_blank_operations", set()):
+                    continue
                 if self._inactive_followup(field, fields):
                     continue
                 unresolved.append(field)
@@ -382,7 +389,7 @@ class ValidationMixin(FormEngineConstants):
                 return !owner || !!owner.closest?.('[data-eaa-application-root="1"]');
               };
               const req=/(missing entry for required field|this (?:info|field) is required|field is required|required field|please select|please choose|please enter|must be selected|must be accepted|cannot be blank|is mandatory|erforderlich|pflichtfeld|obligatoire|requerido|obbligatorio|verplicht|(?:pole|jest) wymagane|wymagane pole)/i;
-              const instruction=/^please enter (?:your )?(?:contact information|details about your (?:work|education)|work and education history)\b|^please (?:enter|complete|provide|fill in) .{0,80}\b(?:fields?|section|boxes) below\b/i;
+              const instruction=/^please enter (?:your )?(?:contact information|details about your (?:work|education)|work and education history)\b|^please (?:enter|complete|provide|fill in) .{0,80}\b(?:fields?|section|boxes) below\b|^please (?:select|choose) (?:at least|a minimum of) \d+ (?:and |, )?(?:up to|a maximum|at most|no more than)\b/i;
               const ownsRequiredControl=el=>{
                 const id=clean(el.id||'');
                 if(id){
@@ -459,6 +466,14 @@ class ValidationMixin(FormEngineConstants):
                 const text=clean(el.innerText||el.textContent||'');
                 if(!text || !req.test(text)) continue;
                 if(instruction.test(text)) continue;
+                // THE QUESTION'S OWN WORDS ARE NOT ITS ERROR. Pinpoint writes
+                // "Please enter a numeric amount" inside the <label>; the
+                // finished form was held as "3.Questions" (Morgan Corp).
+                {
+                  const inside=el.closest?.('label'); if(inside && holdsAnswer(inside.control)) continue;
+                  const lab=inside?null:el.querySelector?.('label'), said=lab?clean(lab.innerText||lab.textContent||''):'';
+                  if(said && !req.test(text.replace(said,' '))) continue;
+                }
                 // An empty list's placeholder is not its error: Dilawri's optional Province
                 // (react-select, "Please select" tied by aria-describedby) blocked Submit.
                 if(el.closest?.('[class*="placeholder" i],[id$="-placeholder"]')) continue;
@@ -686,7 +701,7 @@ class ValidationMixin(FormEngineConstants):
                       };
                       const placeholder=/^[-–—_: ]*(please )?(select|select one|choose one|choose|pick|enter manually|select an option|choose an option)[-–—_: ]*$/i;
                       const reqText=/(this field is required|longer than \d+ characters|maximum of \d+ characters|too long|exceeds? (?:the )?maximum|fields? to fix|field is required|required field|missing entry for required field|please select|required selection|must be selected|must be accepted|please choose|please enter|cannot be blank|is mandatory|pflichtfeld|erforderlich|obligatoire|requerido|obligatorio|verplicht|(?:pole|jest) wymagane|wymagane pole|obligatorisk)/i;
-                      const instructionRx=/^please enter (?:your )?(?:contact information|details about your (?:work|education)|work and education history)\b|^please (?:enter|complete|provide|fill in) .{0,80}\b(?:fields?|section|boxes) below\b/i;
+                      const instructionRx=/^please enter (?:your )?(?:contact information|details about your (?:work|education)|work and education history)\b|^please (?:enter|complete|provide|fill in) .{0,80}\b(?:fields?|section|boxes) below\b|^please (?:select|choose) (?:at least|a minimum of) \d+ (?:and |, )?(?:up to|a maximum|at most|no more than)\b/i;
                       const strongLegalRx=/(i\s+(?:have\s+)?(?:read|understand|agree|accept|consent)|i\s+confirm|i\s+acknowledge|agree\s+to\s+(?:the\s+)?(?:privacy|terms)|accept\s+(?:the\s+)?(?:privacy|terms)|consent\s+to\s+(?:the\s+)?processing|process(?:ing)?\s+of\s+my\s+personal\s+data|privacy policy|terms and conditions|terms of use|candidate privacy|recruitment privacy|ik\s+ga\s+akkoord|ik\s+heb.*(?:gelezen|begrepen)|akkoord\s+met.*privacy|privacy\s*beleid|algemene\s+voorwaarden|toestemming.*persoonsgegevens|verwerking.*persoonsgegevens)/i;
                       const marketingRx=/(newsletter|marketing|promotional|advertis|offers|job alerts|job notifications|email updates|receive emails|send me emails|email me|sms updates|text messages)/i;
                       const futureRx=/(talent pool|talent community|future positions|future job opportunities|other suitable positions|future roles|retain my cv|retain my resume)/i;
@@ -894,6 +909,9 @@ class ValidationMixin(FormEngineConstants):
                             // (Boston Scientific's location preferences, 2026-11-13).
                             group=named.filter(visible);
                             if(!group.length) group=named;
+                            // Pinpoint hides the ticked input itself and leaves the
+                            // unticked twin visible (Morgan Corp, 2026-12-25).
+                            if(named.some(r=>r.checked)) group=named;
                           }else{
                             const wrapper=el.closest?.(
                               'fieldset,[role="radiogroup"],[role="group"],'
@@ -1109,7 +1127,7 @@ class ValidationMixin(FormEngineConstants):
                           // ...nor a layout wrapper holding only that label
                           // (Eightfold grid row/col around "please select your
                           // first preference", Boston Scientific 2026-11-13).
-                          { const lab=el.querySelector?.('label'); if(lab && clean(lab.innerText||lab.textContent||'')===text) continue; }
+                          { const lab=el.querySelector?.('label'); const said=lab?clean(lab.innerText||lab.textContent||''):''; if(said && (said===text || !reqText.test(text.replace(said,' ')))) continue; }
                           // A SECTION'S INSTRUCTION IS NOT A FAULT. Oracle
                           // heads its address block with <legend> ... <p
                           // class="apply-flow-block__instructions">Please enter

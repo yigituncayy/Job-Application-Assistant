@@ -180,6 +180,10 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
         if re.fullmatch(r"(country|kraj|land|pais|pays|paese|ulke|maa|valsts|salis|orszag|krajina|zeme|tara|drzava)\s*(?:/|or|and)?\s*(?:region|state|territory)?", own.strip()):
             return "RESIDENCE_COUNTRY"
         return ""
+    # "State, Local & Non-U.S. Government Employment ..." is about a job held,
+    # not a home state (Booz Allen, four stopped applications, 2026-12-24).
+    if re.search(r"\b(?:government|employment|employee|law|laws)\b", own):
+        return ""
     if re.search(r"(^|\b)(state|province|region)(\b|$)", own) or own in {"bundesland", "kanton"}:
         return "PROFILE_STATE"
     # "Home Street" (Doxis) took the city: a street box is the street.

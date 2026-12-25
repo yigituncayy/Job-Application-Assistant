@@ -97,7 +97,11 @@ def resolve(
     # FIMBank: "The annual compensation for this role is between 40,000 -
     # 50,000 EUR. Is this aligned with your salary expectation?" is a Yes, not
     # an amount; 29,000 went into the box twice (2026-10-28).
-    if intent == "SALARY_EXPECTATION" and not options and re.search(
+    # "What is your desired salary?" under a paragraph that names the band asks
+    # for the amount (ADP: "Invalid salary value", 2026-12-25).
+    if intent == "SALARY_EXPECTATION" and not options and not re.match(
+        r"what (?:is|are|would be) your (?:\w+ ){0,3}(?:salary|pay|compensation)\b", normalize_text(question)
+    ) and re.search(
         # "The starting salary for this role is 45,000 EUR. Is this aligned
         # ...?" got "39,000 EUR gross per year" (FIMBank, 2026-12-19).
         r"\b(band|range|bracket|posted|advertised|published|between|(?:starting |base |offered )?(?:salary|compensation|pay)\b[^?]{0,40}\bis)\b",
@@ -287,7 +291,7 @@ def resolve(
         # "(FIGURE ONLY)" MEANS THE FIGURE. q.beyond's "Desired salary (fix)
         # p.a. EUR (figure only)" refused "23500 EUR gross per year" three
         # times and the job looped (2026-11-20).
-        if re.search(r"\b(?:figures?|numbers?|digits?|numeric|zahl\w*|ziffern?|chiffres?)\s+only\b|\bonly\s+(?:figures?|numbers?|digits?)\b"
+        if re.search(r"\bnumeric (?:amount|value|figure)\b|\b(?:figures?|numbers?|digits?|numeric|zahl\w*|ziffern?|chiffres?)\s+only\b|\bonly\s+(?:figures?|numbers?|digits?)\b"
                      r"|\bnur (?:zahlen|ziffern)\b|\bwithout (?:currency|text)\b", q):
             currency_requested = False
             formatted = str(amount)
