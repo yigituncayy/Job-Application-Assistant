@@ -3066,6 +3066,30 @@ class AccountFlowManager:
         ("google", r"accounts\.google\.com"),
     )
 
+    def _tick_terms_for(self, button: Any) -> bool:
+        """Tick the terms box that keeps this sign-in button greyed out.
+
+        Pitch N Hire draws "Continue with Google" disabled until "I accept all
+        the terms and conditions" is ticked; nothing ticked it and the sign-up
+        page was read four times (2026-12-26). Offers and newsletters stay off.
+        """
+        boxes = self.page.locator('input[type="checkbox"], [role="checkbox"]')
+        for index in range(min(boxes.count(), 8)):
+            box = boxes.nth(index)
+            said = str(box.evaluate(
+                "e => { const l = (e.labels && e.labels[0]) || e.closest('label') || e.parentElement;"
+                " return ((l && l.innerText) || '') + ' ' + (e.getAttribute('aria-label') || ''); }"
+            ) or "")
+            if not re.search(r"(?i)\b(?:terms|conditions|privacy|agb|datenschutz)\b", said) \
+                    or re.search(r"(?i)\b(?:newsletter|marketing|offers|promotion\w*)\b", said) or box.is_checked():
+                continue
+            box.check(timeout=3_000)
+            self.page.wait_for_timeout(500)
+            print(f"      -> koşullar işaretlendi: {said.strip()[:60]}")
+            if not button.is_disabled(timeout=1_000):
+                return True
+        return False
+
     def _sso_sign_in(self) -> bool:
         """Sign in with the browser's LinkedIn/Google session; True once back."""
         tried = getattr(self, "_sso_tried_hosts", None)
@@ -3097,6 +3121,8 @@ class AccountFlowManager:
             context = self.page.context
             before = set(context.pages)
             try:
+                if button.is_disabled(timeout=1_000):
+                    self._tick_terms_for(button)
                 button.click(timeout=5_000)
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "account.sso_click")
@@ -3133,6 +3159,7 @@ class AccountFlowManager:
                         print(f"      -> {name} ile giriş tamam")
                         obs.event("account.sso_done", provider=name, host=portal[:80])
                         self.registry.record(self.page.url, email, "created")
+                        self._leave_candidate_panel()
                         return True
             if aborted:
                 self.page.wait_for_timeout(1_500)
@@ -3954,7 +3981,11 @@ class AccountFlowManager:
         """Signed in onto the portal's own menu: reopen the posting."""
         posting = str(getattr(self, "job_url", "") or "")
         now = str(self.page.url or "")
-        if not posting or not re.search(r"(?i)candidateuser|opmode=candidate|dashboard|myaccount|my-account|candidatehome", now):
+        # The site's bare front page is no application either: Pitch N Hire
+        # signs in with Google onto "/" and the job was lost (2026-12-26).
+        front = urlsplit(now).path.strip("/") == "" and urlsplit(posting).path.strip("/") != "" and not urlsplit(now).fragment
+        if not posting or not (front or re.search(
+                r"(?i)candidateuser|opmode=candidate|dashboard|myaccount|my-account|candidatehome", now)):
             return
         if urlsplit(posting).hostname != urlsplit(now).hostname:
             return

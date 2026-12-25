@@ -42,6 +42,28 @@ def applies(run: Any) -> bool:
     return True
 
 
+#: A SUPPORT CHAT HOLDS ONE MESSAGE BOX, ONE PAPERCLIP AND "SEND": read as an
+#: application, the CV went to a job board's help desk (2026-12-26). A floating
+#: panel with a message box and nothing that asks who he is, is a chat.
+_HIDE_CHAT_PANEL = r"""() => {
+  let hid = 0;
+  const says = /^\s*(?:type|write|enter|send)\s+(?:your|a|us a|us your)?\s*(?:message|question|reply)|^\s*(?:ask|chat with)\b.{0,30}$/i;
+  for (const box of document.querySelectorAll('textarea,input[type=text],input:not([type]),[contenteditable=true]')) {
+    const said = [box.getAttribute('placeholder'), box.getAttribute('aria-label')].filter(Boolean);
+    if (!said.some(s => says.test(s))) continue;
+    let n = box;
+    while (n && n !== document.body && getComputedStyle(n).position !== 'fixed') n = n.parentElement;
+    if (!n || n === document.body) continue;
+    const asked = [...n.querySelectorAll('input,textarea,select')].filter(e => e !== box
+      && !['hidden', 'file', 'submit', 'button'].includes(e.type) && e.getBoundingClientRect().width > 2);
+    if (asked.length) continue;
+    n.style.setProperty('display', 'none', 'important');
+    hid += 1;
+  }
+  return hid;
+}"""
+
+
 def _close_chat_widget(adapter: Any) -> None:
     """A recruiter chat is not the application. bp's Paradox "eva" opens over the
     Review step and read as the page's modal: "Submit application" behind it was
@@ -61,6 +83,8 @@ def _close_chat_widget(adapter: Any) -> None:
             }""")
             if hidden:
                 print("      [ACTION] sohbet penceresi kaldırıldı")
+        if adapter.page.evaluate(_HIDE_CHAT_PANEL):
+            print("      [ACTION] destek sohbeti kaldırıldı")
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "action.close_chat_widget")
 
