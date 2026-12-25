@@ -1911,8 +1911,15 @@ class FieldExtractionMixin(FormEngineConstants):
                     # "Statement" is not a state: IMC's required "Privacy
                     # Statement" (I Agree) was renamed Province / State and
                     # typed "Istanbul" until the job stopped (2026-11-10).
+                    #
+                    # Nor is "United States": Workday puts the chosen row in
+                    # the list's name, "Ethnicity White (Not Hispanic or
+                    # Latino) (United States of America)". Ethnicity became
+                    # Province / State and the run stopped on it (Amentum,
+                    # Marmon, Salesforce, 2026-12-24).
                     if value == "Province / State" and not re.search(
-                            r" (?:province\w*|states?|regions?|bundesland|provincia|estado) ", padded):
+                            r" (?:province\w*|states?|regions?|bundesland|provincia|estado) ",
+                            padded.replace(" united states ", " ")):
                         continue
                     # "Other nationality" is a second one, and "If the present
                     # nationality is different ..., provide an explanation" is a

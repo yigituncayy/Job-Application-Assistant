@@ -18,6 +18,36 @@ from .runtime_payload import completion_budget
 from .form_context import compact_applicant_context, compact_job_context
 from .... import obs
 
+_PAGE_TYPES = (
+    "landing", "application_form", "multistep_form", "account_login", "google_oauth",
+    "validation_error", "submitted", "security_manual", "unknown",
+)
+_NEXT_ACTIONS = (
+    "run_form", "click_apply", "click_continue", "handle_account", "fix_validation",
+    "submitted", "wait", "recover", "manual_security",
+)
+
+
+def one_page_state(page_type: Any, next_action: Any) -> tuple[str, str]:
+    """The one page type and the one action a model meant.
+
+    Models without a strict schema copied the prompt's pairs whole:
+    page_type "application_form/multistep_form/validation_error". No rule knew
+    that name, the page was not treated as a form, no field was filled and
+    Next was pressed three times over empty required questions (NVIDIA,
+    Aristocrat, Kinwell; 118 readings over 80 jobs in two days, 2026-12-25).
+    """
+    said_type = re.findall(r"[a-z_]+", str(page_type or "").casefold())
+    said_action = re.findall(r"[a-z_]+", str(next_action or "").casefold())
+    kind = next((word for word in said_type if word in _PAGE_TYPES), "unknown")
+    action = next((word for word in said_action if word in _NEXT_ACTIONS), "")
+    if not action or (action == "recover" and len(said_type) > 1):
+        # "landing/click_apply" put both answers into the first box.
+        action = next((word for word in said_type if word in _NEXT_ACTIONS), "") or action or "recover"
+    return kind, action
+
+
+
 
 class FormAuditMixin:
     @staticmethod
@@ -648,16 +678,8 @@ class FormAuditMixin:
                 "additionalProperties": False,
                 "required": ["page_type", "next_action", "target_text", "confidence", "short_reason"],
                 "properties": {
-                    "page_type": {"type": "string", "enum": [
-                        "landing", "application_form", "multistep_form",
-                        "account_login", "google_oauth", "validation_error",
-                        "submitted", "security_manual", "unknown"
-                    ]},
-                    "next_action": {"type": "string", "enum": [
-                        "run_form", "click_apply", "click_continue",
-                        "handle_account", "fix_validation", "submitted",
-                        "wait", "recover", "manual_security"
-                    ]},
+                    "page_type": {"type": "string", "enum": list(_PAGE_TYPES)},
+                    "next_action": {"type": "string", "enum": list(_NEXT_ACTIONS)},
                     "target_text": {"type": "string"},
                     "confidence": {"type": "number"},
                     "short_reason": {"type": "string"},
@@ -666,12 +688,14 @@ class FormAuditMixin:
         }
         system = (
             "You supervise a browser-based job application. Classify the CURRENT page state from the compact DOM observation. "
-            "If visible application fields already exist, page_type must be application_form/multistep_form/validation_error and next_action should be run_form/fix_validation; do NOT tell the engine to search for Apply again. "
-            "Use landing/click_apply only when the application form has not been revealed yet. "
+            "If visible application fields already exist, page_type must be one of application_form, multistep_form or validation_error, and next_action one of run_form or fix_validation; do NOT tell the engine to search for Apply again. "
+            "Use page_type landing with next_action click_apply only when the application form has not been revealed yet. "
             "When dialogs starts with [modal], that open dialog IS the current page: everything behind it is inert, so classify the dialog and never target an action behind it. "
-            "If Google OAuth/account chooser is visible choose google_oauth/handle_account. "
-            "If a success/thank-you/submitted confirmation is visible choose submitted/submitted. "
-            "If CAPTCHA, 2FA, verification or security challenge is visible choose security_manual/manual_security. "
+            "If Google OAuth/account chooser is visible choose page_type google_oauth with next_action handle_account. "
+            "If a success/thank-you/submitted confirmation is visible choose page_type submitted with next_action submitted. "
+            "If CAPTCHA, 2FA, verification or security challenge is visible choose page_type security_manual with next_action manual_security. "
+            "Each of the two is exactly ONE of these names, never several joined together. "
+            f"page_type: {', '.join(_PAGE_TYPES)}. next_action: {', '.join(_NEXT_ACTIONS)}. "
             "target_text is optional and, when present, must copy a visible button/link text from actions. "
             "Do not answer application questions here and do not output selectors. Return only JSON."
         )
@@ -713,9 +737,8 @@ class FormAuditMixin:
                 if not isinstance(data, dict):
                     raise ValueError("supervisor response is not object")
                 budget.spend()
-                page_type = str(data.get("page_type") or "unknown")
                 stated = read_confidence(data)
-                next_action = str(data.get("next_action") or "recover")
+                page_type, next_action = one_page_state(data.get("page_type"), data.get("next_action"))
                 # "recover" on a sign-in page names no action; the page does.
                 if page_type in {"account_login", "google_oauth"} and next_action == "recover":
                     next_action = "handle_account"

@@ -2659,6 +2659,39 @@ class LocalFallbackProcessor:
                 return True
         return False
 
+    _TITLE_NOISE = frozenset("and or of the for in at to a an with m f d w x h iii ii i iv senior junior sr jr".split())
+
+    @classmethod
+    def _tab_words(cls, text: str) -> set[str]:
+        """The words of a posting title or company that identify it."""
+        return {w for w in re.findall(r"[^\W_]+", str(text or "").casefold()) if w not in cls._TITLE_NOISE}
+
+    @staticmethod
+    def _tab_text(page) -> str:
+        """Address, tab title and the top of an open page, for recognising its job."""
+        parts = [str(page.url or "")]
+        try:
+            parts.append(str(page.title() or ""))
+            parts.append(page.locator("body").inner_text(timeout=2_000)[:4_000])
+        except Exception as _obs_exc:  # noqa: BLE001 - the address alone may do
+            obs.swallowed(_obs_exc, "tab_text")
+        return "\n".join(parts)
+
+    @classmethod
+    def _tab_names_job(cls, text: str, company: str, title: str) -> bool:
+        """Does an open tab show this company's posting under any address?
+
+        THE PERSON MOVES THE TAB. Amentum was left on amentumcareers.com and
+        stood on pae.wd1.myworkdayjobs.com/Amentum_Careers/.../Systems-Engineer
+        when R was pressed; Liebherr left /careers for /portalcareer. R found
+        no tab though the applications were open (2026-12-25). The company's
+        first word and EVERY word of the title must be on the page.
+        """
+        said = cls._tab_words(text)
+        wanted = cls._tab_words(title)
+        firm = [w for w in re.findall(r"[^\W_]+", str(company or "").casefold()) if len(w) >= 3]
+        return bool(wanted and firm and wanted <= said and firm[0] in said)
+
     def _open_tab_on(self, url: str, job_id: str):
         """An open tab showing the page a CAPTCHA job was left on, if any."""
         if not url:
@@ -2728,6 +2761,37 @@ class LocalFallbackProcessor:
                         break
                 except Exception as _obs_exc:  # noqa: BLE001
                     obs.swallowed(_obs_exc, "adopt_waiting_captcha_tabs.page")
+        # Tabs no address explains: read which job they show.
+        texts: dict[int, str] = {}
+        for candidate in pages:
+            address = str(candidate.url or "")
+            if id(candidate) in taken or not address.startswith("http") or re.search(
+                    r"//[^/]*(?:linkedin|indeed|google)\.", address):
+                continue
+            texts[id(candidate)] = self._tab_text(candidate)
+        for candidate in pages:
+            text = texts.get(id(candidate))
+            if not text:
+                continue
+            matches = []
+            for job_id, note, *_rest in rows:
+                job_id = str(job_id)
+                if job_id in known or not self._owns_job(job_id):
+                    continue
+                job = self.tracking_db.get_job(job_id)
+                if job is not None and self._tab_names_job(text, job["company"], job["title"]):
+                    matches.append((len(self._tab_words(job["title"])), job_id, str(note or "")))
+            matches.sort(reverse=True)
+            # "Systems Engineer" is inside "Network and Systems Engineer": the
+            # longest title wins, and a tie is nobody's.
+            if not matches or (len(matches) > 1 and matches[0][0] == matches[1][0]):
+                continue
+            _size, job_id, note = matches[0]
+            taken.add(id(candidate))
+            known.add(job_id)
+            guard.captcha_tabs.append({"job_id": job_id, "url": str(candidate.url or ""), "page": candidate,
+                                       "open": True, "account": ACCOUNT_CAPTCHA_NOTE in note})
+            obs.event("unattended.captcha_tab_adopted", job_id=job_id, by="title")
 
     def _resume_account_captchas(self) -> None:
         """Run again the jobs whose registration CAPTCHA the person has passed.

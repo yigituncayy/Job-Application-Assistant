@@ -1719,6 +1719,30 @@
                 return current || nodes[0].parentElement;
               };
 
+              const textAboveOptions = (controls, common, optionLabels) => {
+                let block = common;
+                for (let depth = 0; block?.parentElement && depth < 14; depth++) {
+                  const parent = block.parentElement;
+                  if (parent.matches('form,body,main,[role="dialog"]')) break;
+                  const foreign = [...parent.querySelectorAll('input:not([type="hidden"]),textarea,select,[role="combobox"],[role="radio"],[role="checkbox"]')]
+                    .some(node => !(controls || []).some(control => control === node || control.contains(node) || node.contains(control)));
+                  if (foreign) break;
+                  block = parent;
+                }
+                if (!block || block === common) return '';
+                const lines = String(block.innerText || '').split(/\n+/).map(clean).filter(Boolean);
+                const first = lines.findIndex(line => optionLabels.has(line)
+                  || line === [...optionLabels].join(' '));
+                if (first <= 0) return '';
+                // "2", "*", "." and the question may each be a line of their own.
+                const head = lines.slice(0, first);
+                const starred = head.some(line => /^(?:\d{1,3}\s*)?[.)]?\s*\*|\*\s*[.)]?$/.test(line));
+                const said = head.map(line => line.replace(/^\d{1,3}\s*(?:\*\s*)?[.)]\s*|^[\s*.)]+|[\s*]+$/g, ''))
+                  .filter(line => usableLabelText(line, true));
+                const text = (said.filter(line => /\?/.test(line)).pop() || said[said.length - 1] || '').replace(/\?{2,}/, '?').slice(0, 1200);
+                return text.length >= 4 ? (starred ? `${text} *` : text) : '';
+              };
+
               const groupQuestionLabelFor = (controls, fallbackContainer) => {
                 const common = commonAncestorFor(controls) || fallbackContainer;
                 const optionLabels = new Set(
@@ -1825,6 +1849,15 @@
                   if (lines.length) return lines[lines.length - 1];
                 }
 
+                // THE QUESTION ABOVE, HOWEVER DEEP THE OPTIONS SIT. Paycom nests
+                // its radios more wrappers down than the climb above goes, so
+                // "2 * . Are you eligible to work in the United States?" was
+                // read as "Yes No", no policy answered it, and Yes was sent
+                // (SCCI, 2026-12-24). The largest block owning only this group
+                // holds the question before its first option.
+                const above = textAboveOptions(controls, common, optionLabels);
+                if (above) return above;
+
                 try {
                   const first = controls?.[0];
                   if (first) {
@@ -1843,7 +1876,8 @@
                 } catch (_) {}
 
                 const last = usableLabelText(groupLabelFor(fallbackContainer)) || '';
-                return optionLabels.has(last) ? '' : last;
+                const lastIsOptions = last === [...optionLabels].join(' ');
+                return optionLabels.has(last) || lastIsOptions ? '' : last;
               };
 
               // CONTEXT IS THE FIELD'S OWN SURROUNDINGS, NOT THE WHOLE FORM.
