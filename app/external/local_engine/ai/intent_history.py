@@ -75,6 +75,11 @@ def asks_former_employee(text: str) -> bool:
     group = re.search(r"\b(?:worked|work|been employed)\b.{0,60}\bor (?:an?|any|its|one of its) (?:affiliat\w*|subsidiar\w*|group compan\w*)", text)
     # "Are you a current or former City of Philadelphia employee?"
     group = group or re.search(r"\b(?:current(?:ly)?|present) (?:or|and|/) (?:former|past|previous)\b.{0,60}\bemployee\b", text)
+    # "Have you ever worked with Bosch groups earlier?" went Yes as a tool twice.
+    # A user/work/focus group is no employer.
+    group = group or re.search(
+        r"\b(?:ever|previously|already|before) (?:worked|work|been) (?:with|for|at|in) (?:the )?(?!(?:an?|any|other|large|small|user|working|focus|security|different|active|resource)\b)"
+        r"[\w&.-]+(?: [\w&.-]+)? (?:groups?|companies|corporation)\b(?! (?:polic\w*|polis\w*|chats?|management))", text)
     if not group and not _contains_any(text, _FORMER_EMPLOYEE_MARKERS):
         return False
     names_employer = group or re.search(

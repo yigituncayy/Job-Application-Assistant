@@ -233,6 +233,15 @@ def _claimed_experience(q: str, prefs: dict) -> tuple[str, str] | None:
         return None
     # WHO HE IS IS NOT A SKILL: "Are you someone with trans experience?" (UBC)
     # went Yes three times as a technical claim (2026-12-18).
+    from .intent_history import asks_former_employee
+    if re.search(r"\bworked with\b", q) and asks_former_employee(q):
+        return None
+    # "Have you ever worked with Acme before?": one bare name nobody lists as a tool
+    # may be the employer; the model decides from the record.
+    bare = re.search(r"\bever worked with ([\w&.-]+) (?:before|earlier|previously|in the past)\b", q)
+    if bare and not _skill_hits(f" {bare.group(1)} ", {"skills_years": {k: 1 for k in _SKILL_ALIASES}}) \
+            and bare.group(1) not in _knowledge_terms():
+        return None
     if re.search(r"\btrans(?:gender|sexual)?\b|\blived experience\b|\bidentif(?:y|ies) as\b|\bmember of (?:a|an|the)\b", q):
         return None
     # A YEAR THRESHOLD IS A RECORD. Microsoft's "Do you have 4+ years working

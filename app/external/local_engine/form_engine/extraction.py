@@ -432,12 +432,19 @@ class FieldExtractionMixin(FormEngineConstants):
                       node=node.parentElement
                         || ((root && root.nodeType===11) ? root.host : null);
                       if(!node) break;
-                      const text=clean(window.__EAA.deepTextOf(node,260));
-                      if(text.length>=3 && text.length<=200 && /[^\W\d_]/u.test(text)){
-                        nearText=text;
-                        break;
+                      const text=clean(window.__EAA.deepTextOf(node,1000));
+                      if(text.length<3 || !/[^\W\d_]/u.test(text)) continue;
+                      // A LONG QUESTION IS STILL THE QUESTION while its block
+                      // holds this one control: a 361-character salary question
+                      // was read as "text question_<uuid>" and sent empty.
+                      if(text.length>200){
+                        let controls=9;
+                        try{ controls=window.__EAA.deepQueryWithin(node,
+                          'input:not([type=hidden]),textarea,select,[role=combobox]').length; }catch(_){}
+                        if(text.length>900 || controls!==1) break;
                       }
-                      if(text.length>200) break;
+                      nearText=text.replace(/\s*\b\d+\s*\/\s*\d+$/,'');
+                      break;
                     }
                   }
                   // THE HEADING ABOVE IS PART OF THE QUESTION. A form built of
@@ -507,7 +514,7 @@ class FieldExtractionMixin(FormEngineConstants):
                     own:ownText.slice(0,500),
                     declared:declared.slice(0,300),
                     label:labelText.slice(0,500),
-                    nearText:nearText.slice(0,300),
+                    nearText:nearText.slice(0,500),
                     context:context.slice(0,500),
                     section:section.slice(0,700),
                     sectionControls,
