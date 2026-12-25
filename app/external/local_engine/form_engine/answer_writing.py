@@ -161,6 +161,14 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                         f"(istenen: {str(answer)[:80]})",
                         code="choice_left_on_wrong_row", recoverable=False,
                     )
+                # Dayforce opens its SMS consent window seconds after the form:
+                # every write behind it failed for a minute (Viant).
+                try:
+                    from ..ats.flow.action import _decline_sms_consent
+
+                    _decline_sms_consent(engine.page)
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "answer_writing.sms_consent")
                 if error_text and not answer_rejected:
                     print(
                         f"      [FORM-AGENT-REPAIR] {field.label[:80]}: yazım tutmadı, "

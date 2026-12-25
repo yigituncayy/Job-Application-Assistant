@@ -1546,9 +1546,23 @@ class FieldExtractionMixin(FormEngineConstants):
             # Avature's hidden template row ("42346-7-sample"): Siemens'
             # "Is current study?" blocked Next in three jobs (2026-10-31).
             and not re.search(r"[-_]sample$", str(field.dom_id or ""))
+            # A LIST OF SECTIONS WITH THEIR COUNTS IS A MENU. Eightfold's
+            # "Profile Information" reads "About 0 item(s) / Skills 146 item(s)
+            # / Experience 3 item(s)"; answered as a question it opened "Review
+            # your information" over the form, which then looked empty
+            # (SLB, Infineon, 2026-12-25).
+            and not (len(field.options or []) >= 2 and all(
+                re.search(r"\b\d+\s+items?(?:\(s\))?\s*$", str(option), re.I) for option in field.options))
         ]
         result = self._drop_job_alert_card(result)
         result.sort(key=lambda field: float(field.top or 0.0))
+        result = self._dial_before_number(result)
+        # "Security Question #1 / Answer" three times (Dayforce sign-up): each
+        # answer is named after its question, and is a secret like a password.
+        for asked, box in zip(result, result[1:]):
+            if box.kind == "text" and re.fullmatch(r"(?i)\W*(?:your )?answer\W*", str(box.label or "")) \
+                    and re.match(r"(?i)\W*security question\b", str(asked.label or "")):
+                box.label, box.kind = f"Answer to {str(asked.label).strip(' *')}", "password"
         with obs.timed("dom.extract_fields.repair", warn_ms=250):
             result = self._repair_name_pair_semantics(result)
             result = self._repair_option_semantics(result)
@@ -1562,6 +1576,26 @@ class FieldExtractionMixin(FormEngineConstants):
             # compared against.
             self._extract_cache = (self._dom_signature(), final)
         return [self._copy_field(item) for item in final]
+
+    @staticmethod
+    def _dial_before_number(fields: list[DetectedField]) -> list[DetectedField]:
+        """The country code is answered before the number beside it.
+
+        Dayforce draws the code a pixel lower than its number box: the number
+        was typed first, "Mobile Phone number is invalid" stopped the job, and
+        the empty code box was never reached (Viant, 2026-12-25).
+        """
+        first = next((i for i, f in enumerate(fields) if f.kind == "tel"), None)
+        if first is None:
+            return fields
+        top = float(fields[first].top or 0.0)
+        dials = [f for f in fields[first + 1:] if f.kind in {"select", "combobox"}
+                 and re.search(r"(?i)\bdial(?:l?ing)?\b.{0,12}\b(?:code|country)\b|\bcountry (?:phone )?code\b", str(f.label or ""))
+                 and abs(float(f.top or 0.0) - top) <= 60]
+        if not dials:
+            return fields
+        moved = {id(f) for f in dials}
+        return [*fields[:first], *dials, *(f for f in fields[first:] if id(f) not in moved)]
 
     def _drop_job_alert_card(self, fields: list[DetectedField]) -> list[DetectedField]:
         """A job-alert card beside the application is not the application.
@@ -1900,6 +1934,11 @@ class FieldExtractionMixin(FormEngineConstants):
                     else (f" {normalize_text(marker)}" in padded)
                     for marker in markers
                 ):
+                    # One box for the whole address names its parts: "...including
+                    # street address, city, state, and ZIP code" (Morgan Corp).
+                    if value in {"Postal Code", "Province / State", "City", "Address"} and re.search(
+                            r"\bstreet\b", padded) and re.search(r"\b(?:zip|postal|post) ?code\b", padded) and re.search(r"\bcity\b", padded):
+                        continue
                     if value == "Country" and any(x in base for x in ("phone", "dial", "calling", "prefix")):
                         continue
                     # "Please state your gender:" uses the verb. Ericsson's

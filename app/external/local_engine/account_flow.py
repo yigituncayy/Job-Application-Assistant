@@ -105,6 +105,9 @@ class AccountFlowManager:
 
     GUEST_PATTERNS = (
         r"apply as guest", r"continue as guest", r"continue without (?:an )?account",
+        # Dayforce's button; read as "create account" its guest form was held
+        # as a CAPTCHA-guarded e-mail step (Viant, 2026-12-25).
+        r"apply without (?:an )?account",
         r"apply manually", r"guest application",
         # PageUp: "Upload resume / Apply with SEEK / Continue with application"
         # -- the last one is the plain form, no account (ASC).

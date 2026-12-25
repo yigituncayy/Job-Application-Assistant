@@ -3441,6 +3441,19 @@
                     && /\b(date|calendar|datum|fecha|data|date|tarih|kalender|calendrier|calendario|päivä|dato)\b/i.test(
                       `${btn.getAttribute('aria-label') || ''} ${btn.getAttribute('title') || ''} ${btn.closest('[data-fabric-component]')?.getAttribute('data-fabric-component') || ''}`
                     )) continue;
+                // Paylocity's calendar button has no name of its own; its flyout is
+                // called "info.dateAvailableToStart-flyout" and the MM/DD/YYYY box
+                // sits beside it (Goodwill, 2026-12-25).
+                if (/^dialog$/i.test(btn.getAttribute('aria-haspopup') || '')) {
+                  let dateBox = null;
+                  for (let box = btn.parentElement, d = 0; box && d < 4 && !dateBox; d += 1, box = box.parentElement) {
+                    const typed = [...box.querySelectorAll('input:not([type="hidden"])')].filter(visible);
+                    if (typed.length > 1) break;
+                    if (typed.length === 1) dateBox = typed[0];
+                  }
+                  if (dateBox && (dateBox.type === 'date'
+                      || /^\W*(?:(?:dd|mm|yyyy|yy|tt|jj|jjjj|aaaa|gg)\W+){2}(?:dd|mm|yyyy|yy|tt|jj|jjjj|aaaa|gg)\W*$/i.test(dateBox.getAttribute('placeholder') || ''))) continue;
+                }
                 // A LINK THAT OPENS A POLICY IS NOT A LIST. SuccessFactors'
                 // "Read the Privacy Notice" (a, aria-haspopup=dialog) was read as a
                 // select with no rows and ended a finished form (Getinge,
