@@ -827,6 +827,41 @@ def _pass_consent_window(run: Any) -> bool:
     return False
 
 
+def _application_mailbox(said: str) -> str:
+    """The address applications go to, not the privacy notice's contact."""
+    found = []
+    for hit in re.finditer(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", said):
+        # Shadow text has no spaces between blocks: "jobs@firm.huPurpose",
+        # "teamrecruiting@firm.com" (the label before it).
+        address = re.sub(r"(?<=[a-z])[A-Z]\w*$", "", hit.group(0))
+        address = re.sub(r"^team(?=recruiting@)", "", address)
+        name = address.split("@")[0].casefold()
+        rank = 0 if re.search(r"recruit|apply|application|bewerb", name) else 1 if re.search(r"career|karriere|jobs?|talent|\bhr\b", name) else 2
+        found.append((rank, len(found), address))
+    return min(found)[2] if found else "site dialog"
+
+
+def _stop_if_email_only(adapter: Any, notice: str) -> None:
+    """Leave the job when the site takes applications by e-mail only.
+
+    adesso (web component): APPLY NOW opens "By Applying via Email you agree
+    ..." -- no form exists; four jobs looped on the button.
+    """
+    try:
+        said = str(adapter.page.evaluate(r"""() => {
+          const out = [document.body.innerText || ''];
+          const walk = root => { for (const e of root.querySelectorAll('*')) {
+            if (e.shadowRoot) { out.push(e.shadowRoot.textContent || ''); walk(e.shadowRoot); } } };
+          walk(document);
+          return out.join(' ').slice(0, 200000);
+        }""") or "")
+    except Exception:  # noqa: BLE001
+        return
+    if re.search(notice, said):
+        from ...exceptions import SkipCurrentJob
+        raise SkipCurrentJob(f"Email application only: {_application_mailbox(said)}")
+
+
 def require_entry(run: Any) -> PhaseResult:
     """Move to the application, or stop and say what the page offered instead."""
     adapter = run.adapter
@@ -843,6 +878,10 @@ def require_entry(run: Any) -> PhaseResult:
             "form.entry_transition",
             step=run.step, label=label, url=str(adapter.page.url),
         )
+        # One press already opened no form; the site's own notice says why. Three
+        # more presses took 100 s to reach the same answer (2026-12-26).
+        if getattr(run, "starter_clicked", False) or run.step > 1:
+            _stop_if_email_only(adapter, r"(?i)\bby applying via e-?mail\b")
         if repeated_click(adapter, label):
             # "Drop us a message at apply@companion.energy - Click to copy
             # email": the way in is a mailbox, the button only copies it.
@@ -850,22 +889,7 @@ def require_entry(run: Any) -> PhaseResult:
             if address:
                 from ...exceptions import SkipCurrentJob
                 raise SkipCurrentJob(f"Email application only: {address.group(0)}")
-            # adesso (web component): APPLY NOW opens "By Applying via Email you
-            # agree ..." -- no form exists; four jobs looped on the button.
-            try:
-                said = str(adapter.page.evaluate(r"""() => {
-                  const out = [document.body.innerText || ''];
-                  const walk = root => { for (const e of root.querySelectorAll('*')) {
-                    if (e.shadowRoot) { out.push(e.shadowRoot.textContent || ''); walk(e.shadowRoot); } } };
-                  walk(document);
-                  return out.join(' ').slice(0, 200000);
-                }""") or "")
-            except Exception:  # noqa: BLE001
-                said = ""
-            if re.search(r"(?i)\bappl(?:y|ying|ication)\s+(?:via|by|per)\s+e-?mail\b", said):
-                from ...exceptions import SkipCurrentJob
-                mail = re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", said)
-                raise SkipCurrentJob(f"Email application only: {mail.group(0) if mail else 'site dialog'}")
+            _stop_if_email_only(adapter, r"(?i)\bappl(?:y|ying|ication)\s+(?:via|by|per)\s+e-?mail\b")
             # R&S: "Bewerbung starten" is the section's own anchor; the way in
             # is the hidden CV input below it (2026-12-11).
             if _feed_hidden_resume_input(run):

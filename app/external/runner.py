@@ -14,6 +14,13 @@ from .linkedin_scanner import ExternalLinkedInScanner, ScanStats
 from .. import obs
 
 
+#: The tab the search runs in, then any other page of the job site itself
+#: (never its application pages).
+_SEARCH_TAB = re.compile(r"^https?://(?:[\w-]+\.)*(?:linkedin\.com/jobs/search|indeed\.[a-z.]+/(?:jobs|q-))", re.I)
+_SOURCE_TAB = re.compile(
+    r"^https?://(?:(?:[\w-]+\.)*linkedin\.com/(?!.*apply)|(?!smartapply|apply)(?:[\w-]+\.)?indeed\.[a-z.]+/(?!.*apply))", re.I)
+
+
 class ExternalRunner:
     def __init__(self, config: dict[str, Any], project_root: Path) -> None:
         self.config=config; self.project_root=project_root
@@ -176,11 +183,13 @@ class ExternalRunner:
 
     @staticmethod
     def _live_page(context):
-        """A tab that is still open, preferring the operator's own page.
+        """The job site's own tab, else a blank one, else a new one.
 
-        A closed tab can still be listed until the event queue is pumped, so
-        each candidate is asked to answer; a blank/new-tab page is used only
-        when no real page is open, and a new tab only when none is left.
+        NEVER ANOTHER OPEN PAGE: the caller navigates this tab to the search.
+        "The last real tab" was a filled application waiting for its CAPTCHA,
+        and a restart opened LinkedIn over it (2026-12-26). A closed tab can
+        still be listed until the event queue is pumped, so each candidate is
+        asked to answer.
         """
         def alive(p) -> bool:
             # Bounded: one hung tab must not hang the recovery (page_answers).
@@ -188,8 +197,9 @@ class ExternalRunner:
 
         pages = [p for p in list(context.pages) if alive(p)]
         blank = lambda p: str(p.url or "").split(":", 1)[0] in {"about", "chrome", "brave", "edge"} or not p.url
-        real = [p for p in pages if not blank(p)]
-        page = (real or pages or [None])[-1]
+        search = [p for p in pages if _SEARCH_TAB.search(str(p.url or ""))]
+        source = [p for p in pages if _SOURCE_TAB.search(str(p.url or ""))]
+        page = (search or source or [p for p in pages if blank(p)] or [None])[-1]
         if page is None:
             page = background_page(context)
         try:
