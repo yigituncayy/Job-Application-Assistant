@@ -523,6 +523,15 @@ class AnswerSelectionMixin(FormEngineConstants):
                                     options=list(field.options or [])) in {"RESIDENCE_COUNTRY"}
             ):
                 return True
+            # ...nor when the picker has not loaded its rows yet (ADP).
+            if (
+                field.kind == "combobox" and not field.options
+                and re.fullmatch(
+                    r"(?i)\s*(?:united states(?: of america)?|usa?|canada|australia|united kingdom|great britain|uk|"
+                    r"ireland|germany|deutschland|france|netherlands|belgium|austria|switzerland)\s*", str(field.value or ""))
+                and re.fullmatch(r"(?i)\W*(?:home |residence )?country(?: of residence|/region)?\W*", str(field.label or ""))
+            ):
+                return True
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_should_correct_prefilled.home_country")
         # THE SITE'S TEMPLATE IS NOT THE APPLICANT'S ANSWER. jobposting.pro

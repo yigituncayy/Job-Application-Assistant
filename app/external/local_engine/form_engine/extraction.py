@@ -70,6 +70,19 @@ _VALIDATION_TEXT = re.compile(
 )
 
 
+def _rows_really_read(kind: str, rows: Any, value: str) -> list[str]:
+    """The list's rows, or [] when only the shown value has been loaded.
+
+    ADP's picker fetches its rows on open: closed, Country read as a list of
+    one ("United States"), so the job was dropped as US-only although Turkey
+    was in it (2026-12-27).
+    """
+    found = [str(item) for item in (rows or []) if str(item).strip()]
+    if kind == "combobox" and len(found) == 1 and found[0].strip() == str(value or "").strip():
+        return []
+    return found
+
+
 def _shadow_multi(loc: Locator) -> bool:
     """A shadow control whose host is a multi-select web component."""
     try:
@@ -805,6 +818,33 @@ class FieldExtractionMixin(FormEngineConstants):
             eval_deep(self._scope, r"""
               () => {
                 const NS=window.__EAA, clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                const labelsOf=host=>{
+                  const outer=host.getRootNode();
+                  const by=host.id && outer.querySelector ? outer.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(host.id)}"]`) : null;
+                  // "hidelabel": the form group around the host draws the name.
+                  // Softchoice (ADP) Country and Province were read as nothing,
+                  // so a Turkish postcode met Canada (2026-12-22).
+                  let drawn=null;
+                  for(let up=host.parentElement,d=0; up && d<4 && !drawn; up=up.parentElement,d++){
+                    if([...up.querySelectorAll('input:not([type=hidden]),textarea,select,'+host.localName)].filter(n=>n!==host && !host.contains(n)).length) break;
+                    const own=[...up.querySelectorAll('label')].filter(l=>clean(l.textContent));
+                    if(own.length===1) drawn=own[0];
+                  }
+                  return {by,drawn};
+                };
+                const needed=(host,{by,drawn})=>[by,drawn].some(l=>l && /\*\s*$/.test(clean(l.textContent)))
+                  || host.required===true || /^(|true|required)$/.test(host.getAttribute('required') ?? 'no');
+                // ADP's "State*" is plain "State" once Country is Turkey: what a
+                // list needs is read again on every pass (2026-12-27).
+                for(const btn of NS.deepQueryAll('[data-eaa-shadow-select]')){
+                  const host=btn.getRootNode().host;
+                  if(!host) continue;
+                  if(needed(host,labelsOf(host))) btn.setAttribute('aria-required','true');
+                  else {
+                    btn.removeAttribute('aria-required');
+                    btn.setAttribute('data-eaa-shadow-select', String(btn.getAttribute('data-eaa-shadow-select')).replace(/\s*\*\s*$/,''));
+                  }
+                }
                 for(const btn of NS.deepQueryAll('[role="button"][aria-expanded]:not([aria-haspopup]),button[aria-expanded]:not([aria-haspopup]):not([role])')){
                   const root=btn.getRootNode(), host=root.host;
                   if(!host) continue;
@@ -818,17 +858,7 @@ class FieldExtractionMixin(FormEngineConstants):
                   const foreign=[...root.querySelectorAll('select,textarea,input:not([type=hidden])')]
                     .filter(i=>!(i.getAttribute('role')==='combobox' && lists[0].id && i.getAttribute('aria-controls')===lists[0].id));
                   if(foreign.length) continue;
-                  const outer=host.getRootNode();
-                  const by=host.id && outer.querySelector ? outer.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(host.id)}"]`) : null;
-                  // "hidelabel": the form group around the host draws the name.
-                  // Softchoice (ADP) Country and Province were read as nothing,
-                  // so a Turkish postcode met Canada (2026-12-22).
-                  let drawn=null;
-                  for(let up=host.parentElement,d=0; up && d<4 && !drawn; up=up.parentElement,d++){
-                    if([...up.querySelectorAll('input:not([type=hidden]),textarea,select,'+host.localName)].filter(n=>n!==host && !host.contains(n)).length) break;
-                    const own=[...up.querySelectorAll('label')].filter(l=>clean(l.textContent));
-                    if(own.length===1) drawn=own[0];
-                  }
+                  const {by,drawn}=labelsOf(host);
                   const name=clean(host.getAttribute('label') || (typeof host.label==='string' ? host.label : '')
                     || (by && by.textContent) || host.getAttribute('aria-label') || (drawn && drawn.textContent));
                   if(!name) continue;
@@ -836,7 +866,7 @@ class FieldExtractionMixin(FormEngineConstants):
                   btn.setAttribute('role','combobox');
                   btn.setAttribute('aria-haspopup','listbox');
                   btn.setAttribute('data-eaa-shadow-select', name);
-                  if([by,drawn].some(l=>l && /\*\s*$/.test(clean(l.textContent))) || host.required===true || /^(|true|required)$/.test(host.getAttribute('required') ?? 'no')) btn.setAttribute('aria-required','true');
+                  if(needed(host,{by,drawn})) btn.setAttribute('aria-required','true');
                 }
               }
             """, default=None)
@@ -1245,7 +1275,7 @@ class FieldExtractionMixin(FormEngineConstants):
                 fingerprint=fingerprint,
                 kind=kind,  # type: ignore[arg-type]
                 label=label,
-                options=[str(item) for item in meta.get("options", []) if str(item).strip()],
+                options=_rows_really_read(kind, meta.get("options", []), str(meta.get("value") or "")),
                 required=required,
                 value=str(meta.get("value") or ""),
                 input_type=str(meta.get("type") or ""),

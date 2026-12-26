@@ -217,12 +217,24 @@ def prose_box_brief(
     company = str(job.get("company") or "").strip()
     role = " at ".join(part for part in (title, company) if part)
     asked = " ".join(str(question or "").split())
+    # THE YEARS ON RECORD ARE EXPERIENCE. "What hands-on experience do you have
+    # in OpenShift/Kubernetes" was answered "I have not worked with OpenShift"
+    # while the profile holds a year of it (2026-12-27).
+    from .answer_truth import _skill_hits
+    from .option_matching import normalize_text as _plain
+    # The facts of a compacted payload may come without the years.
+    years = dict(_fact(facts, applicant, "skills_years") or applicant.get("skills_years")
+                 or person.profile().get("skills_years") or {})
+    held = [f"{key.replace('_', ' ')}: {n} year{'s' if n != 1 else ''}"
+            for key, n in _skill_hits(_plain(asked), {"skills_years": years}) if n] if asked and years else []
     from .career_evidence import question_scope
     scope = question_scope(asked)
     brief = (
         (" THIS PARAGRAPH BOX" if paragraph else " THIS BOX")
         + " ANSWERS ITS OWN QUESTION"
         + (f' ("{asked[:300]}")' if asked else "")
+        + (f". The applicant HAS hands-on experience on record in {', '.join(held)}: say so, never deny it, "
+           "and invent no project for it" if held else "")
         + ". Work out what it asks and answer exactly that, the way the applicant would type "
         "it personally: first person, plain words, concrete facts from the supplied profile, "
         "nothing invented. Match the language of the quoted question even when all career "

@@ -132,6 +132,8 @@ def _profile(profile_data: Any) -> dict[str, Any]:
 def _skill_hits(question: str, profile_data: dict[str, Any]) -> list[tuple[str, int]]:
     """(skill, years) the question names; years 0 for a knowledge-only term."""
     padded = f" {question} "
+    if "/" in padded:  # "OpenShift/Kubernetes" names both
+        padded += re.sub(r"\s*/\s*", " ", padded)
     hits: list[tuple[str, int]] = []
     years = dict(profile_data.get("skills_years") or {})
     for key, value in years.items():
@@ -498,6 +500,12 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     # "CURRENT U.S. federal government employee") -- stopped runs without AI.
     if not re.search(r"\b(?:willing|able|prepared|happy|agree to|consent)\b", q):
         if re.search(r"\b(?:non[ -]?compete|not to compete|non[ -]?solicit\w*|restrictive covenants?|non[ -]?disclosure agreement)\b", q):
+            # "I acknowledge there is NO contract or non-compete barring me" is
+            # the same fact said the other way round (2026-12-27).
+            if re.search(r"\b(?:there (?:is|are) no|(?:am|are|is) not (?:currently )?(?:bound|subject|party|restricted|under)"
+                         r"|(?:do|does) not have (?:any|a)|(?:have|has|under) no|free (?:of|from)|not a party to)\b"
+                         r".{0,60}\b(?:non[ -]?compete|not to compete|non[ -]?solicit\w*|restrictive covenants?|non[ -]?disclosure agreement)\b", q):
+                return "yes", "no non-compete or restrictive agreement on record"
             return "no", "no non-compete or restrictive agreement on record"
         if re.search(r"\b(?:federal|state|u ?s|current|present)\s+government employee\b|^government employee$"
                      r"|\b(?:direct )?employee of (?:any|a|the) government\b", q) \
@@ -957,6 +965,43 @@ def fabricated_trade_claims(answer: str, profile_data: Any) -> list[str]:
             found += [m.group(0) for m in _TRADE_TERMS.finditer(sentence)
                       if normalize_text(m.group(0)) not in record]
     return list(dict.fromkeys(found))
+
+
+_DENIES = re.compile(
+    r"(?i)\b(?:(?:have not|haven't|have never|did not|didn't)\s+(?:\w+\s+){0,2}?(?:used|use|worked|work|administered|managed|supported|had|operated|deployed|touched)"
+    r"|(?:do not|don't) (?:yet )?have|have no|had no|lack)\b")
+
+
+def without_denied_skill(answer: str, question: str, profile_data: Any) -> str:
+    """The answer without "I have not used X" when the record holds years of X.
+
+    "While I have not used OpenShift directly in production, ..." was sent for
+    an applicant with a year of it on record (2026-12-27). The denying clause
+    goes, the recorded years are said instead; no project is invented.
+    """
+    text = str(answer or "")
+    if len(text) < 40 or not _DENIES.search(text):
+        return text
+    data = _profile(profile_data)
+    years = {k: n for k, n in dict(data.get("skills_years") or {}).items() if n}
+    held = [(k, n) for k, n in _skill_hits(normalize_text(str(question or "")), {"skills_years": years}) if n]
+    said: list[str] = []
+    kept: list[str] = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        hit = [(k, n) for k, n in _skill_hits(normalize_text(re.sub(r"[.!?,;:]+", " ", sentence)), {"skills_years": years})
+               if n and (k, n) in held] if _DENIES.search(sentence) else []
+        if not hit:
+            kept.append(sentence)
+            continue
+        said += [f"{'OpenShift' if k == 'openshift' else k.replace('_', ' ').title() if len(k) > 4 else k.upper()}"
+                 f" ({n} year{'s' if n != 1 else ''})" for k, n in hit]
+        # "While I have not ..., my work ...": the main clause stays.
+        rest = re.match(r"(?is)\s*(?:while|although|though|even though)\b[^,]*,\s*(.+)", sentence)
+        if rest:
+            kept.append(rest.group(1)[:1].upper() + rest.group(1)[1:])
+    if not said:
+        return text
+    return " ".join([f"I have hands-on experience with {' and '.join(dict.fromkeys(said))}.", *kept]).strip()
 
 
 _PIPELINE = re.compile(r"\b(?:ci ?/ ?cd|jenkins|(?:build|deployment|delivery|release|integration)) pipelines?\b", re.I)

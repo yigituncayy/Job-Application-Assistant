@@ -42,6 +42,10 @@ class FieldStateMixin(FormEngineConstants):
         """
         current = str(current or "").strip()
         expected = str(expected or "").strip()
+        # ADP's phone types are Cell / Home / Work: "Cell" is the answer "Mobile".
+        if field.kind in {"combobox", "select", "radio"} and {normalize_text(current), normalize_text(expected)} <= {
+                "mobile", "cell", "cellular", "cell phone", "mobile phone"} and current and expected:
+            return True
         # "Citizen (Türkiye)" is the answer "Turkey" in the tenant's own words; the
         # guard called it damage and wrote it again until the job stopped (Magnum).
         # A long consent row is read back cut short (MSD, 330 characters).

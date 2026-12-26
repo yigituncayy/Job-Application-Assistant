@@ -67,6 +67,8 @@ def main() -> None:
     parser.add_argument("--endpoint", default="http://127.0.0.1:9331")
     parser.add_argument("--tab", type=int, default=None,
                         help="Index among matching tabs when the URL is open twice.")
+    parser.add_argument("--press", action="append", default=[],
+                        help="With --headless: press the button with this name first (opens the form). Repeatable.")
     parser.add_argument("--headless", action="store_true",
                         help="host is a full URL: open it in a hidden browser of its own (no tab of yours is"
                              " touched, several can run at once). Never submits: --run is refused.")
@@ -97,6 +99,9 @@ def main() -> None:
             fresh = context.new_page()
             fresh.goto(args.host, wait_until="domcontentloaded", timeout=45000)
             fresh.wait_for_timeout(5000)
+            for name in args.press:
+                fresh.get_by_role("button", name=name).first.click(timeout=8000)
+                fresh.wait_for_timeout(4000)
             pages = [fresh]
         else:
             pages = [page for page in context.pages if args.host in page.url]

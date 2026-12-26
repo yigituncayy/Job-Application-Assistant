@@ -1790,6 +1790,16 @@ class RepeatRowsMixin(FormEngineConstants):
                 if not choice and not observe_only and field.kind == "combobox" and len(field.options) >= 50 \
                         and re.match(r"(?i)\s*b\.?\s*(?:sc|s|eng|a)\b|\s*bachelor", value):
                     choice = degree_option(self._typed_rows(field, "Bachelor"), {"education": [record]}, {}) or None
+                # "BACHELOR OF SCIENCE IN <ANOTHER FIELD>" OF A CUT LIST. Oracle
+                # drew 400 rows, the record's own field was not among them and a
+                # neighbour's degree was sent (GCI, 2026-12-27): search the field.
+                major = str(record.get("major") or record.get("field") or "").strip()
+                words = {w for w in normalize_text(major).split() if len(w) > 3 and w != "engineering"}
+                if choice and words and not observe_only and field.kind == "combobox" and len(field.options) >= 50 \
+                        and re.search(r"(?i)\s(?:in|of)\s.*\s(?:in|of)\s|engineering", choice) \
+                        and not words & set(normalize_text(choice).split()):
+                    named = [row for row in self._typed_rows(field, major) if words & set(normalize_text(row).split())]
+                    choice = degree_option(named, {"education": [record]}, {}) or choice
             return ("answer", choice) if choice else None
         # THE BOX HOLDS THE RECORD IN PLAIN LATIN LETTERS. Eurobank refuses
         # "A.Ş." and "&"; the writer folded them, and the record's own spelling

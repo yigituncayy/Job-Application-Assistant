@@ -3141,6 +3141,13 @@
                 if (controls.every(c => /^(previous|next|prev) (month|year)$|^[‹›«»<>]$/i.test(
                     clean(c.getAttribute('aria-label') || c.innerText)))) continue;
 
+                // THE HEART ON A JOB CARD IS NOT AN ANSWER. TalentHop's similar
+                // jobs ("Save Cloud Network Engineer" + "...") made the advert a
+                // form, and its "Proceed to Application" was never reached
+                // (2026-12-27). An icon toggle has no text of its own.
+                if (controls.some(c => c.hasAttribute('aria-pressed') && !clean(c.innerText)
+                    && /^(?:un)?(?:save|favou?rite|bookmark|like)\b/i.test(clean(c.getAttribute('aria-label'))))) continue;
+
                 const selected = visuallySelectedChoice(controls);
                 const context = contextFor(fieldRoot);
                 const rect = parent.getBoundingClientRect();

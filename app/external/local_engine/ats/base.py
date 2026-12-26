@@ -601,7 +601,15 @@ class ATSAdapter(ABC):
             return set(re.findall(r"[a-zà-ÿ0-9]{3,}", str(text or "").casefold())) - {"the", "and", "for", "with", "job", "contract"}
         mine = words(getattr(getattr(self, "job", None), "title", ""))
         theirs = words(named.group(1))
-        return bool(mine and theirs) and len(mine & theirs) / min(len(mine), len(theirs)) < 0.5
+        # "Network Engineer IV" is not "Network Engineer I" (2026-12-27).
+        def level(text: str) -> set[str]:
+            roman = {"i": "1", "ii": "2", "iii": "3", "iv": "4", "v": "5"}
+            return {roman.get(t, t) for t in re.findall(r"\b(?:iii|ii|iv|i|v|[1-5])\b", str(text or "").casefold())}
+        my_level = level(getattr(getattr(self, "job", None), "title", ""))
+        if my_level and level(named.group(1)) and not my_level & level(named.group(1)):
+            return True
+        # Half is not enough: "Systems Administrator" is not "Systems Engineer" (2026-12-27).
+        return bool(mine and theirs) and len(mine & theirs) / min(len(mine), len(theirs)) <= 0.5
 
     def _listing_card_starter(self):
         """On a page listing several jobs, this job's own card's Apply."""
@@ -1782,6 +1790,12 @@ class ATSAdapter(ABC):
         if blocked:
             obs.event("action.external_protocol_blocked", href=blocked[:200], stage=str(stage)[:80])
             if blocked.casefold().startswith("mailto:"):
+                # THE HELP ADDRESS OF A SIGN-IN PAGE IS NOT THE WAY TO APPLY. ADP's
+                # /auth page names the recruiter's mailbox; the job was filed as
+                # "e-mail only" with its code step still open (2026-12-27).
+                if re.search(r"(?i)/(?:auth|login|log-in|sign-?in|sign-?up|register|verify)(?:[/?#]|$)", str(self.page.url or "")):
+                    raise ManualCheckpoint("Hesap adımı geçilemedi (sayfadaki iletişim bağlantısı başvuru yolu değil).",
+                                           code="account_step_open")
                 address = blocked.split(":", 1)[1].split("?", 1)[0]
                 raise SkipCurrentJob(f"Email application only: {address}")
             raise SkipCurrentJob(f"Tarayıcı dışı uygulama bağlantısı: {blocked[:80]}")
@@ -1901,9 +1915,67 @@ class ATSAdapter(ABC):
                 return
             after = self._snapshot()
             if self._changed(before, after):
+                # THE OLD PAGE CHANGES TOO. TalentHop opens the employer's page
+                # in a new tab and asks "Did you apply?" behind it; the box was
+                # taken for the answer and the new tab was left (2026-12-27).
+                if scroll_answers and after.url == before.url and self._follow_opened_tab(before_pages):
+                    after = self._snapshot()
                 self._last_progress = after
                 return
         self._assert_not_stalled(stage)
+
+    def _follow_opened_tab(self, before_pages: set) -> bool:
+        """Continue in the tab this page's button has just opened, if any."""
+        deadline = time.monotonic() + 0.8
+        while time.monotonic() < deadline:
+            for tab in [p for p in self.page.context.pages if p not in before_pages and not p.is_closed()]:
+                try:
+                    if tab.opener() is not self.page:
+                        continue
+                    waited = time.monotonic() + 8.0
+                    while str(tab.url or "") in {"", "about:blank"} and time.monotonic() < waited:
+                        self.page.wait_for_timeout(200)
+                    url = str(tab.url or "")
+                    if not url.startswith("http") or re.search(
+                            r"(?i)privacy|cookie|terms|accounts\.google|facebook\.com|linkedin\.com/(?:oauth|uas|login)", url):
+                        continue
+                    tab.close()
+                    self.page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+                    print(f"      [ENTRY] düğme yeni sekme açtı; başvuru orada sürüyor: {url[:90]}")
+                    obs.event("entry.new_tab_followed", url=url[:300])
+                    self._name_the_real_employer()
+                    return True
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "follow_opened_tab")
+            self.page.wait_for_timeout(200)
+        return False
+
+    def _name_the_real_employer(self) -> None:
+        """A job board handed over to the employer: letters name the employer.
+
+        "The position at TalentHop" was written to AmeriSave (2026-12-27). The
+        posting's own JobPosting data names who hires.
+        """
+        try:
+            name = str(self.page.evaluate("""() => {
+              for (const node of document.querySelectorAll('script[type="application/ld+json"]')) {
+                try {
+                  const all = [].concat(JSON.parse(node.textContent));
+                  for (const row of all.flatMap(r => (r && r['@graph']) || [r])) {
+                    const org = row && row['@type'] === 'JobPosting' && row.hiringOrganization;
+                    const said = org && (typeof org === 'string' ? org : org.name);
+                    if (said) return String(said);
+                  }
+                } catch (e) {}
+              }
+              return '';
+            }""") or "").strip()
+            old = str(getattr(self.job, "company", "") or "")
+            if 2 < len(name) < 80 and name.casefold() not in old.casefold() and old.casefold() not in name.casefold():
+                self.job.company = name
+                print(f"      [ENTRY] gerçek işveren: {name} (ilanı veren: {old})")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "name_the_real_employer")
 
     def _snapshot(self) -> ProgressSnapshot:
         if self.page.is_closed():

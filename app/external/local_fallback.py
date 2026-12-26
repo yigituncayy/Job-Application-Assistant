@@ -2175,7 +2175,9 @@ class LocalFallbackProcessor:
             print(f"[GÖZETİMSİZ] ilan atlandı: {skip}")
             return False
         try:
-            barren = self.tracking_db.host_never_succeeds(url, code_since=self._engine_changed_at())
+            # A job handed in by name is tried whatever the site's record says.
+            barren = "" if _operator_job(job_id) else self.tracking_db.host_never_succeeds(
+                url, code_since=self._engine_changed_at())
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "host_never_succeeds")
             barren = ""

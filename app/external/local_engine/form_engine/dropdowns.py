@@ -856,17 +856,33 @@ class DropdownMixin(FormEngineConstants):
               if (ctl) { for (let n = ctl.parentElement; n && n !== S; n = n.parentElement) {
                 const r = n.getBoundingClientRect(); if (r.width < W * 0.9 || r.height < H * 0.9) panel = n; } }
               const r = panel.getBoundingClientRect();
-              const x = r.left + r.width / 2, y = r.top + Math.min(14, r.height / 4);  // a rounded corner is not the panel
               // "Empty" is checked, not assumed: on Kyndryl that point was the
               // site menu's "Join Talent Community" and the form was gone.
-              let hit = document.elementFromPoint(x, y);
-              while (hit && hit.shadowRoot) { const deep = hit.shadowRoot.elementFromPoint(x, y); if (!deep || deep === hit) break; hit = deep; }
-              if (!hit || hit.closest('a[href],button,[role=button],[role=link],[role=menuitem],[role=tab],input,select,textarea,label')) return null;
-              return {x, y};
+              // a rounded corner is not the panel: the top middle comes first
+              const spots = [[r.left + r.width / 2, r.top + Math.min(14, r.height / 4)]];
+              for (const f of [0.2, 0.35, 0.5, 0.65, 0.8]) for (const x of [r.left + 5, r.right - 5, r.left + r.width / 2])
+                spots.push([x, Math.max(4, Math.min(H - 4, r.top + r.height * f))]);
+              for (const [x, y] of spots) {
+                if (x < 2 || x > W - 2 || y < 2 || y > H - 2) continue;
+                let hit = document.elementFromPoint(x, y);
+                while (hit && hit.shadowRoot) { const deep = hit.shadowRoot.elementFromPoint(x, y); if (!deep || deep === hit) break; hit = deep; }
+                if (!hit || !S.contains(hit) || hit === S) continue;
+                if (hit.closest('a[href],button,[role=button],[role=link],[role=menuitem],[role=tab],[role=listbox],[role=option],input,select,textarea,label')) continue;
+                return {x, y};
+              }
+              return {modal: true};
             }"""))
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_safe_escape.surface")
             spot = None
+        if spot and spot.get("modal"):
+            # No empty place on the window: the list only loses the focus.
+            # Escape closed Workable's whole application (AmeriSave, 2026-12-27).
+            try:
+                self.page.evaluate("() => document.activeElement && document.activeElement.blur()")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_safe_escape.blur")
+            return
         if spot:
             try:
                 self.page.mouse.click(float(spot["x"]), float(spot["y"]))

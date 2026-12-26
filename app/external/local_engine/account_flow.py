@@ -2202,6 +2202,7 @@ class AccountFlowManager:
                 self._create_after_code()
                 return True
         print("      ! doğrulama kodu kabul edilmedi")
+        self._photograph_code_step("refused")
         return False
 
     #: Second-level suffixes: without these "bbc.co.uk" would reduce to

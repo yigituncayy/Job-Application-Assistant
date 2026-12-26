@@ -5,6 +5,7 @@ from app import applicant
 
 from dataclasses import replace
 import re
+import time
 
 from ..dom_utils import clear_of_cover
 from .... import obs
@@ -47,6 +48,64 @@ def _own_country_spellings(answer: str) -> tuple[str, ...]:
 
 
 class ChoiceWriterMixin(FormEngineConstants):
+    def _write_filtering_component_select(self, target, field: DetectedField, answer: str) -> bool:
+        """A web component's list with its own filter box (ADP sdf-select-simple).
+
+        Its rows arrive about a second after it opens and two seconds after a
+        filter is typed; read at once it was an empty list, and Country stayed
+        on "United States" (2026-12-27).
+        """
+        try:
+            if not target.evaluate("el => el.hasAttribute('data-eaa-shadow-select') && !!el.getRootNode().host"
+                                   " && !!el.getRootNode().querySelector('[data-eaa-shadow-filter]')"):
+                return False
+            tag = str(target.evaluate("el => el.getRootNode().host.localName"))
+            host = self._scope.locator(tag).filter(has=self.page.locator(f'[data-eaa-field="{field.key}"]')).first
+            rows = host.locator('[role="option"]:visible')
+
+            def shown() -> list[str]:
+                return [" ".join(t.split()) for t in rows.all_inner_texts()]
+
+            def wait_rows(old: list[str], seconds: float) -> list[str]:
+                deadline, seen = time.monotonic() + seconds, []
+                while time.monotonic() < deadline:
+                    self.page.wait_for_timeout(200)
+                    now = shown()
+                    if now and now != old and now == seen:
+                        return now
+                    seen = now
+                return seen if seen != old else []
+
+            def pick(offered: list[str]) -> bool:
+                real = [o for o in offered if o.strip("- ")]
+                choice = find_option(answer, real) if real else None
+                if choice is None and normalize_text(answer) == "mobile":
+                    choice = next((o for o in real if re.fullmatch(r"(?i)cell(?:ular)?(?: phone)?", o)), None)
+                if choice is None:
+                    return False
+                rows.nth(offered.index(choice)).click(timeout=3_000)
+                for _ in range(12):
+                    self.page.wait_for_timeout(150)
+                    if normalize_text(choice) == normalize_text(str(target.inner_text() or "")):
+                        return True
+                return False
+
+            if target.get_attribute("aria-expanded") != "true":
+                target.click(timeout=2_500)
+            first = wait_rows([], 5.0)
+            if pick(first):
+                return True
+            box = host.locator("[data-eaa-shadow-filter]:visible").first
+            if box.count() and len(first) > 8:
+                box.fill(str(answer).strip()[:4], timeout=2_000)
+                if pick(wait_rows(first, 6.0)):
+                    return True
+            if target.get_attribute("aria-expanded") == "true":
+                target.click(timeout=2_000)
+        except Exception as _obs_exc:  # noqa: BLE001 - the general writer still runs
+            obs.swallowed(_obs_exc, "_write_filtering_component_select")
+        return False
+
     def _drop_other_prompt_chips(self, prompt_id: str, spellings: list[str]) -> None:
         """A single answer leaves one chip: a stale wrong chip from an earlier
         attempt stays beside the right one otherwise (BCI kept "02 - Asian"
@@ -1198,6 +1257,9 @@ class ChoiceWriterMixin(FormEngineConstants):
             self._phone_country_ready = False
             raise RuntimeError(f"Phone dial selector could not be verified as {applicant.dial_row()}")
 
+        if field.kind == "combobox" and self._write_filtering_component_select(target, field, answer):
+            return
+
         # EVERY OPTION FIRST, THEN THE DECISION.
         #
         # A combobox that reports options=[] has not said it is empty -- it has
@@ -1253,6 +1315,10 @@ class ChoiceWriterMixin(FormEngineConstants):
             )
 
         choice = find_option(answer, field.options) if field.options else None
+        if choice is None and normalize_text(answer) == "mobile":
+            # ADP's phone types are Cell / Home / Work.
+            choice = next((str(o) for o in field.options or []
+                           if re.fullmatch(r"(?i)\s*cell(?:ular)?(?: phone)?\s*", str(o))), None)
         if choice and self._strict_record_write:
             # A record row is written in its own words: find_option read
             # "System & Network Assistant Specialist" as Revolut's "Assistant".

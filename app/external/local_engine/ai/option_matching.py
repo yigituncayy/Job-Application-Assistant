@@ -1180,6 +1180,7 @@ _DEGREE_DISCIPLINE_WORDS = frozenset({
     "business", "administration", "commerce", "accounting", "finance", "economics", "arts",
     "fine", "law", "laws", "nursing", "medicine", "pharmacy", "music", "architecture",
     "education", "psychology", "biology", "physics", "mathematics", "agriculture",
+    "systems", "manufacturing", "materials", "nuclear", "structural", "geological",
 })
 
 
@@ -1338,7 +1339,10 @@ def degree_option(
         # A ROW NAMING ANOTHER DISCIPLINE IS ANOTHER DEGREE. Hill (Oracle):
         # "Bachelor of Civil Engineering" shared "engineering" with a Computer
         # Engineering record and won over the generic bachelor row (2026-12-21).
-        named = set(re.findall(r"[a-z]+", normalize_text(value))) & _DEGREE_DISCIPLINE_WORDS
+        said = set(re.findall(r"[a-z]+", normalize_text(value)))
+        named = said & _DEGREE_DISCIPLINE_WORDS
+        if said & {"computer", "computing", "information"}:
+            named = named - {"systems"}  # "Computer Systems", not the field of its own
         return len((words - {"of", "in", "and"}) & blob) - 2 * len(named - blob)
 
     best, best_level, best_fit = "", 0, -1

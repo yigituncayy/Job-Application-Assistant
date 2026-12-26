@@ -606,7 +606,10 @@ class ExternalDatabase:
             return ""
         for other in self.conn.execute(
             "SELECT linkedin_job_id, title, external_url, status, last_error, retry_after FROM external_jobs "
-            "WHERE company=? COLLATE NOCASE AND linkedin_job_id<>? AND attempt_count>0 AND retry_after>?",
+            "WHERE company=? COLLATE NOCASE AND linkedin_job_id<>? AND attempt_count>0 AND retry_after>? "
+            # A copy that only waits for its twin was never tried: two copies
+            # held each other back (2026-12-27).
+            "AND COALESCE(last_error,'') NOT LIKE 'aynı ilan (%'",
             (str(row["company"] or "").strip(), str(row["linkedin_job_id"]), utc_now()),
         ):
             if (str(other["external_url"] or "").split("#")[0].rstrip("/") == url

@@ -364,6 +364,46 @@ def _resume_taleo_draft(adapter: Any) -> bool:
         return False
 
 
+def _resume_adp_application(adapter: Any) -> bool:
+    """An ADP application left half-way goes on from "My Applications".
+
+    Its posting only says "Applied" (a dead button) although the employer still
+    waits for the rest; the way in was sought among the similar jobs instead
+    (2026-12-27). The list's own row offers "View task for <title>".
+    """
+    page = adapter.page
+    here = re.match(r"(https://myjobs\.adp\.com/[^/]+/cx)/job-details\?.*\breqId=(\d+)", str(getattr(page, "url", "") or ""), re.I)
+    if not here:
+        return False
+    try:
+        buttons = page.locator("sdf-button:visible,button:visible")
+        try:  # the posting draws itself seconds after the page has loaded
+            buttons.filter(has_text=re.compile(r"^\s*appl(?:y|ied)\s*$", re.I)).first.wait_for(state="visible", timeout=10_000)
+        except Exception:  # noqa: BLE001
+            return False
+        if not buttons.filter(has_text=re.compile(r"^\s*applied\s*$", re.I)).count():
+            return False
+        page.goto(f"{here.group(1)}/my-applications", wait_until="domcontentloaded", timeout=30_000)
+        rows = page.locator('[aria-label^="View task" i],[aria-label^="View status" i]')
+        rows.first.wait_for(state="visible", timeout=15_000)
+        title = " ".join(str(getattr(adapter.job, "title", "") or "").casefold().split())
+        tasks = page.locator('[aria-label^="View task" i]')
+        for index in range(min(tasks.count(), 20)):
+            name = " ".join(str(tasks.nth(index).get_attribute("aria-label") or "").casefold().split())
+            if name.removeprefix("view task").removeprefix(" for").strip() != title:
+                continue
+            tasks.nth(index).click(timeout=8_000)
+            page.wait_for_url(re.compile(r"/cx/app\?.*reqId=" + here.group(2)), timeout=15_000)
+            page.wait_for_timeout(2_500)
+            print("      [ENTRY] yarım kalan ADP başvurusu 'My Applications' üzerinden sürdürülüyor")
+            obs.event("entry.adp_task_continued", url=str(page.url or "")[:200])
+            return True
+    except Exception as exc:  # noqa: BLE001 - the normal entry path still runs
+        obs.swallowed(exc, "entry.adp_draft")
+        return False
+    raise SkipCurrentJob("Bu ilana zaten başvurulmuş: ADP 'Applied', bekleyen adım yok")
+
+
 def _continue_started_application(adapter: Any) -> bool:
     """Say Yes to "Do you want to continue the previous application?", once.
 
@@ -425,7 +465,7 @@ def open_from_landing(run: Any) -> None:
         print("      -> form açık değil; normal Apply akışı")
 
     _stop_if_already_applied(adapter)
-    if _continue_started_application(adapter):
+    if _continue_started_application(adapter) or _resume_adp_application(adapter):
         run.starter_clicked = True
         run.safe_url = str(adapter.page.url or run.safe_url)
         return

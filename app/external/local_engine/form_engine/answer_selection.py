@@ -4115,9 +4115,11 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
         chosen_meta["source"] = "RECORD_TRUTH"
         chosen_from_ai = False
     try:
-        from ..ai.answer_truth import fabricated_trade_claims, honest_trade_answer, without_ai_denial, without_unrecorded_pipelines
+        from ..ai.answer_truth import fabricated_trade_claims, honest_trade_answer, without_ai_denial, without_denied_skill, without_unrecorded_pipelines
         if selected_field.kind in {"text", "textarea"}:
-            told = without_ai_denial(without_unrecorded_pipelines(str(answer)))
+            told = without_denied_skill(
+                without_ai_denial(without_unrecorded_pipelines(str(answer))), str(selected_field.label or ""),
+                dict(getattr(engine, "profile_data", {}) or {}))
             if told != str(answer):
                 print(f"      [TRUTH-RECORD] {str(selected_field.label or '')[:60]}: kayıtla çelişen cümle düzeltildi")
                 answer = told
