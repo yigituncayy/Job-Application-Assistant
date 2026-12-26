@@ -334,7 +334,16 @@ def safe_click(locator: Locator, *, timeout: int = 8_000) -> None:
     if vanished:
         raise failure
     _refuse_force_onto_a_way_out(locator)
-    locator.click(timeout=timeout, force=True)
+    try:
+        locator.click(timeout=timeout, force=True)
+    except Exception as exc:  # noqa: BLE001
+        # A PAGE THAT CANNOT SCROLL. A closed cookie window left its body
+        # position:fixed: Save stood 1700px below the screen and no mouse point
+        # reached it (2026-12-26). A drawn, enabled control is pressed by itself.
+        if "outside of the viewport" not in str(exc) or not locator.is_visible() or not locator.is_enabled():
+            raise
+        obs.event("click.offscreen_pressed")
+        locator.evaluate("el => { setTimeout(() => el.click(), 0); }")
 
 
 def clear_of_cover(locator: Locator) -> None:
