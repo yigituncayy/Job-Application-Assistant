@@ -12,6 +12,7 @@ from .intent_legal import (
     required_citizenship_tokens,
 )
 from .option_matching import (
+    _leading_boolean_option,
     _fact,
     _job_needs_no_permit,
     _match_any,
@@ -216,6 +217,18 @@ def resolve(
                             str(o),
                         )
                     ), None)
+            # "NO, I AM NOT ENTITLED TO WORK IN CANADA" IS THE NO ROW. The matcher
+            # ignores a bare "No" inside a sentence, so a plain two-row list had
+            # no answer and the job was dropped (2026-12-26). The No row must
+            # itself deny the right: "No, I do not need a permit" does not.
+            if not choice:
+                row = _leading_boolean_option(options, wanted=bool(authorized))
+                if row and (authorized or not re.search(r"(?i)\b(?:need|requir)", row) and re.search(
+                    r"(?i)\b(?:not|cannot|don'?t have)\b(?:\W+\w+){0,4}?\W+"
+                    r"(?:entitled|eligible|authori[sz]\w+|allowed|permitted|(?:the |a )?(?:legal )?right|work)\b", row,
+                )):
+                    choice = row
+            if not authorized:
                 if choice and _claims_free_movement(choice):
                     # Never let a "no permit needed" row answer for an
                     # applicant who needs one, however it was matched.
