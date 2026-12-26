@@ -238,6 +238,23 @@ def classify_intent(
         normalize_text(str(label or "")).strip(" *:()"),
     ) and any(normalize_text(str(o)) in {"yearly", "annual", "annually", "year", "per year"} for o in options):
         intent = "SALARY_FREQUENCY"
+    # "any IT Certifications and/or professional education in Computer Science":
+    # the degree alone makes it true (MGM was told No, 2026-12-26). "A CCNA AND a
+    # degree" is not: the certificate is missing.
+    asked = normalize_text(str(label or ""))
+    if intent == "UNKNOWN" and options and re.search(
+            r"\bcertifications?(?: and)?(?: ?/ ?| )or (?:\w+ ){0,2}(?:education|degree|training) in (?:computer|information technology|it\b|a related)"
+            r"|\b(?:education|degree)(?: \w+){0,6}(?: and)?(?: ?/ ?| )or (?:\w+ ){0,2}certifications?\b(?=.*\b(?:computer|information technology|it)\b)"
+            r"|\bdegree in (?:computer|information technology|it)\b.{0,60}\bor (?:\w+ ){0,3}certifications?\b", asked):
+        intent = "IT_EDUCATION_TRAINING"
+    elif intent == "IT_EDUCATION_TRAINING" and re.search(r"\bcertifi\w+ (?:and|as well as|plus) (?!/)|\band (?:an? |active |valid ){0,2}(?:\w+ ){0,2}certification\b", asked):
+        intent = "UNKNOWN"
+    # "Based on ... your relevant experience, what annual base salary range are you
+    # targeting?" asks for the pay (IDT was offered "2900", 2026-12-26).
+    if intent == "EXPERIENCE_YEARS" and not options and re.search(
+            r"\bwhat\b(?: (?!experience|knowledge|skills?)\w+){0,4} (?:salary|compensation|pay)(?: range| rate| expectations?)?\b(?! grade)", normalize_text(str(label or ""))) \
+            and not re.search(r"\bhow many\b|\byears?\b", normalize_text(str(label or ""))):
+        intent = "SALARY_EXPECTATION"
     # THE FIRST SENTENCE ASKS, THE LAST ONE INVITES. Saab: "Please provide us
     # with your desired gross annual salary. ... You may also include any
     # additional comments" was ADDITIONAL_INFORMATION and 2900 was typed.

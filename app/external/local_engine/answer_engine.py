@@ -836,7 +836,14 @@ class AnswerEngine:
         if self._contains(q, ("when can you start", "available to start", "earliest start", "start date availability", "wann konnen sie anfangen", "wann können sie anfangen", "fruhestmoglicher eintrittstermin", "frühestmöglicher eintrittstermin", "verfugbar ab", "verfügbar ab")):
             return str(prefs.get("start_availability", "Immediately"))
         if self._contains(q, ("salary", "compensation expectation", "expected pay", "salary expectation", "gehaltsvorstellung", "wunschgehalt", "gehaltserwartung", "jahresgehalt")):
-            return str(prefs.get("salary_monthly_eur", 2900))
+            # One salary owner: a fixed monthly euro figure went to a yearly
+            # dollar question (2026-12-26).
+            from .ai.semantic_guard import plan_from_profile_object
+            data = dict(getattr(self.profile, "data", {}) or {})
+            plan = plan_from_profile_object(
+                "SALARY_EXPECTATION", options=list(request.options or []), profile=self.profile, job=job,
+                required=True, question=label, profile_data=data, kind=str(getattr(request, "kind", "") or "text"))
+            return str(plan.get("value") or "") or None if isinstance(plan, dict) else None
 
         # Prefer explicit target-country evidence from the question/context
         # when a manually opened tab has no LinkedIn location metadata.

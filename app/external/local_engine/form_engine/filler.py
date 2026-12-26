@@ -194,6 +194,21 @@ class FormFillMixin(FormEngineConstants):
     #: picked from a list, so they stay with the ordinary path.
     _PLAIN_FACTS = frozenset({"first_name", "last_name", "full_name", "email", "linkedin_url", "postal_code", "street_address"})
 
+    def _other_job_preference(self, field: DetectedField) -> bool:
+        """Is this box one of an optional "2nd / 3rd preference" for another job?"""
+        try:
+            return bool(self.field_locator(field.key).evaluate(r"""el => {
+              for (let n = el.parentElement, d = 0; n && d < 9; d += 1, n = n.parentElement) {
+                const said = (n.innerText || '').replace(/\s+/g, ' ').trim();
+                if (said.length > 900) return false;  // an open list counts too
+                if (/^(?:your )?(?:2nd|3rd|second|third) (?:preference|choice)\b/i.test(said)) return true;
+              }
+              return false;
+            }"""))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_other_job_preference")
+            return False
+
     def _is_plain_fact(self, field: DetectedField) -> bool:
         semantic = self._semantic_profile_kind(field)
         if semantic not in self._PLAIN_FACTS or field.options or str(field.value or "").strip():
@@ -629,6 +644,18 @@ class FormFillMixin(FormEngineConstants):
                 self._deferred_operations.add(self._operation_key(field))
                 print(f"      [ORDERED] optional address line left blank: {field.label}")
                 first_snapshot = fields
+                continue
+            # "2nd preference: Locations / Job Title" offers ANOTHER job. Pinpoint's
+            # list takes one row; four cities were tried in it until the loop
+            # breaker stopped the job (IDT, 2026-12-26).
+            if (
+                not field.required and field.kind in {"combobox", "select"}
+                and re.fullmatch(r"(?:locations?|job title|position|job|role|department)", normalize_text(field.label).strip(" *:"))
+                and self._other_job_preference(field)
+            ):
+                ignored_optional.add(field.fingerprint)
+                self._deferred_operations.add(self._operation_key(field))
+                print(f"      [ORDERED] başka ilan tercihi boş bırakıldı: {field.label}")
                 continue
 
             # SYSTEM-WIDE LOOP GUARD.  If this logical operation was already

@@ -1012,6 +1012,13 @@ class FieldAgentMixin(FormEngineConstants):
 
             if sum(1 for option in current.options if bool_value(str(option)) is not None) >= 2:
                 return "active", None
+        # "If you do not currently live within commuting distance ..., are you
+        # willing to relocate?" states its condition about the reader and then
+        # asks; only "if yes / if so" hangs on the answer above (IDT, 2026-12-26).
+        if current.kind in {"radio", "select", "combobox"} and re.match(
+                r"(?i)\W*if you\b(?! (?:answered|selected|chose|checked|said|responded|marked|ticked|replied|indicated))"
+                r"[^?]{5,200},\s*(?:are|do|would|will|can|could|have) you\b[^?]*\?", own):
+            return "active", None
         dep = dependency_hint(own, own if own else str(current.context_text or "")[:500])
         if not dep:
             return "active", None

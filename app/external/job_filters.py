@@ -187,10 +187,11 @@ _CLASSIFIED_WORK = re.compile(
 #: "Active Secret clearance", "Final DoD Secret security clearance": granted to
 #: citizens only. 47 of 5,240 adverts, 15 applied to for nothing (2026-12-26).
 _CLEARANCE = re.compile(
-    r"\b(?:active|current|final|existing|in-scope|must (?:currently )?(?:have|hold|possess|maintain)|requires?|required:?)\b"
+    r"\b(?:active|current|final|existing|in-scope|must (?:currently |be able to )?(?:have|hold|possess|maintain|obtain)|requires?|required:?)\b"
     r"[^.;\n]{0,45}\b(?:top[- ]secret|ts/sci|secret|dod)\b[^.;\n]{0,30}\bclearance\b"
     r"|\b(?:top[- ]secret|ts/sci|secret|dod)\b[^.;\n]{0,30}\bclearance\b[^.;\n]{0,40}\b(?:required|mandatory|necessary)\b"
     # SAIC's own header line and a requirement that is nothing but its name.
+    r"|\b(?:eligible|able|ability) to (?:obtain|get|receive|hold|maintain)\b[^.;\n]{0,40}\b(?:u\.?s\.?|united states|dod|secret)\b[^.;\n]{0,20}\bclearance\b"
     r"|\bclearance required:?\s+(?:top[- ]secret|ts/sci|secret)\b"
     r"|(?<![^\n])[^\w\n]*(?:dod |u\.?s\.? )?(?:top[- ]secret|ts/sci|secret) (?:security )?clearance[^\w\n]*(?![^\n])", re.I)
 _OPTIONAL_LINE = re.compile(
@@ -219,6 +220,8 @@ def citizens_only(advert: str) -> str:
                             text[found.end():]):
             continue
         return " ".join(text[found.start():found.end() + 40].split())[:140]
+    # "Secret U.S. Security Clearance": the dots of U.S. end no sentence.
+    text = re.sub(r"\bU\.\s?S\.(?=\s+\w)", "US", text)
     inside = _CLASSIFIED_WORK.search(text) or next(
         (m for m in _CLEARANCE.finditer(text) if not _OPTIONAL_LINE.search(
             text[text.rfind("\n", 0, m.start()) + 1:(text.find("\n", m.end()) + 1 or len(text))])), None)
