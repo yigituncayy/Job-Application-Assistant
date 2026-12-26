@@ -33,6 +33,19 @@
                 const watch = new MutationObserver(sync);
                 picks.forEach(pick => watch.observe(pick, {attributes: true, attributeFilter: ['class', 'aria-checked']}));
               }
+              // A SELECT DRAWN AS A PLAIN DIV (Revolut People): data-name, required and
+              // aria-invalid sit on a <div> that says "Select"; no role, no input. The
+              // work-permit question was never seen and the form left as complete.
+              for (const box of document.querySelectorAll('div[data-name][aria-invalid]:not([role])')) {
+                if (box.querySelector('input:not([type="hidden"]),select,textarea,[role="radio"],[role="checkbox"],[contenteditable="true"]')
+                    || box.closest('label') || clean(box.innerText).length > 200) continue;
+                box.setAttribute('role', 'combobox');
+                box.setAttribute('aria-haspopup', 'listbox');
+                box.setAttribute('data-eaa-drawn-select', '1');
+                if (box.hasAttribute('required')) box.setAttribute('aria-required', 'true');
+                const named = document.getElementById(box.parentElement?.getAttribute('aria-labelledby') || '');
+                if (!clean(box.getAttribute('aria-label')) && named) box.setAttribute('aria-label', clean(named.innerText));
+              }
               // SAP UI5 SPEAKS ITS OWN DIALECT (Schwarz / Lidl / Kaufland easyapply).
               // Its switch is a role=switch named "Reject", its single-choice table
               // names every radio "Item Selection", and one label ("Zip code / City")
@@ -4449,6 +4462,9 @@
                     const hint = node.tagName === 'INPUT' ? null
                       : [...node.querySelectorAll('[class*="placeholder" i]')].find(el => clean(el.textContent) === value);
                     if (value && hint && visible(hint)) value = '';
+                    // Empty, it paints its own name ("Preferred work locations").
+                    if (value && node.hasAttribute('data-eaa-drawn-select')
+                        && norm(value) === norm(node.getAttribute('aria-label'))) value = '';
                   }
                   const ui5 = !options.length ? ui5Select(node) : null;
                   if (ui5) {
