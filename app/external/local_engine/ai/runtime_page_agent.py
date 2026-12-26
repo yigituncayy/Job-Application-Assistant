@@ -416,6 +416,21 @@ class PageAgentMixin:
                                     "result": "refused: this control leaves the application form; fill the field instead"})
                     previous = None
                     continue
+            # ...AND SO DOES A LINK TO ANOTHER POSTING: "application form" led to
+            # the employer's spontaneous application (2026-12-26).
+            if name == "click" and ref is not None and getattr(ref, "selector", ""):
+                away = ""
+                try:
+                    from ..probe.starter import leads_to_another_posting
+                    away = leads_to_another_posting(
+                        ref.scope.locator(ref.selector).first.get_attribute("href", timeout=800) or "")
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "page_agent.href")
+                if away:
+                    history.append({"step": str(step), "did": f"click {target}"[:160],
+                                    "result": "refused: this link opens a different posting; stay on this one"})
+                    previous = None
+                    continue
             # THE CAREER SITE'S JOB SEARCH IS NOT THE APPLICATION. Arup (Taleo):
             # the agent left a half-filled application through "JOB SEARCH",
             # searched for the title, and the engine then filled the search and
