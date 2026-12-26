@@ -4644,6 +4644,15 @@ class LocalFallbackProcessor:
                             print(f"      ! Site başvuru sınırında ({cap_line[:90]}); site {int(cap_hours)} saat atlanacak.")
                             return False
                         if applied_badge:
+                            from .local_engine.ats.flow.outcome import sent_with_last_press
+                            sent_by = sent_with_last_press(adapter)
+                            if sent_by:
+                                note = f"gönderildi: '{sent_by}' sonrası ilan Applied gösteriyor"
+                                self.tracking_db.set_status(job_id, "LOCAL_SUBMITTED", note)
+                                memory_db.set_job_status(job_id, "LOCAL_SUBMITTED", note)
+                                obs.event("job.submitted_by_badge", label=sent_by[:60], url=str(page.url)[:200])
+                                print(f"[SUBMIT-VERIFY] ONAYLANDI — {note}")
+                                return True
                             self.tracking_db.set_status(job_id, "ALREADY_APPLIED", "site: job shows Applied")
                             obs.event("job.already_applied", url=str(page.url)[:200], stage="entry_failure")
                             print("      ! Site bu ilana zaten başvurulmuş diyor (Applied); ilan geçiliyor.")
