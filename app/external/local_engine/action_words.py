@@ -343,6 +343,10 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     "more jobs", "nächste seite", "page suivante", "página siguiente", "sonraki sayfa",
     # Service Global's "application incomplete" notice: [... Now] [Submit Later].
     "submit later", "complete later", "finish later", "do it later", "skip for now",
+    # Talemetry's "Continue Later" mails a link back to the draft; its Submit
+    # was taken for the application's own, twice (2026-12-26).
+    "continue later", "continue application later", "save and continue later", "save & continue later",
+    "maybe later", "save and exit", "save & exit", "weiter später", "später fortsetzen",
     # "Pausieren" saves a draft and leaves (bewerbermanagement.net).
     "pausieren", "bewerbung pausieren", "pause", "save draft", "save as draft",
     "entwurf speichern", "zwischenspeichern",
