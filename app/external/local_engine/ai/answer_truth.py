@@ -764,6 +764,14 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     # -- years of a skill --------------------------------------------------
     hits = _skill_hits(q, profile)
     asked_years = _years_asked(q)
+    # YEARS SPENT INSIDE A KIND OF EMPLOYER ARE A RECORD. "At least 3 years in a
+    # Systems Administrator role within an MSP environment" counted every year
+    # of IT work and went Yes; no job on record is at an MSP (2026-12-26).
+    if asked_years is not None and _ASKS.match(q) and not negated \
+            and re.search(r"\b(?:msps?|managed services? provider)\b", q) \
+            and not re.search(r"(?i)\bmsp\b|managed services? provider",
+                              " ".join(str(row) for row in (profile.get("work_experience") or []))):
+        return "no", "no managed service provider in the work history"
     if asked_years is not None and _ASKS.match(q) and not negated and re.search(r"\b(?:experience|years?)\b", q):
         if hits:
             have = max(y for _k, y in hits)
