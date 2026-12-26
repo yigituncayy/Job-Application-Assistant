@@ -4141,6 +4141,9 @@ class LocalFallbackProcessor:
                             if re.match(r"(?i)https?://(?:www\.)?(?:sap|successfactors|workday|oracle|icims|greenhouse|lever"
                                         r"|smartrecruiters|personio|teamtailor)\.(?:com|io|de)/", new_url) and final_url:
                                 keep = final_url
+                            # ...nor the page a site shows while it is down.
+                            if re.search(r"(?i)/maintenance-page\b", new_url) and final_url:
+                                keep = final_url
                             job.posting_url = keep
                             self.tracking_db.set_resolution(
                                 job_id,

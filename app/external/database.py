@@ -779,6 +779,12 @@ class ExternalDatabase:
         ats: str,
         route: str,
     ) -> None:
+        # A MAINTENANCE PAGE IS NOT THE JOB'S ADDRESS. Stored, every later try
+        # opened that page for good, long after the site was back (2026-12-26).
+        if re.search(r"(?i)/maintenance-page\b", str(external_url or "")):
+            row = self.conn.execute(
+                "SELECT external_url FROM external_jobs WHERE linkedin_job_id=?", (linkedin_job_id,)).fetchone()
+            external_url = final_url = str((row and row["external_url"]) or "")
         self.conn.execute(
             """
             UPDATE external_jobs
