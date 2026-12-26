@@ -219,11 +219,42 @@ def citizens_only(advert: str) -> str:
     return ""
 
 
+#: "We are unable to sponsor employment visas", "sponsorship is not available",
+#: "without the need for employer sponsorship". Every form then asks for the
+#: visa and the honest answer ends the application: 44 were sent (2026-12-26).
+_NO_SPONSOR = re.compile(
+    r"(?i)\b(?:(?:will|do|does|can|is|are) ?(?:not|n[o'\u2019]t)|cannot|can['\u2019]t|won['\u2019]t|unable to|not able to|"
+    r"not eligible for|no|without)\b[^.\n]{0,60}\b(?:sponsor(?:ship|ed)?|visa support)\b"
+    r"|\bsponsorship\b[^.\n]{0,40}\bnot (?:be )?(?:available|provided|offered|possible)")
+_OTHER_SPONSOR = re.compile(
+    # "work remotely from your country of residence (we do not provide visa sponsorship)" suits the applicant.
+    r"(?i)from your (?:own |home )?country|country of residence|from anywhere|export|clearance|\b(?:executive|project|programme?|event|clinical|study|security|agency|government) sponsor|"
+    r"regardless|\bnot (?:only|just)\b|sponsorship (?:is )?(?:not )?(?:required|needed|necessary)")
+
+
+def refuses_sponsorship(advert: str) -> str:
+    """The advert's own words when it will not sponsor a visa and the applicant would need one."""
+    from app import applicant
+
+    text = str(advert or "")
+    own = {c.key for c in applicant.citizenships()}
+    if not own or any(re.search(rf"(?i)\b{re.escape(key)}\b", text) for key in own):
+        return ""
+    for found in _NO_SPONSOR.finditer(text):
+        around = text[max(0, found.start() - 40):found.end() + 60]
+        if not _OTHER_SPONSOR.search(around):
+            return " ".join(around.split())[:140]
+    return ""
+
+
 def off_field_advert(title: str, advert: str) -> str:
     """Why this advert is not for the applicant (citizens only, another field), or "" (also when unsure)."""
     closed = citizens_only(advert)
     if closed:
         return "citizens only: " + closed
+    refused = refuses_sponsorship(advert)
+    if refused:
+        return "no visa sponsorship: " + refused
     if len(str(advert or "")) < 400 or _IT_TITLE.search(str(title or "")):
         return ""
     ours = {m.lower() for m in _IT_TERMS.findall(advert)}
