@@ -59,6 +59,11 @@ class AnswerSelectionMixin(FormEngineConstants):
         )
         for field in fields:
             text = normalize_text(f"{field.label} {field.context_text}")
+            # A LIST OF RELATIVES IS A CONFLICT-OF-INTEREST QUESTION. "A family
+            # member includes spouses, parents, ... legal guardian" dropped nine
+            # ordinary IT jobs as a pupils' form (2026-12-26).
+            if re.search(r"\b(?:family members?|immediate family|spouses?|siblings?|relatives?|in laws?|household)\b", text):
+                continue
             if field.required and any(normalize_text(marker) in text for marker in markers):
                 return True
         return False

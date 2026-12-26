@@ -126,7 +126,7 @@ _PEOPLE_NETWORK = re.compile(
 _OTHER_FIELD_TITLE = re.compile(
     r"\b(?:flight|avionics?|aircraft|aerospace|propulsion|hydraulic\w*|high[- ]lift|hypersustentateurs?|carburant|payload|"
     r"spacecraft|satellites?|signal?ling|etcs|ertms|rolling stock|mbse|dsp|fpga|rf|power systems?|scada|plc|hvac|robotics?|"
-    r"mechanical|mechatronic\w*|electrical|electrician|elektroniker|industrial automation|uas|uav|radar|automotive|ups)\b", re.I)
+    r"learning (?:management )?systems?|lms|learning technolog(?:y|ies)|mechanical|mechatronic\w*|electrical|electrician|elektroniker|industrial automation|uas|uav|radar|automotive|ups)\b", re.I)
 
 
 #: "SYSTEMS ENGINEER" IS ALSO AN AIRCRAFT'S, A TRAIN'S AND A WAFER MACHINE'S.
