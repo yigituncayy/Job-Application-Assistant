@@ -49,7 +49,7 @@ from . import workday_widgets as widgets
 SOURCE_PATH: tuple[str, ...] = ("Job Board", "LinkedIn")
 #: Each answer in the words each tenant language writes it (en-US first).
 DEVICE_TYPE: tuple[str, ...] = (
-    "Mobile", "Mobil", "Mobiltelefon", "Handy", "Mobile Phone", "Cell", "Cellular",
+    "Mobile", "Mobil", "Mobiltelefon", "Handy", "Mobile Phone", "Cell / Mobile", "Cell", "Cellular",
     # Oak Valley Health: "Landline / Mobile (SMS Capable)" -- compared
     # literally, "Mobile" found no row and Next stayed blocked (2026-11-20).
     "Mobile (SMS Capable)", "Personal Mobile", "Personal Cell", "Cell Phone", "Mobile/Cell",

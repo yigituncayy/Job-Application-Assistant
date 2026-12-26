@@ -4121,6 +4121,17 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
                 "Zorunlu hukuki beyan doğru olarak işaretlenemez "
                 f"({claim.topic}, {claim.country or 'ülke yok'}): {selected_field.label[:120]}"
             )
+    # HIGH-SCHOOL RESULTS ARE A RECORD. A model once picked "Top 20% at school",
+    # the answer bank repeated it and a made-up ranking story went with it
+    # (2026-12-26). Without the fact the job waits for the person.
+    if _asks_school_results(str(selected_field.label or "")) and not applicant.fact("high_school_performance"):
+        if not selected_field.required:
+            answer = ""
+        else:
+            raise ManualCheckpoint(
+                f"Lise başarısı kayıtta yok (facts.high_school_performance): {str(selected_field.label)[:110]}",
+                code="profile_fact_missing", recoverable=False,
+            )
     # THE TRUE ANSWER SAYS "DO NOT APPLY". "Are you a US citizen? No (PLEASE DO
     # NOT APPLY)" kept Apply disabled and was read three times (2026-12-26).
     if selected_field.kind in {"radio", "checkbox", "select", "combobox"} and re.search(
@@ -4147,6 +4158,12 @@ _CITIZENSHIP_SOFT = re.compile(
 def position_requires_citizenship(question: str) -> bool:
     """The question itself says only citizens can be hired for this job."""
     return bool(_CITIZENSHIP_MUST.search(question) and not _CITIZENSHIP_SOFT.search(question))
+
+
+def _asks_school_results(label: str) -> bool:
+    return bool(re.search(r"(?i)\b(?:high|secondary) school\b", label) and re.search(
+        r"(?i)\b(?:perform(?:ed|ance)?|rank(?:ed|ing)?|grades?|gpa|marks?|scores?|results?)\b", label)
+        and not re.search(r"(?i)\bdiploma\b|\b(?:completed|graduated?|highest|minimum)\b", label))
 
 
 def _price_in_fixed_currency(engine: FormEngine, field: DetectedField,
