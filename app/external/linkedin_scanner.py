@@ -232,8 +232,43 @@ class ExternalLinkedInScanner:
                 obs.swallowed(exc, "interrupted.requeue")
         return [
             str(r["linkedin_job_id"]) for r in self.db.list_by_status("LINK_QUEUED")
-            if not str(r["linkedin_job_id"]).startswith("indeed_")
+            if not str(r["linkedin_job_id"]).startswith("indeed_") and not self._site_is_down(r)
         ]
+
+    def _site_is_down(self, row: Any) -> bool:
+        """The employer's host has no address now: the link waits in the queue.
+
+        Every *.icims.com name stopped resolving on 2026-12-26; a job taken
+        then lost one of its two tries and a week. Asked again after 20
+        minutes; a host still dead three days on is taken, and fails.
+        """
+        host = urlsplit(str(row["external_url"] or "")).hostname or ""
+        if not host:
+            return False
+        asked = self.__dict__.setdefault("_dead_hosts", {})
+        until = asked.get(host)
+        if until is None or time.monotonic() >= until:
+            if self._resolves(host) or not self._resolves("www.linkedin.com"):
+                asked.pop(host, None)
+                return False
+            asked[host] = time.monotonic() + 1200
+            print(f"[KUYRUK] {host} şu an açılmıyor; bağlantı kuyrukta bekliyor.")
+            obs.event("queue.host_down", host=host)
+        try:
+            queued = datetime.fromisoformat(str(row["updated_at"]))
+            return (datetime.now(queued.tzinfo) - queued).days < 3
+        except ValueError:
+            return False
+
+    @staticmethod
+    def _resolves(host: str) -> bool:
+        import socket
+
+        try:
+            socket.getaddrinfo(host, 443)
+            return True
+        except OSError:
+            return False
 
     def _links_off_linkedin(self, cards: list[dict[str, Any]], stats: ScanStats) -> list[dict[str, Any]]:
         """Queue the cards whose link a public job board gives; return the rest.
