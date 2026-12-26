@@ -257,7 +257,7 @@ def _board_form(adapter: Any) -> str:
     from ....board_lookup import direct_form, names_board_job
 
     job = adapter.job
-    url = next((str(u) for u in (getattr(job, "external_url", ""), getattr(adapter.page, "url", ""))
+    url = next((str(u) for u in (getattr(job, "posting_url", ""), getattr(job, "external_url", ""), getattr(adapter.page, "url", ""))
                 if names_board_job(u)), "")
     if not url:
         return ""
@@ -281,6 +281,38 @@ def _board_form(adapter: Any) -> str:
     except Exception as exc:  # noqa: BLE001
         obs.swallowed(exc, "entry.board_form")
         return ""
+
+
+def _restore_paycor_job(adapter: Any) -> None:
+    """Put the job's own query back on the page when a redirect dropped it.
+
+    ``?gnk=job&gni=<id>`` makes Paycor's embed show that one job. Priority Tax
+    Relief forwards /careers-new/ to /careers/ without it, so the whole list
+    came up and its state filter was answered as the application (2026-12-26).
+    ``posting_url`` is read because ``external_url`` follows the redirect.
+    """
+    from urllib.parse import urlsplit
+
+    original = str(getattr(adapter.job, "posting_url", "") or getattr(adapter.job, "external_url", "") or "")
+    here = str(getattr(adapter.page, "url", "") or "")
+    wanted = re.search(r"[?&](gni=[0-9a-f]{16,})", original, re.I)
+    if not wanted or wanted.group(1) in here or getattr(adapter, "_paycor_restored", False):
+        return
+    ours, now = urlsplit(original), urlsplit(here)
+    if ours.hostname != now.hostname:
+        return
+    adapter._paycor_restored = True
+    try:
+        print("      [ENTRY] yönlendirmede düşen ilan numarası sayfaya geri konuyor (Paycor)")
+        obs.event("entry.paycor_job_restored", url=here[:200])
+        adapter.page.goto(f"https://{now.netloc}{now.path}?{ours.query}", wait_until="domcontentloaded", timeout=60_000)
+        for _ in range(16):
+            if any("JobIntroduction" in str(f.url or "") for f in adapter.page.frames):
+                break
+            adapter.page.wait_for_timeout(500)
+        adapter.page.wait_for_timeout(1_500)
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "entry.paycor_job")
 
 
 def _resume_taleo_draft(adapter: Any) -> bool:
@@ -397,6 +429,7 @@ def open_from_landing(run: Any) -> None:
         run.starter_clicked = True
         run.safe_url = str(adapter.page.url or run.safe_url)
         return
+    _restore_paycor_job(adapter)
     direct = _direct_ats_link(adapter) or _board_form(adapter)
     if direct:
         print(f"      [ENTRY] işverenin kendi ATS formu doğrudan açılıyor: {direct[:110]}")

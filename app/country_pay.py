@@ -708,6 +708,11 @@ def _to_period(amount: float, source: str, target: str) -> float:
     return amount * per_year[source] / per_year[target]
 
 
+#: Cents after a grouped or a five-digit amount, in both writing styles.
+_CENTS = re.compile(
+    r"(?<![\d.,])(?:(\d{1,3}(?:,\d{3})+)\.\d{2}|(\d{1,3}(?:\.\d{3})+),\d{2}|(\d{5,7})[.,]\d{2})(?![\d])")
+
+
 def published_band(
     text: str,
     currency: str,
@@ -726,7 +731,10 @@ def published_band(
     if period not in {"hourly", "monthly", "annual"} or currency not in EUR_RATES:
         return None
     rate = EUR_RATES[currency]
-    body = str(text or "")[:20_000]
+    # Cents hide the whole band: "$74,800.00 - $130,900.00" was never read and
+    # the answer went out at 40,000 - 60,000 (2026-12-26). Hourly "35.50" stays.
+    body = _CENTS.sub(lambda m: m.group(1) or m.group(2) or m.group(3), str(text or "")[:20_000])
+    body = re.sub(r"\b(USD|CAD|AUD|NZD|SGD)\s*\$\s*(?=\d)", r"\1 ", body)  # "USD $71,150 - USD $113,850"
     foreign = _foreign_money_re(currency)
     for match in _band_re(currency).finditer(body):
         tagged = any(match.group(g) for g in ("s1", "s2", "s3", "s4"))
