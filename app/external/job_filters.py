@@ -20,7 +20,11 @@ DEFAULT_SKIP_TITLE_WORDS: tuple[str, ...] = ("senior", "intern")
 _WORD_FORMS: dict[str, str] = {
     "senior": r"senior|sr\.?",
     "intern": r"intern|interns|internship|internships|praktikum|praktikant(?:in)?|"
-              r"stagiaire|stagiair|tirocinio|tirocinante|stajyer|staj|becario|becaria",
+              r"stagiaire|stagiair|tirocinio|tirocinante|stajyer|staj|becario|becaria|"
+              # Jobs only a current student may take. "Student Information
+              # Systems Administrator" is an ordinary job and stays.
+              r"co-?op(?! (?:bank|group|food))|(?:working|summer) (?:student|scholar|analyst)s?|student assistant|"
+              r"werkstudent(?:in|:in|enstelle|enjob)?|students?(?=\s*(?:$|[(,|–-]))",
 }
 
 

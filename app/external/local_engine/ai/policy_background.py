@@ -345,6 +345,9 @@ def resolve(
             r"construction|real estate|legal|public sector|government|nuclear|telecom\w*)\s+(?:industry|sector|field|domain|environment)\b"
             # ...and so is plant automation: "3" years of Rockwell/Siemens
             # PLC/HMI/SCADA programming went to JHFOSTER (2026-12-20).
+            # Police/fire dispatch systems: "3-4 years" of them went out right
+            # before "I have not administered" one (2026-12-26).
+            r"|\b(?:computer aided dispatch|public safety|emergency (?:communications?|dispatch|services)|911 (?:dispatch|systems?|centers?|centres?)|law enforcement)\b"
             r"|\b(?:plc|plcs|scada|hmi|ladder logic|industrial control\w*|industrial automation|control panels?|electrical (?:design|engineering|installation)|"
             r"mechanical engineering|embedded (?:c|software|systems|firmware)|fpga|verilog|vhdl)\b", q):
             years, grounding = 0.0, ["work_experience"]
