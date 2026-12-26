@@ -968,6 +968,22 @@ def require_entry(run: Any) -> PhaseResult:
         ) or "")
     except Exception:  # noqa: BLE001
         heading = ""
+    # OUR OWN NEXT BROUGHT US HERE. After My Experience the Workday adapter
+    # stands on "Application Questions" while no generic fill has run yet, so
+    # the step was hunted for an Apply button for 25 s and re-read from the
+    # start (CIBC, Morgan Stanley, 2026-12-26; 27 times this month).
+    if getattr(adapter, "_own_next_pressed", False):
+        try:
+            questions = [f for f in adapter.form.extract_fields() if f.kind != "hidden"]
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "entry.own_next")
+            questions = []
+        obs.event("entry.own_next", questions=len(questions), heading=heading[:120],
+                  state=run.state.why if run.state else "")
+        if questions:
+            run.classify_as_form("own Next led to a page with questions")
+            run.form_started = adapter._application_form_started = True
+            return restart("sihirbazın sonraki adımı form olarak okunacak")
     wait_key = f"{url}|{heading}"
     if url and wait_key not in run.entry_hydration_waited:
         run.entry_hydration_waited.add(wait_key)

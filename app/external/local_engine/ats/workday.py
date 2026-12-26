@@ -486,6 +486,7 @@ class WorkdayAdapter(GenericAdapter):
         Questions, and spent its retry budget on "Country = Türkiye" -- My
         Information's control, two steps back and no longer in the document.
         """
+        self._own_next_pressed = True
         form = getattr(self, "form", None)
         if form is None:
             return
