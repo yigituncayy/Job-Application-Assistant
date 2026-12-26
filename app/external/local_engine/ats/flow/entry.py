@@ -343,7 +343,7 @@ def _continue_started_application(adapter: Any) -> bool:
         return False
     try:
         page = adapter.page
-        boxes = page.locator('[role="dialog"]:visible,[role="alertdialog"]:visible,.modal:visible,[class*="popup" i]:visible')
+        boxes = page.locator('[role="dialog"]:visible,[role="alertdialog"]:visible,.modal:visible,[class*="popup" i]:visible,.sweet-alert:visible')
         for i in range(min(boxes.count(), 6)):
             box = boxes.nth(i)
             said = " ".join(str(box.inner_text(timeout=800) or "").split())
