@@ -207,6 +207,8 @@ _SCALE_LEVELS = {
     "verhandlungssicher": 4, "upper intermediate": 3, "good": 3, "working knowledge": 3, "competent": 3,
     "classroom study": 2, "classroom": 2, "limited working": 2, "limited": 2,
     "elementary": 2, "grundkenntnisse": 2, "a2": 2,
+    # "1 - Foundational ... 5 - Expert": the lowest rung (2026-12-26).
+    "foundational": 1, "foundation": 1,
     "slight exposure": 1, "some exposure": 1, "exposure": 1,
     "beginner": 1, "basic": 1, "novice": 1, "anfanger": 1, "anfänger": 1, "a1": 1,
 }
