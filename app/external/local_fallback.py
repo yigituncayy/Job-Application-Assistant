@@ -487,6 +487,8 @@ class LocalFallbackProcessor:
         # no longer available", over a list of other jobs with Apply buttons.
         r"|\b(?:position|job|vacancy|role)\s+(?:that\s+)?you\b.{0,45}\b(?:is\s+no\s+longer\s+(?:open|available|active)|has\s+(?:been\s+)?(?:filled|closed|expired))\b"
         r"|\bno\s+longer\s+accepting\s+applications\b"
+        # Phenom (Roche): "the job you are trying to apply for is not available anymore."
+        r"|\b(?:position|job|vacancy|role|posting)\b.{0,40}\bis\s+not\s+(?:available|open|active)\s+any\s?more\b"
         # Fitzii (Survalent) and UltiPro (Modern Niagara), 2026-12-12.
         r"|\b(?:job\s+opening|position|job|vacancy|role|posting|opportunity)\s+is\s+(?:not\s+currently|currently\s+not)\s+"
         r"(?:accepting\s+applications|available)\b"
