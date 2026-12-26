@@ -4072,8 +4072,27 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
     if selected_field.kind in {"radio", "checkbox", "select", "combobox"} and re.search(
             r"(?i)\b(?:please )?do not (?:apply|proceed|continue)\b", str(answer)):
         raise LocationBlocked(f"İşveren bu cevabı verenin başvurmamasını istiyor: {str(answer)[:90]}")
+    # ...AND SO DOES "THIS POSITION REQUIRES U.S. CITIZENSHIP, DO YOU MEET THIS?"
+    # answered No: the application was sent anyway (2026-12-26).
+    if re.match(r"(?i)\s*no\b", str(answer)) and position_requires_citizenship(str(selected_field.label or "")):
+        raise LocationBlocked(f"Pozisyon vatandaşlık şart koşuyor: {str(selected_field.label)[:110]}")
     answer = _price_in_fixed_currency(engine, selected_field, fields, str(answer))
     return AnswerDecision(selected_field, answer, chosen_meta, chosen_from_ai)
+
+
+_CITIZENSHIP_MUST = re.compile(
+    r"(?i)\brequires? (?:you to (?:be|have|hold) )?(?:an? )?(?:[\w.]+ ){1,3}citizen(?:ship)?\b"
+    r"|\bcitizenship (?:status )?is (?:a )?(?:required|requirement|mandatory)\b"
+    r"|\brequirement (?:for|of) this (?:position|role|job) is (?:[\w.]+ ){1,3}citizenship\b"
+    r"|\bmust be an? (?:[\w.]+ ){1,3}citizen\b")
+#: Another standing is accepted too, or the rule is not absolute.
+_CITIZENSHIP_SOFT = re.compile(
+    r"(?i)\b(?:ordinarily|normally|may require|either|permanent resid\w*|green card|work permit|visa|sponsor\w*|refugee|asylee|preferred)\b")
+
+
+def position_requires_citizenship(question: str) -> bool:
+    """The question itself says only citizens can be hired for this job."""
+    return bool(_CITIZENSHIP_MUST.search(question) and not _CITIZENSHIP_SOFT.search(question))
 
 
 def _price_in_fixed_currency(engine: FormEngine, field: DetectedField,
