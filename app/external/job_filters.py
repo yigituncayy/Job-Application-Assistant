@@ -148,8 +148,47 @@ _ENGINEERING_TERMS = re.compile(
     r"medical device|clinical)\b", re.I)
 
 
+_NATION = (r"(?P<n{0}>u\.?s\.?|united states|american|canadian|australian|british|uk|new zealand)")
+#: A citizenship the advert DEMANDS. Measured on 5231 saved adverts: 61 hits, all
+#: outright demands, 20 of them applied to for nothing (2026-12-26).
+_CITIZENS_ONLY = re.compile(
+    r"\b(?:must|required to|needs? to|have to) (?:be|hold|possess|have)\b[^.;\n]{0,40}?\b" + _NATION.format(1) + r" (?:national )?citizen(?:s|ship)?\b"
+    r"|\b" + _NATION.format(2) + r" citizenship\b[^.;\n]{0,140}?\b(?:is|are) (?:absolutely |strictly )?(?:required|necessary|mandatory|essential|a must)\b"
+    r"|\b" + _NATION.format(3) + r" citizen(?:s|ship)? (?:only|required)\b"
+    r"|\brequires? " + _NATION.format(4) + r" citizenship\b",
+    re.I,
+)
+
+
+def citizens_only(advert: str) -> str:
+    """The advert's own words when it hires only citizens of a country the applicant is not one of."""
+    from app import applicant
+
+    text = str(advert or "")
+    own = {c.key for c in applicant.citizenships()}
+    for found in _CITIZENS_ONLY.finditer(text):
+        nation = next(v for v in found.groupdict().values() if v).lower().replace(".", "")
+        nation = {"american": "united states", "us": "united states", "canadian": "canada", "australian": "australia",
+                  "british": "united kingdom", "uk": "united kingdom"}.get(nation, nation)
+        named = applicant.country(nation)
+        if not own or not named or named.key in own:
+            continue
+        # "For US candidates: must be a US citizen", "required for all positions with a clearance".
+        if re.search(r"(?i)\bfor (?:u\.?s\.?|canadian|uk) (?:based )?(?:candidates|applicants|residents)\W+(?:\w+\W+){0,3}$", text[:found.start()]) \
+                or re.match(r"(?i)\W+(?:for|in|at) (?:all|some|certain|many) ", text[found.end():]) \
+                or re.search(r"(?i)\b(?:not|never|n't)\s+$", text[:found.start()]) \
+                or re.match(r"(?i)[^.;\n]{0,70}\bor\b[^.;\n]{0,50}\b(?:visa|work permit|(?:authori[sz]ed|eligible|able|right) to work)\b",
+                            text[found.end():]):
+            continue
+        return " ".join(text[found.start():found.end() + 40].split())[:140]
+    return ""
+
+
 def off_field_advert(title: str, advert: str) -> str:
-    """Why this advert is another engineering field's, or "" (also when unsure)."""
+    """Why this advert is not for the applicant (citizens only, another field), or "" (also when unsure)."""
+    closed = citizens_only(advert)
+    if closed:
+        return "citizens only: " + closed
     if len(str(advert or "")) < 400 or _IT_TITLE.search(str(title or "")):
         return ""
     ours = {m.lower() for m in _IT_TERMS.findall(advert)}
