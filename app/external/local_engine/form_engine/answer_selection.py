@@ -2826,6 +2826,9 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
             if verdict == "reference":
                 # A referee is a record the profile does not hold: never invented,
                 # required or not (the gate hands a required one to the person).
+                # An editor standing open for one is closed with its own Cancel.
+                if str(field.label or "").startswith("Referee ") and engine._drop_surplus_history_row(field):
+                    return None
                 _skip(ignored_optional, field, "referans kaydi yok")
                 engine._mark_deliberate_blank(field)
                 print(f"      [ROW] {field.label[:60]}: referans kaydı yok, boş bırakıldı (uydurulmaz)")
@@ -3928,6 +3931,8 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
             # stayed empty and the job looped, 2026-11-22).
             and not re.search(r"(?i)\b(?:make|making|with|in|for|by) reference to\b", str(selected_field.label or ""))
             and not list((dict(engine.profile_data or {})).get("references") or [])):
+        if str(selected_field.label or "").startswith("Referee ") and engine._drop_surplus_history_row(selected_field):
+            return None
         engine._mark_deliberate_blank(selected_field)
         _skip(ignored_optional, selected_field, "referans kaydi yok")
         print(f"      [TRUTH-GUARD] {str(selected_field.label or '')[:60]}: referans kaydı yok, uydurulmaz")

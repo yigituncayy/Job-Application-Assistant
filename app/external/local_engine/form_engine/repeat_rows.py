@@ -420,6 +420,11 @@ class RepeatRowsMixin(FormEngineConstants):
                         break
                     if block and kind == "work_experience" and cls._repeat_field_role("education", f) == "school":
                         break
+                    # ...nor is the job below it the school's: a job got the
+                    # university's 2020-2025 as its dates (Dayforce, 2026-12-26).
+                    if block and kind == "education" and cls._repeat_field_role(kind, f) == "" \
+                            and cls._repeat_field_role("work_experience", f) in {"company", "job_title"}:
+                        break
                     block.append(f)
                     # A trailing Country / City is the applicant's own address
                     # (Greenhouse draws it under the school).

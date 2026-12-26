@@ -1232,7 +1232,10 @@ def _classify_intent(
         return "SIGNATURE_DATE"
     # THE DAY THE APPLICATION ARRIVES IS TODAY. cezanneHR (RBK) asks a required
     # "Date Received *" picker; nothing answered it and three jobs stopped.
-    if own in {"date received", "application date", "date of application", "today s date", "todays date",
+    # The label may carry its own format: "Today's Date mm.dd.yyyy:" got a
+    # model's "06.07.2025" (Alliant, 2026-12-26).
+    if re.fullmatch(r"(?:today s|todays|current) date(?: (?:in )?(?:format )?(?:mm|dd|yyyy)(?: (?:mm|dd|yy(?:yy)?)){1,2}(?: format)?)?", own) or \
+            own in {"date received", "application date", "date of application", "today s date", "todays date",
                "current date", "date applied", "submission date", "date of submission"}:
         return "SIGNATURE_DATE"
 

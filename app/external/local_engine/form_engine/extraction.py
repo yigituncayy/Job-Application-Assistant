@@ -1591,6 +1591,23 @@ class FieldExtractionMixin(FormEngineConstants):
                         break
                     other.label = f"Referee {str(other.label).strip()}"
                 box.label = f"Referee {str(box.label).strip()}"
+        # A second "First Name ... Relationship" further down is somebody else:
+        # the applicant went out as their own referee (Dayforce, 2026-12-26).
+        names = [pos for pos, box in enumerate(result) if re.fullmatch(r"(?i)\W*(?:first|full) name\W*", str(box.label or ""))]
+        for pos, box in enumerate(result):
+            if not re.fullmatch(r"(?i)\W*relationship(?: to (?:you|applicant|candidate))?\W*", str(box.label or "")):
+                continue
+            opened = max((n for n in names if n < pos), default=None)
+            if opened is None or opened == names[0] or pos - opened > 9:
+                continue
+            for other in result[opened:pos + 8]:
+                if other is not result[opened] and re.fullmatch(r"(?i)\W*(?:first|full) name\W*", str(other.label or "")):
+                    break
+                if other.kind not in {"text", "email", "tel", "combobox", "select", "textarea"} or not re.match(
+                        r"(?i)\W*(?:(?:first|middle|last|full) name|position|(?:job )?title|relationship|e-?mail|company|employer|occupation|years? known"
+                        r"|(?:business |mobile |home |work |cell )?(?:phone|telephone)|address|city)\b", str(other.label or "")):
+                    break
+                other.label = f"Referee {str(other.label).strip()}"
         # "Security Question #1 / Answer" three times (Dayforce sign-up): each
         # answer is named after its question, and is a secret like a password.
         for asked, box in zip(result, result[1:]):

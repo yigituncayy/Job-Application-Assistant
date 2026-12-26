@@ -85,6 +85,11 @@ def resolve(
             value = f"{today.month:02d}/{today.day:02d}/{today.year}"
         elif _re.search(r"dd\s*[/.]\s*mm\s*[/.]\s*yyyy", hint):
             value = f"{today.day:02d}/{today.month:02d}/{today.year}"
+        # The box's own written format, with its own separator.
+        written = _re.search(r"\b(mm|dd)([./-])(mm|dd)\2yyyy\b", hint)
+        if written and written.group(1) != written.group(3):
+            shown = {"mm": f"{today.month:02d}", "dd": f"{today.day:02d}"}
+            value = written.group(2).join((shown[written.group(1)], shown[written.group(3)], str(today.year)))
         return {
             "status": "planned", "intent": intent, "action": "fill_text",
             "value": value, "confidence": 0.99,
