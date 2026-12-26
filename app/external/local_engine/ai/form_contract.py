@@ -477,7 +477,9 @@ def scalar_answer(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, (str, int)):
-        return str(value).strip()
+        text = str(value).strip()
+        # The schema's own placeholder ("<answer>") is not an answer.
+        return "" if re.fullmatch(r"<[\w .,/|-]{1,60}>", text) else text
     if isinstance(value, float) and math.isfinite(value):
         return str(value)
     raise ValueError("answer must be a finite scalar")

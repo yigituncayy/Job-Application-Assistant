@@ -17,6 +17,7 @@ on purpose; nothing is invented to fill it.
 from __future__ import annotations
 
 from functools import lru_cache
+import json
 import re
 from typing import Any
 
@@ -328,6 +329,20 @@ def _has_word(text: str, words: tuple[str, ...]) -> bool:
 _NATIVE_LANGUAGE_RX = re.compile(
     r"native language|mother tongue|anyanyelv|muttersprache|moedertaal|lengua materna|"
     r"langue maternelle|lingua madre|ana ?dil", re.I)
+
+
+_SECTION_TITLE_JS = r"""el => {
+  const H = 'h1,h2,h3,h4,legend,[role="heading"]';
+  for (let n = el, d = 0; n && d < 30; d += 1) {
+    for (let p = n.previousElementSibling, k = 0; p && k < 40; k += 1, p = p.previousElementSibling) {
+      const all = p.matches(H) ? [p] : [...p.querySelectorAll(H)];
+      const said = (all.pop()?.innerText || '').replace(/\s+/g, ' ').trim();
+      if (said) return said.slice(0, 120);
+    }
+    n = n.parentElement || n.getRootNode()?.host || null;
+  }
+  return '';
+}"""
 
 
 class RepeatRowsMixin(FormEngineConstants):
@@ -1165,10 +1180,45 @@ class RepeatRowsMixin(FormEngineConstants):
             return "start_date" if at - first < half else "end_date"
         return ""
 
+    def _section_title(self, field: DetectedField) -> str:
+        """The heading drawn above the section this box sits in (cached per DOM)."""
+        cache = self.__dict__.setdefault("_section_titles", {})
+        key = (getattr(self, "_last_dom_signature", None), str(field.key or ""))
+        if key not in cache:
+            if len(cache) > 400:
+                cache.clear()
+            try:
+                cache[key] = normalize_text(str(self._scope.locator(
+                    f'[data-eaa-field="{field.key}"]').first.evaluate(_SECTION_TITLE_JS, timeout=1_000) or ""))
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_section_title")
+                return ""
+        return cache[key]
+
+    def _high_school_box(self, field: DetectedField) -> bool:
+        """A box of a HIGH SCHOOL section, when no high school is on record.
+
+        A bank's form has "High School Qualification" above "Academic
+        Qualifications": the university, its years and an invented grade were
+        written there (2026-12-26). Only the record can name a high school.
+        """
+        if field.kind in {"checkbox", "radio", "file"} or not _has_word(
+                normalize_text(field.label), _words("school", "degree", "grade", "from", "to", "start", "end", "date", "year", "field", "major", "title")):
+            return False
+        rx = r"\b(?:high school|secondary (?:school|education)|liceo|lyceum|abitur)\b"
+        title = self._section_title(field)
+        # "High School / College Education" holds the university too.
+        if not re.search(rx, title) or re.search(r"\b(?:college|university|higher|academic)\b", title):
+            return False
+        return not any(re.search(rx + r"|\blise", normalize_text(json.dumps(r, ensure_ascii=False, default=str)))
+                       for r in self._history_records("education"))
+
     def _repeat_row_answer(
         self, field: DetectedField, observe_only: bool = False,
     ) -> tuple[str, str] | None:
         """("answer", v), ("blank", "") when the record is silent, ("surplus", "") past the last record, or None."""
+        if self._high_school_box(field):
+            return ("surplus", "")
         info = self._repeat_row_map().get(str(field.key or "")) or self._numbered_row_info(field)
         editor = False
         info = self._flat_row_info(field, info) or info
