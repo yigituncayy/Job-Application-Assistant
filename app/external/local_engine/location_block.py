@@ -118,6 +118,10 @@ _EXPLICIT_RULES = tuple(
         # based in the location listed on this job posting. Remote does not
         # mean the position is open worldwide." The run fought the Province box.
         r"\bplease\s+only\s+apply\s+if\s+you\s+(?:are|live|reside)\s+(?:currently\s+)?(?:based|located|living|residing)?\s*in\s+the\s+(?:location|country|region|city)\b",
+        # THE EMPLOYER'S FIREWALL ANSWERED, NOT THE SITE (TCS, 2026-12-26): "Your
+        # request is blocked by ... Security Policy", F5's "The requested URL was
+        # rejected". Nothing to press, and it is not worked around.
+        r"\byour\s+request\s+(?:is|was|has\s+been)\s+blocked\s+by\b|\brequested\s+url\s+was\s+rejected\b",
         r"\bremote\s+does\s+not\s+mean\s+(?:the\s+)?(?:position|role|job)\s+is\s+open\s+(?:worldwide|globally|to\s+all\s+countries)\b",
         r"\bcandidates\s+must\s+be\s+(?:located|based|residing|resident)\s+in\s+the\s+same\s+(?:country|city|region)\s*(?:,\s*(?:city|region)\s*)?(?:,?\s*or\s+(?:region|city))?\s+where\s+the\s+(?:job|position|role)\s+is\s+(?:posted|based|located)\b",
     )
