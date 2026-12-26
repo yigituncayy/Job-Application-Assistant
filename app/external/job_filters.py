@@ -225,7 +225,7 @@ def citizens_only(advert: str) -> str:
 _NO_SPONSOR = re.compile(
     r"(?i)\b(?:(?:will|do|does|can|is|are) ?(?:not|n[o'\u2019]t)|cannot|can['\u2019]t|won['\u2019]t|unable to|not able to|"
     r"not eligible for|no|without)\b[^.\n]{0,60}\b(?:sponsor(?:ship|ed)?|visa support)\b"
-    r"|\bsponsorship\b[^.\n]{0,40}\bnot (?:be )?(?:available|provided|offered|possible)")
+    r"|\bsponsorship\b[^.\n]{0,130}\bnot (?:be )?(?:available|provided|offered|possible)")
 _OTHER_SPONSOR = re.compile(
     # "work remotely from your country of residence (we do not provide visa sponsorship)" suits the applicant.
     r"(?i)from your (?:own |home )?country|country of residence|from anywhere|export|clearance|\b(?:executive|project|programme?|event|clinical|study|security|agency|government) sponsor|"

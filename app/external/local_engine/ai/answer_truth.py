@@ -414,7 +414,11 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         if re.search(r"\bwith or without\b", q) and re.search(r"\b(?:able|can you|perform|capable)\b", q) \
                 and not _NEGATED.search(re.sub(r"\bwith or without\b", " ", q)):
             return "yes", "can do the job without adjustments"
-        if re.search(r"\b(?:require|requires|need|requesting|request|want to request|would you like)\b", q) \
+        # "Are you able to, and do you agree to, comply with our in-office policy,
+        # which currently requires ... (accommodations ...)" asks about the office:
+        # it was sent No (Alarm.com, 2026-12-26).
+        asks_ability = re.match(r"(?:are you (?:able|willing|comfortable|prepared)|can you|do you agree|will you be able)\b", q)
+        if not asks_ability and re.search(r"\b(?:require|requires|need|requesting|request|want to request|would you like)\b", q) \
                 and not re.search(r"\b(?:housing|relocat\w*|rent|visa|sponsor\w*|salary|with or without|without)\b", q):
             return "no", "no adjustments needed (record)"
     # A TRADE OUTSIDE IT IS A RECORD: "Do you have experience in installing
