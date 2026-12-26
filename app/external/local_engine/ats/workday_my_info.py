@@ -53,7 +53,7 @@ DEVICE_TYPE: tuple[str, ...] = (
     # Oak Valley Health: "Landline / Mobile (SMS Capable)" -- compared
     # literally, "Mobile" found no row and Next stayed blocked (2026-11-20).
     "Mobile (SMS Capable)", "Personal Mobile", "Personal Cell", "Cell Phone", "Mobile/Cell",
-    "Mobile Telephone", "Home Cellular",
+    "Mobile Telephone", "Home Cellular", "Mobile Personal", "Mobile - Personal", "Mobile (Personal)", "Personal - Mobile",
     "Portable", "Téléphone mobile", "Mobiel", "Cellulare", "Móvil", "Celular",
     "Telefon komórkowy", "Cep Telefonu",
 )

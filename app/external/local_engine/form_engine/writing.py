@@ -1197,8 +1197,13 @@ class FieldWriterMixin(FormEngineConstants):
             state = target.evaluate(
                 "el => { let w = el; for (let k = 0; k < 4 && w.parentElement; k++) w = w.parentElement;"
                 " return {v: el.value || '', bad: el.getAttribute('aria-invalid') === 'true',"
-                " said: (w.innerText || '').slice(0, 400)}; }") or {}
+                " native: ['date', 'month'].includes(el.type), said: (w.innerText || '').slice(0, 400)}; }") or {}
         except Exception:  # noqa: BLE001
+            return False
+        # THE BROWSER'S OWN DATE BOX HAS ONE FORMAT. It held 1 April correctly;
+        # typing "01/04/2025" into its segments made it 4 January, and the
+        # right date was never seen again (Happydance form, 2026-12-26).
+        if state.get("native"):
             return False
         refused = bool(state.get("bad")) or not str(state.get("v") or "").strip() \
             or bool(re.search(r"(?i)valid date|g[üu]ltiges datum|date valide|fecha v[aá]lida|data valida|geldige datum", str(state.get("said") or "")))
