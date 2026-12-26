@@ -138,6 +138,20 @@ def _workday_down_behind_not_found(page, text: str) -> bool:
         return False
 
 
+def _behind_bot_check(page) -> bool:
+    """The whole page is a bot check: a short notice and nothing to fill in."""
+    try:
+        text = str(page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 3000)") or "")
+        if len(text) > 1500 or page.locator("input:not([type=hidden]):visible, textarea:visible").count():
+            return False
+        return bool(re.search(
+            r"(?i)performing security verification|verify(?:ing)? (?:that )?you are (?:not a bot|human)|"
+            r"checking (?:if the site connection is secure|your browser)", text))
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "_behind_bot_check")
+        return False
+
+
 def _page_in_maintenance(page) -> bool:
     """The page is a maintenance notice: by its address or its own sentence."""
     try:
@@ -5136,6 +5150,11 @@ class LocalFallbackProcessor:
                         status = "CAPTCHA_PENDING" if not missing else "LOCAL_MANUAL_REQUIRED"
                         note = "form tamam; CAPTCHA + gönder sende" if not missing else (
                             "eksik: " + ", ".join(missing[:6]))
+                        # A bot check in front of the whole site has no form
+                        # behind it yet: moovijob was filed "form tamam" with
+                        # nothing filled (2026-12-26). R carries the job on.
+                        if not missing and _behind_bot_check(page):
+                            note = "site bot kontrolünde, form henüz doldurulmadı; kutuyu tikle, sonra R"
                         # A CAPTCHA ON THE REGISTRATION PAGE IS NOT THE
                         # APPLICATION (user, 2026-10-19: SuccessFactors). The
                         # person's tick only creates the account; the form
