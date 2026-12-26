@@ -238,6 +238,11 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     ):
         from ...exceptions import ManualCheckpoint
         raise ManualCheckpoint(f"ATS sağlayıcısının kendi sitesine çıkıldı ({host}); başvuru değil", code="vendor_site", recoverable=False)
+    # AN EMPLOYER'S TEST SYSTEM TAKES NO APPLICATIONS. CPS Energy's advert led to
+    # an Oracle "-dev1" host whose server refused every Submit (2026-12-26).
+    if re.fullmatch(r"[\w]+-(?:dev|test)\d*\.fa\.(?:[\w-]+\.)*oraclecloud\.com", host):
+        from ...exceptions import ManualCheckpoint
+        raise ManualCheckpoint(f"İşverenin deneme sistemi ({host}); başvuru alınmıyor", code="vendor_site", recoverable=False)
     # A US FEDERAL JOB IS FOR US CITIZENS, and its questionnaire is signed
     # under penalty of law. The run filled one for the Army Corps in
     # Wiesbaden (2026-12-12), "I did not use a large language model" included.

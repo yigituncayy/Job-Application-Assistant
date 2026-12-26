@@ -633,7 +633,7 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         record = normalize_text(str(personal.get("criminal_record") or ""))
         if record in {"no", "false", "none"}:
             return "no", "no criminal record"
-    if re.search(r"\b(?:driv\w*(?: s)? licen[cs]e|fuhrerschein|rijbewijs|permis de conduire)\b", q) and not negated and not re.search(
+    if re.search(r"\b(?:driv\w*(?: s)? licen[cs]e|cdl|fuhrerschein|rijbewijs|permis de conduire)\b", q) and not negated and not re.search(
             # "Driver's License Number / Class / State" asks for a detail of the
             # licence, never Yes or No (City of Atlanta got "Yes", 2026-12-25).
             r"\b(?:number|no|nr|nummer|class(?:es)?|state|province|country|expir\w*|issu\w*|type|categor\w*|endorsements?)\W*$", q):
@@ -646,6 +646,10 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         # 5", Ontario "G/G2", "AZ/DZ" (Calgary job answered Yes, 2026-12-21).
         if re.search(r"\bclass [1-7]\b|\b(?:g|g1|g2|az|dz)\b(?: class)? (?:driv\w*(?: s)? )?licen[cs]e", q) and applicant.home().iso2 != "CA":
             return "no", "the licence on record is not a provincial class"
+        # A lorry or bus licence is its own class (CPS Energy was told Yes, 2026-12-26).
+        if re.search(r"\b(?:cdl|commercial driv\w*)\b", q) and " or " not in f" {q} " and not re.search(
+                r"\b(?:C|CE|C1|C1E|D|DE|D1)\b", str(prefs.get("driving_license_classes") or "").upper()):
+            return "no", "no commercial licence class on record"
         if prefs.get("driving_license") is True and not re.search(r"\b(?:c|ce|d|cdl|commercial|truck|forklift)\b", q):
             return "yes", "driving licence " + str(prefs.get("driving_license_classes") or "")
     # "Is there anything that may affect your ability to obtain these checks?"
