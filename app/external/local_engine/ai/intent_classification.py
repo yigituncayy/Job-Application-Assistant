@@ -17,7 +17,10 @@ _LEGAL_AGE_RX = re.compile(
 )
 # "If you do not meet the minimum age ..., do you have the relevant work
 # authorization?" asks about authorization; the applicant is of age, the answer is No.
-_UNDER_AGE_FOLLOWUP_RX = re.compile(r"\bif you (?:do not|don t|dont|are not|aren t) (?:meet|of)\b")
+# "If under 18 years of age, do you have a work permit?" is the same follow-up
+# (CareDx was told Yes, 2026-12-26).
+_UNDER_AGE_FOLLOWUP_RX = re.compile(r"\bif you (?:do not|don t|dont|are not|aren t) (?:meet|of)\b"
+                                    r"|^if (?:you are |you re )?(?:under|below|younger than) (?:the age of )?1[4-9]\b")
 from .intent_history import (
     _FORMER_EMPLOYEE_MARKERS,
     asks_current_pay,
