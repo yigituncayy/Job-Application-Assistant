@@ -131,6 +131,13 @@ _REQ_RX = re.compile(
 _OPTIONAL_RX = re.compile(r"(?i)\b(?:plus|nice to have|advantage|advantageous|asset|bonus|preferred|desirable|beneficial|would be|ideally|or english|english or)\b")
 
 
+#: A requirements TABLE puts the language and its level in two cells: "Dutch or
+#: French" / "Full professional proficiency" (Luxembourg, 2026-12-26).
+_TABLE_ROW_RX = re.compile(
+    rf"(?:^|\n)[ \t]*((?:{_REQ_LANGS})(?:[ \t]*(?:,|/|&|and|or)[ \t]*(?:{_REQ_LANGS}))*)[ \t]*\n\s*"
+    r"(?:full professional|professional working|native|fluent|business fluent|[bc][12]\b|c1/c2)[^\n]*", re.I)
+
+
 def required_language(text: str) -> str:
     """A language the advert REQUIRES that the applicant does not speak, '' otherwise.
 
@@ -138,6 +145,17 @@ def required_language(text: str) -> str:
     the Dutch language (minimum B2 level)"; it was opened and filled
     (2026-12-11). A language named as a plus/advantage, or as an alternative
     to English, does not count."""
+    for row in _TABLE_ROW_RX.finditer(str(text or "")):
+        names = [name.casefold() for name in re.findall(_REQ_LANGS, row.group(1), re.I)]
+        # The end of a form's language list ("Turkish / Ukrainian / Native") is
+        # no table row: the line above it is a language too.
+        above = str(text)[:row.start()].rstrip().rsplit("\n", 1)[-1]
+        if re.fullmatch(rf"\s*(?:{_REQ_LANGS}|english|vietnamese|thai|hindi|urdu)\s*", above, re.I):
+            continue
+        # "Dutch or French": one the applicant works in would do.
+        if names and not _OPTIONAL_RX.search(row.group(0)) and not any(
+                applicant.language_code(name) in applicant.working_language_codes() for name in names):
+            return names[0]
     for sentence in re.split(r"(?<=[.!?•\n;])\s+|\s+[•·▪]\s+", str(text or "")):
         # The form's own typed answer ("I have a basic proficiency in German
         # (A2)") is no demand; an English-only job was dropped on it (2026-12-25).
