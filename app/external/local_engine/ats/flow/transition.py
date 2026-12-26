@@ -77,6 +77,18 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         )
     except Exception:
         implicit_submit = False
+    # A BARE "SAVE" IN A POP-UP KEEPS THE POP-UP. isolved's "update your contact
+    # information" card was taken for the send and the job ended UNCONFIRMED
+    # before its first step (2026-12-27).
+    if implicit_submit and re.fullmatch(r"(?i)\W*(?:save|ok|update|speichern|enregistrer|guardar|salva|opslaan|kaydet)\W*", str(label or "")):
+        try:
+            if action.evaluate(
+                "el => { const s = window.__EAA && window.__EAA.surface ? window.__EAA.surface() : null;"
+                " return Boolean(s && s.contains(el)) || Boolean(el.closest('[role=dialog],[aria-modal=true],.modal,.modal-dialog')); }"
+            ):
+                implicit_submit = False
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "transition.save_in_dialog")
     # THE SITE'S OWN NAME FOR ITS BUTTON, AND THE SHARED VOCABULARY. The
     # regex below is English/Turkish/German-absenden only; Workday de-DE's
     # "Übermitteln" (data-automation-id="pageFooterSubmitButton") passed as a
@@ -169,6 +181,11 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     # plain Next, past every final check (2026-12-25).
     if submit_like and not answer_bearing_before and not wrote_this_job and not draft_summary(adapter.page):
         submit_like = False
+    # "Upload Files" stores a document; the send comes steps later (isolved:
+    # the job ended UNCONFIRMED on its second of eight steps, 2026-12-27).
+    if submit_like and re.fullmatch(r"(?i)\W*upload(?: (?:your |the )?(?:files?|documents?|resume|cv))?\W*", str(label or "")):
+        submit_like = False
+        hard_submit = False
     # A START BOX OF NAME + EMAIL UNDER AN "APPLY NOW" IS THE ENTRY. Workwolf
     # (Lynn Rodens): "Start Application" = First name / Last name / Email +
     # "Apply now!"; the rescued contact values were not receipts, so the

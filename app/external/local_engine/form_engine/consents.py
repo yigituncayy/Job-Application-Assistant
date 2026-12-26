@@ -711,7 +711,7 @@ class ConsentMixin(FormEngineConstants):
                         +'[class*="checkbox" i],[class*="check-box" i]'
                       )];
                       for(const el of controls){
-                        if(handled.has(el)) continue;
+                        if(handled.has(el) || el.closest?.('[data-eaa-other-card]')) continue;
                         const wrapper=wrapperFor(el);
                         const clickable=(
                           el.closest?.('label')
@@ -750,7 +750,7 @@ class ConsentMixin(FormEngineConstants):
                       )].filter(visible);
                       for(const textNode of textNodes){
                         const raw=clean(textNode.innerText||textNode.textContent||'');
-                        if(raw.length<12 || raw.length>1800) continue;
+                        if(raw.length<12 || raw.length>1800 || textNode.closest?.('[data-eaa-other-card]')) continue;
                         if(!legalRx.test(raw)) continue;
                         if(declineRx.test(raw)) continue;
                         if(marketingRx.test(raw) || futureRx.test(raw)) continue;

@@ -30,6 +30,7 @@ NEXT_WORDS: tuple[str, ...] = (
     # softgarden (EOS): an accordion of three steps; section 2's own button
     # is "to the last step" and the engine pressed section 1's "to the next
     # step" above it instead, so section 3 was never filled (2026-11-14).
+    "proceed to next step", "proceed to the next step", "continue to next step", "continue to the next step",
     "to the next step", "to the last step", "last step", "go to the last step",
     "zum letzten schritt", "zum nächsten schritt", "zum nachsten schritt",
     # Google Careers: the profile page's only way on (9 jobs LOOPed on

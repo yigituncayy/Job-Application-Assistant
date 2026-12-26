@@ -3360,6 +3360,14 @@ class FileUploadMixin(FormEngineConstants):
                 self._logged_suppressed_operations.add("file:resume")
             return True
 
+        # THE SITE ALREADY HOLDS IT. isolved lists the saved draft's CV under
+        # "Submitted Documents"; chosen again it turned Next into an "Upload
+        # Files" that never ended (2026-12-27).
+        if self._resume_upload_persisted_anywhere(self._pdf_twin(Path(str(self.files.resume))).name):
+            print("      ✓ Resume/CV: sayfada zaten kayıtlı; yeniden yüklenmiyor")
+            self._file_upload_receipts["resume"] = resume_name
+            return True
+
         # An input-less "+" card (SuccessFactors) is answered structurally in
         # about a second; the crawl below spent 5.7 s there and found nothing.
         if not self._native_file_input_present():

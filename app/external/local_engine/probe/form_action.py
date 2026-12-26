@@ -58,8 +58,18 @@ _SCAN_JS = (
         return null;
       };
       const tagged = E.deepQueryAll('[data-eaa-field]')
-        .filter((el) => !(S && E.inert(el, S)));
-      const anchors = [...new Set(tagged.map(anchorOf).filter(Boolean))];
+        .filter((el) => !(S && E.inert(el, S)) && !E.closestDeep(el, '[data-eaa-other-card]'));
+      let anchors = [...new Set(tagged.map(anchorOf).filter(Boolean))];
+      // A help bar fixed under the page ("Need Help? Search ... Go") is no field
+      // of the form in the page: it made the whole page the form (2026-12-27).
+      const pinned = (el) => {
+        for (let n = el, d = 0; n && n !== document.body && d < 12; n = parentOf(n), d++) {
+          try { if (getComputedStyle(n).position === 'fixed') return true; } catch (_) { return false; }
+        }
+        return false;
+      };
+      const settled = anchors.filter((a) => !pinned(a));
+      if (settled.length) anchors = settled;
       if (!anchors.length) return {fields: 0, rows: []};
 
       // Smallest container holding every answered field.
@@ -123,7 +133,7 @@ _SCAN_JS = (
       };
       // Inputs that are not ours and not inside our container: another form.
       const foreign = E.deepQueryAll(CONTROLS).filter((el) =>
-        !el.hasAttribute('data-eaa-field')
+        (!el.hasAttribute('data-eaa-field') || E.closestDeep(el, '[data-eaa-other-card]'))
         && E.live(el, 0, 0, S)
         && !E.containsDeep(owner, el)
       ).slice(0, 60);
@@ -141,7 +151,7 @@ _SCAN_JS = (
       for (const el of E.deepQueryAll(ACTIONS + ',input[type="image"]')) {
         if (rows.length >= 60) break;
         if (!E.live(el, 12, 12, S) || !E.enabled(el)) continue;
-        if (el.hasAttribute('data-eaa-field')) continue;
+        if (el.hasAttribute('data-eaa-field') || E.closestDeep(el, '[data-eaa-other-card]')) continue;
         const text = E.actionText(el);
         const type = String(el.getAttribute('type') || '').toLowerCase();
         const tag = el.tagName.toLowerCase();
@@ -218,7 +228,7 @@ _AUXILIARY = re.compile(
     r"\b(?:remove|delete|entfernen|löschen|loeschen|clear|reset|upload|browse|choose file"
     r"|select file|attach|hochladen|durchsuchen|datei|print|download|share|save (?:as )?draft"
     r"|save for later|save progress|entwurf|preview|vorschau|edit|bearbeiten|change|ändern"
-    r"|show more|mehr anzeigen|read more|close|schließen|schliessen|dismiss|skip to|paste"
+    r"|common (?:job )?questions|show more|mehr anzeigen|read more|close|schließen|schliessen|dismiss|skip to|paste"
     # PeopleAdmin's section jumper ("Go to Section: [Demographics] [Go]") sat
     # under the last field and won over Save & Continue four times (CNC).
     r"|^\s*go\s*$"

@@ -406,7 +406,7 @@ class FieldRescueMixin(FormEngineConstants):
                     // "Enter the employee BNY email address or N/A": N/A was overwritten
                     // with the applicant's own address three times (2026-12-26).
                     if(semantic && /\b(employee|colleague)\b.{0,30}\b(e-?mail|phone|name)\b|\bor n ?\/? ?a\b/.test(ownLabel)) continue;
-                    if(el.getAttribute && el.getAttribute('data-eaa-deliberate-blank')) continue;
+                    if((el.getAttribute && el.getAttribute('data-eaa-deliberate-blank')) || el.closest?.('[data-eaa-other-card]')) continue;
                     // A REFEREE'S ROW: its Email sits beside "Reference Name 2" and
                     // names nobody itself (Flexjet got the applicant's e-mail x3).
                     if(semantic && (n=>{for(let a=n.parentElement,d=0;a&&d<6;d+=1,a=a.parentElement){const k=a.querySelectorAll('input:not([type=hidden]),select,textarea').length;if(k>8)break;if(k>=2&&/(^|[^a-z])(referen|referee)/i.test(String(a.innerText||'').slice(0,400)))return true;}return false;})(el)) continue;
@@ -891,7 +891,7 @@ class FieldRescueMixin(FormEngineConstants):
                     // "Enter the employee BNY email address or N/A": N/A was overwritten
                     // with the applicant's own address three times (2026-12-26).
                     if(semantic && /\b(employee|colleague)\b.{0,30}\b(e-?mail|phone|name)\b|\bor n ?\/? ?a\b/.test(ownLabel)) continue;
-                    if(el.getAttribute && el.getAttribute('data-eaa-deliberate-blank')) continue;
+                    if((el.getAttribute && el.getAttribute('data-eaa-deliberate-blank')) || el.closest?.('[data-eaa-other-card]')) continue;
                     // A REFEREE'S ROW: its Email sits beside "Reference Name 2" and
                     // names nobody itself (Flexjet got the applicant's e-mail x3).
                     if(semantic && (n=>{for(let a=n.parentElement,d=0;a&&d<6;d+=1,a=a.parentElement){const k=a.querySelectorAll('input:not([type=hidden]),select,textarea').length;if(k>8)break;if(k>=2&&/(^|[^a-z])(referen|referee)/i.test(String(a.innerText||'').slice(0,400)))return true;}return false;})(el)) continue;

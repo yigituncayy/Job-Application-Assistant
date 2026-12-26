@@ -1561,7 +1561,7 @@ class FieldExtractionMixin(FormEngineConstants):
             and not (len(field.options or []) >= 2 and all(
                 re.search(r"\b\d+\s+items?(?:\(s\))?\s*$", str(option), re.I) for option in field.options))
         ]
-        result = self._drop_job_alert_card(result)
+        result = self._drop_help_search(self._drop_job_alert_card(result))
         result.sort(key=lambda field: float(field.top or 0.0))
         result = self._dial_before_number(result)
         # Paylocity's address block abroad says "Locality" and "Administrative
@@ -1660,6 +1660,33 @@ class FieldExtractionMixin(FormEngineConstants):
         moved = {id(f) for f in dials}
         return [*fields[:first], *dials, *(f for f in fields[first:] if id(f) not in moved)]
 
+    def _drop_help_search(self, fields: list[DetectedField]) -> list[DetectedField]:
+        """isolved's bar "Need Help? Search the Help Content [Go] [Common Job
+        Questions]" is no question: "Go" was pressed instead of "Proceed to
+        Next Step" and the run ended on a help site (2026-12-27)."""
+        asks = re.compile(r"(?i)\bsearch (?:the |our )?(?:faqs?|help|knowledge ?base|support)\b|\bneed help\b")
+        found = [f for f in fields if f.key and not f.required and f.kind in {"text", "combobox", "search"}
+                 and asks.search(f"{f.label} {f.context_text or ''}"[:300]) and len(str(f.label or "")) < 60]
+        dropped = set()
+        for field in found:
+            try:
+                if self._scope.evaluate(r"""key => {
+                  const el = document.querySelector(`[data-eaa-field="${CSS.escape(key)}"]`);
+                  if (!el || !/search (the |our )?(faq|help|knowledge|support)|need help/i.test([el.placeholder, el.getAttribute('aria-label'), el.title].join(' '))) return false;
+                  let card = el;
+                  for (let n = el.parentElement, d = 0; n && d < 5; d += 1, n = n.parentElement) {
+                    if (n.querySelectorAll('input:not([type=hidden]),select,textarea').length > 1 || n === document.body) break;
+                    if ((n.innerText || '').length > 200) break;
+                    card = n;
+                  }
+                  card.setAttribute('data-eaa-other-card', '1');
+                  return true;
+                }""", field.key):
+                    dropped.add(id(field))
+            except Exception as _obs_exc:  # noqa: BLE001 - cannot tell means keep
+                obs.swallowed(_obs_exc, "_drop_help_search")
+        return [f for f in fields if id(f) not in dropped] if dropped else fields
+
     def _drop_job_alert_card(self, fields: list[DetectedField]) -> list[DetectedField]:
         """A job-alert card beside the application is not the application.
 
@@ -1686,7 +1713,10 @@ class FieldExtractionMixin(FormEngineConstants):
                       const ctl=n.querySelectorAll('input:not([type=hidden]),select,textarea').length;
                       if(ctl>8 || n.querySelector('input[type=file]')) break;
                       if([...n.querySelectorAll('button,input[type=submit],[role=button]')].some(b=>/^\s*(?:continue|next|apply|submit|weiter|bewerben)\b/i.test(b.innerText||b.value||''))) break;
-                      if(rx.test((n.innerText||'').slice(0,600))){ out.push(key); break; }
+                      if(rx.test((n.innerText||'').slice(0,600))){
+                        // Every other reader (contact rescue, consents, the form's
+                        // button) leaves this card alone too (Georgia, 2026-12-27).
+                        n.setAttribute('data-eaa-other-card','1'); out.push(key); break; }
                     }
                   }
                   return out;
