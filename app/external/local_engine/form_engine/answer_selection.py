@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from app import applicant
 
+import json
 import re
 from pathlib import Path
 from dataclasses import dataclass, replace
@@ -805,6 +806,11 @@ def _date_part_of_field(field: DetectedField) -> str:
         if (words and words[-1] in vocab) or dom.startswith(f"{name}-") or dom.startswith(f"{name}_"):
             return name
     return ""
+
+
+#: "Please list persons, at least 2, we may contact who know your qualifications."
+_PEOPLE_TO_CONTACT_RX = re.compile(
+    r"(?i)\b(?:list|provide|name|give|enter)\b.{0,30}\b(?:persons?|people|individuals|contacts)\b.{0,60}\b(?:contact|know|vouch|speak)")
 
 
 def _date_for_part(field: DetectedField, answer: str) -> str:
@@ -3937,6 +3943,30 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
         _skip(ignored_optional, selected_field, "referans kaydi yok")
         print(f"      [TRUTH-GUARD] {str(selected_field.label or '')[:60]}: referans kaydı yok, uydurulmaz")
         return None
+    # NOBODY ELSE'S ADDRESS IS EVER MADE UP. A box read as "No" asked for two
+    # people to contact: the model wrote a manager and a professor at
+    # "...@<employer>.example" and it was sent (Paylocity, 2026-12-26). Whatever
+    # the label says, an address that is neither the applicant's nor printed on
+    # the page is an invented person.
+    if selected_field.kind in {"text", "textarea"} and ("@" in str(answer) or _PEOPLE_TO_CONTACT_RX.search(
+            str(selected_field.label or "")) or re.search(r"\bJ(?:ohn|ane) (?:Doe|Smith)\b", str(answer))):
+        held = json.dumps(dict(engine.profile_data or {}), ensure_ascii=False).casefold()
+        shown = f"{selected_field.label} {getattr(selected_field, 'context_text', '') or ''}".casefold()
+        strangers = [m for m in re.findall(r"[^\s@,;:<>()]+@[^\s@,;:<>()]+\.\w+", str(answer).casefold())
+                     if m not in held and m not in shown]
+        strangers += re.findall(r"\bJ(?:ohn|ane) (?:Doe|Smith)\b", str(answer))
+        if _PEOPLE_TO_CONTACT_RX.search(str(selected_field.label or "")) \
+                and str(answer).strip() != "References available on request." \
+                and not list((dict(engine.profile_data or {})).get("references") or []):
+            strangers.append("people to contact")
+        if strangers:
+            print(f"      [TRUTH-GUARD] {str(selected_field.label or '')[:60]}: uydurulmuş kişi/adres yazılmaz")
+            obs.event("answer.invented_contact_blocked", level="WARNING", label=str(selected_field.label or "")[:120])
+            if selected_field.kind != "textarea" or not selected_field.required:
+                engine._mark_deliberate_blank(selected_field)
+                _skip(ignored_optional, selected_field, "uydurulmus kisi")
+                return None
+            answer = "References available on request."
     # THE RECOMMENDER IS SOMEBODY ELSE. Telekom's "If you were recommended by an
     # employee, please enter the email address of the recommender person" got
     # the applicant's own address, whoever answered (2026-12-22).

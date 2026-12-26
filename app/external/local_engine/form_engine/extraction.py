@@ -1591,6 +1591,18 @@ class FieldExtractionMixin(FormEngineConstants):
                         break
                     other.label = f"Referee {str(other.label).strip()}"
                 box.label = f"Referee {str(box.label).strip()}"
+        # A writing box named after the radio question ABOVE it (or its last row,
+        # "No") while its own block asks something else: the block is right
+        # (Paylocity "Please list persons ... we may contact", 2026-12-26).
+        for above, box in zip(result, result[1:]):
+            own = " ".join(str(box.context_text or "").split())
+            said = normalize_text(re.sub(r"\([^)]*\)", " ", str(box.label or "")))
+            if box.kind not in {"text", "textarea"} or above.kind != "radio" or not said or not 15 <= len(own) <= 700:
+                continue
+            before = normalize_text(re.sub(r"\([^)]*\)", " ", str(above.label or "")))
+            if (said in {"yes", "no"} or before.startswith(said)) and said not in (
+                    normalize_text(own) if said not in {"yes", "no"} else ""):
+                box.label = re.sub(r"\s*(?:\(required\)|\*)\s*$", "", own, flags=re.I)
         # A second "First Name ... Relationship" further down is somebody else:
         # the applicant went out as their own referee (Dayforce, 2026-12-26).
         names = [pos for pos, box in enumerate(result) if re.fullmatch(r"(?i)\W*(?:first|full) name\W*", str(box.label or ""))]

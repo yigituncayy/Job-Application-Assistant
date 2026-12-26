@@ -277,8 +277,10 @@ def classify_intent(
         return "OTHER_PARTY_CONTACT"
     # "Please provide three (3) professional references." without a word about
     # phones is the same request (CareDx looped on it, 2026-12-26).
-    if str(kind or "").casefold() == "textarea" and not options and intent == "UNKNOWN" and re.match(
-            r"(?:please )?(?:provide|list|give|enter|include|add)\b.{0,30}\breferences\b(?! (?:to|number|code|id)\b)", own_label):
+    # "...their name and phone number" at its end does not make it his own phone.
+    if str(kind or "").casefold() == "textarea" and not options and (intent == "UNKNOWN" or intent.startswith("PROFILE_")) and re.match(
+            r"(?:please )?(?:provide|list|give|enter|include|add)\b.{0,30}\b(?:references\b(?! (?:to|number|code|id)\b)"
+            r"|(?:persons|people|individuals)\b.{0,30}\bwe may contact\b)", own_label):
         return "OTHER_PARTY_CONTACT"
     return intent
 

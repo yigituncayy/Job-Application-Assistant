@@ -30,7 +30,7 @@ def resolve(
         # "LIST THREE REFERENCES (name, email, phone)" in one writing box: no name
         # is on record and none is invented, but the stop left the rest of the
         # form empty (JazzHR, 2026-12-25). The usual true sentence answers it.
-        if required and kind == "textarea" and re.search(r"\breferences\b", normalize_text(question)):
+        if required and kind == "textarea" and re.search(r"\breferences\b|\bwe may contact\b", normalize_text(question)):
             return {
                 "status": "planned", "intent": intent, "action": "fill_text",
                 "value": "References available on request.", "confidence": 0.97, "grounding_keys": [],

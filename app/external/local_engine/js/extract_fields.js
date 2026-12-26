@@ -4604,7 +4604,9 @@
                 if (idTail && /^\s*\d+\.\s*\S/.test(String(label || ''))) {
                   ownLabel = idTail.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
                 }
-                if (/^\s*(answer|your answer|response|your response|antwort|réponse|reponse|respuesta|risposta)\s*\*?\s*$/i.test(String(label || ''))) {
+                // "No" is the radio row above the box, never its question (Paylocity
+                // "Please list persons ... we may contact", 2026-12-26).
+                if (/^\s*(answer|your answer|response|your response|antwort|réponse|reponse|respuesta|risposta|yes|no)\s*\*?\s*$/i.test(String(label || ''))) {
                   const group = node.closest('[role="group"][aria-labelledby]');
                   const heads = group ? String(group.getAttribute('aria-labelledby') || '').split(/\s+/)
                     .map(id => document.getElementById(id)).filter(Boolean) : [];
