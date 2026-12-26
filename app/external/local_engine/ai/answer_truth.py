@@ -394,6 +394,12 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
             r"^(?:i|we) (?:hereby )?(?:have read|agree|consent|accept|understand)\b", q) \
             and re.search(r"\b(?:personal data|privacy|data protection|application documents)\b", q):
         return None
+    # A MEDICAL LICENCE IS A RECORD, and the record holds none (Sunshine Act
+    # questions of medical companies, 2026-12-26).
+    if re.search(r"\byou are (?:currently )?a |\bare you (?:currently )?a |\bdo you (?:currently )?hold ", q) and re.search(
+            r"\b(?:licen[sc]ed (?:physician|doctor|dentist|nurse|pharmacist|healthcare professional|health care professional)"
+            r"|(?:physician|doctor|dentist|nurse|pharmacist|medical) licen[sc]ed?)\b", q):
+        return "no", "no medical licence on record"
     # AN AGE IS READ FROM THE BIRTH DATE: "at least 16 / 19 years of age",
     # "less than 65 years old".
     age_ask = re.search(r"\b(\d{2})\s*(?:years?|yrs?)?(?: s)? ?(?:of age|old|or older|of age or older)\b", q)

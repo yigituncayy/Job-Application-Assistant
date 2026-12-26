@@ -2134,6 +2134,12 @@ class FieldExtractionMixin(FormEngineConstants):
             }
         ):
             hinted = ""
+        # A paragraph that mentions a place is not that place either: "For
+        # compliance with Federal and State ... Laws ... inform us if you are a
+        # physician" (Yes / No) became Province / State (BD, 2026-12-26).
+        if kind in {"select", "combobox", "radio", "checkbox_group"} and len(raw) > 100 \
+                and hinted in {"Province / State", "City", "Country", "Country of Residence"}:
+            hinted = ""
         # ...and a location word only from the HINT is not the question's own:
         # Kapsch's Workday "Please select the answer that best describes your
         # veteran status" carried "federal and state laws" in its hint and
