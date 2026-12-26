@@ -210,7 +210,7 @@ def resolve(
         # -- the example languages read as the question (2026-11-16).
         asks_list = re.search(
             r"\b(?:list|name|state|tell us|indicate)\b[^?]{0,40}\blanguages\b|\b(?:which|what) languages\b|\blanguages (?:do )?you speak\b"
-            r"|\bany (?:other )?languages? (?:other than|besides|in addition to)\b"
+            r"|\bany (?:other )?languages? (?:other than|besides|in addition to)\b|\bspeak (?:any )?other languages\b"
             r"|\bwelche sprachen\b|\bquelles langues\b|\bqu[eé] idiomas\b|\bhangi diller", normalize_text(question or ""))
         if asks_list and not options:
             parts = []

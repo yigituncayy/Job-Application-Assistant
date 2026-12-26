@@ -1313,6 +1313,11 @@ def _bare_yes_as_sentence(label: str, answer: str) -> str:
     # their true No is a sentence here (Akamai spent 40 s of models on it).
     if re.fullmatch(r"\s*(?:no|none)\.?\s*", str(answer), re.I) and re.search(r"(?i)\bconflicts? of interest\b", own):
         return "I have no conflicts of interest to declare."
+    # The recorded No to "Public or political positions, including being a PEP"
+    # was refused as a bare word and a complete form stopped there (2026-12-26).
+    if re.fullmatch(r"\s*(?:no|none)\.?\s*", str(answer), re.I) and re.search(
+            r"(?i)\bpolitically exposed\b|\b(?:public or political|political or public) (?:positions?|offices?|functions?)\b", own):
+        return "None. I hold no public or political position and I am not a politically exposed person."
     if not is_affirmative_answer(answer):
         return ""
     if re.match(r"(?i)I (?:hereby )?(?:acknowledge|confirm|understand|agree|accept|am aware|certify)\b", own) and len(own) <= 300:
@@ -3842,11 +3847,19 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
     # employee, please enter the email address of the recommender person" got
     # the applicant's own address, whoever answered (2026-12-22).
     own_mail = normalize_text(str((dict(engine.profile_data or {}).get("personal") or {}).get("email") or ""))
-    if (not selected_field.required and own_mail and normalize_text(str(answer)) == own_mail
-            and re.search(r"(?i)\brecommend(?:ed|er|ing)|\breferr(?:ed|er|al)|\bempfohlen|\baj[aá]nl", str(selected_field.label or ""))):
-        engine._mark_deliberate_blank(selected_field)
-        _skip(ignored_optional, selected_field, "oneren kisi yok")
-        return None
+    if (own_mail and normalize_text(str(answer)) == own_mail
+            and re.search(r"(?i)\brecommend(?:ed|er|ing)|\breferr(?:ed|er|al)|\bempfohlen|\baj[aá]nl"
+                          # Workday's "What's their name or email address?" under
+                          # the source list, and "Enter the employee X email
+                          # address or N/A", are required (sent wrong until 2026-12-26).
+                          r"|\btheir (?:full )?(?:name|e-?mail)\b|\bemployee(?:'s|’s)?\b.{0,20}\be-?mail\b",
+                          str(selected_field.label or ""))):
+        if not selected_field.required:
+            engine._mark_deliberate_blank(selected_field)
+            _skip(ignored_optional, selected_field, "oneren kisi yok")
+            return None
+        print(f"      [TRUTH-GUARD] {str(selected_field.label or '')[:60]}: kimse önermedi, N/A")
+        answer = "N/A"
     answer = _date_for_part(selected_field, str(answer))
     # A PARAGRAPH BOX GETS A SENTENCE, NOT A BARE COUNT. PartnerRe: "Do you have
     # at least five years of experience as ...?" (textarea) got "3".

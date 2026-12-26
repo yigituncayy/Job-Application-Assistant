@@ -1075,7 +1075,10 @@ def _classify_intent(
         # "Please list any languages that you are fluent in": the box wants the
         # record's list; a model added an A2 language as fluent (2026-12-26).
         if not found and not options and re.search(
-                r"\b(?:list|name|state|tell us|indicate)\b[^?]{0,40}\blanguages\b|\b(?:which|what) languages\b[^?]{0,20}\b(?:speak|fluen\w*|know)\b", own) \
+                r"\b(?:list|name|state|tell us|indicate)\b[^?]{0,40}\blanguages\b|\b(?:which|what) languages\b[^?]{0,20}\b(?:speak|fluen\w*|know)\b"
+                # The box under "Do you speak other languages? Yes": a model
+                # wrote "I speak English at level 2" (2026-12-26).
+                r"|\bspeak (?:any )?other languages\b", own) \
                 and not re.search(r"\b(?:programming|coding|script\w*|query|markup|software|development|code)\b", own):
             return "LANGUAGE_FLUENCY"
         return found or "UNKNOWN"
