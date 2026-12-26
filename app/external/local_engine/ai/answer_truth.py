@@ -926,6 +926,37 @@ def fabricated_trade_claims(answer: str, profile_data: Any) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+_PIPELINE = re.compile(r"\b(?:ci ?/ ?cd|jenkins|(?:build|deployment|delivery|release|integration)) pipelines?\b", re.I)
+_AUTHORED = re.compile(
+    r"\bi (?:(?:have|had|also|personally|successfully|helped?|helped to) )*(?:create[d]?|built|build|develop(?:ed)?|design(?:ed)?|"
+    r"implement(?:ed)?|authored|wrote|set up|maintained|automated|managed|streamlined)\b", re.I)
+
+
+def without_unrecorded_pipelines(answer: str) -> str:
+    """The answer without a sentence claiming CI/CD pipelines the record denies.
+
+    "...the CI/CD pipelines I helped create during my internships" went out
+    although the career record's own limits say none is documented
+    (2026-12-26). Silent when the record sets no such limit.
+    """
+    text = str(answer or "")
+    if not _PIPELINE.search(text):
+        return text
+    evidence = dict(applicant.knowledge() or {}).get("evidence") or []
+    limits = " ".join(str(e.get("claim_limits") or "") for e in evidence if isinstance(e, dict))
+    if not re.search(r"ci/cd pipeline", limits, re.I):
+        return text
+    parts = re.split(r"(?<=[.!?])(\s+)", text)
+    kept: list[str] = []
+    for index in range(0, len(parts), 2):
+        sentence = parts[index]
+        if _PIPELINE.search(sentence) and _AUTHORED.search(sentence):
+            continue
+        kept.append(sentence + (parts[index + 1] if index + 1 < len(parts) else ""))
+    shorter = "".join(kept).strip()
+    return shorter if len(shorter) >= 80 else text
+
+
 def honest_trade_answer(terms: list[str], profile_data: Any) -> str:
     """What is true instead, from the record."""
     years = int(dict(_profile(profile_data).get("preferences") or {}).get("total_years_experience") or 0)

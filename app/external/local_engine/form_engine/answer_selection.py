@@ -2118,6 +2118,15 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
         engine._mark_deliberate_blank(field)
         return None
 
+    # A bare optional "Other" under LinkedIn / GitHub / Portfolio is one more
+    # link; a paragraph about the role was typed into it (2026-12-26).
+    if not field.required and field.kind in {"text", "url"} and re.fullmatch(
+        r"\W*other(?: (?:links?|websites?|urls?|profiles?))?\W*", str(field.label or ""), re.I,
+    ):
+        _skip(ignored_optional, field, "'Other' kutusu bos (opsiyonel)")
+        engine._mark_deliberate_blank(field)
+        return None
+
     # THE CLOCK OF A DATE IS NOT ASKED. Smals splits the birth date into
     # day/month/year AND hour/minute lists (CBIRTHDATE_HH, _MIN); three
     # routes spent 9-12 s each to agree the optional time stays empty.
@@ -3991,7 +4000,12 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
         chosen_meta["source"] = "RECORD_TRUTH"
         chosen_from_ai = False
     try:
-        from ..ai.answer_truth import fabricated_trade_claims, honest_trade_answer
+        from ..ai.answer_truth import fabricated_trade_claims, honest_trade_answer, without_unrecorded_pipelines
+        if selected_field.kind in {"text", "textarea"}:
+            told = without_unrecorded_pipelines(str(answer))
+            if told != str(answer):
+                print(f"      [TRUTH-RECORD] {str(selected_field.label or '')[:60]}: kayıtta olmayan pipeline cümlesi çıkarıldı")
+                answer = told
         made_up = fabricated_trade_claims(str(answer), dict(getattr(engine, "profile_data", {}) or {})) \
             if selected_field.kind in {"text", "textarea"} else []
         if made_up:
