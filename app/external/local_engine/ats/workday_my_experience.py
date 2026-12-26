@@ -1123,9 +1123,10 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
             try:
                 # The applicant's own language names the top rung first; the
                 # word "Advanced" on a scale that also draws "Fluent" was
-                # matched before the position rule ever ran.
+                # matched before the position rule ever ran. Without either word
+                # the position decides ("C2: Proficient", not "C1: Advanced").
                 ok = widgets.select_listbox_button(
-                    page, f"#{dom_id}", ["Native", "Fluent", rung] if fluent else rung,
+                    page, f"#{dom_id}", ["Native", "Fluent"] if fluent else rung,
                     choose=lambda shown, dom=dom_id: scale_row(shown, dom=dom),
                 )
             except Exception as _obs_exc:  # noqa: BLE001

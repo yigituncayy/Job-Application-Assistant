@@ -275,7 +275,8 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), c
         marks[name] = int((time.monotonic() - began) * 1000)
     try:
         button = page.locator(selector).first
-        if _norm(button.inner_text(timeout=1_500)) in targets:
+        now = button.inner_text(timeout=1_500)
+        if _norm(now) in targets or _tail(now) in targets:
             obs.event("workday.listbox_already", selector=selector, now=str(choices[0])[:40])
             return True
         button.click(timeout=3_000)
@@ -297,7 +298,8 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), c
     patience = 5_000  # once, for a list that so far shows only "Select One"
     words = [_norm(word) for word in _choices(containing)]
     while deadline > 0 and not row:
-        shown_rows = [_tail(item) for item in _rows(page, scope)]
+        full_rows = [_norm(item) for item in _rows(page, scope)]
+        shown_rows = [_tail(item) for item in full_rows]
         shown = set(shown_rows)
         row = next((choice for choice in choices if _norm(choice) in shown), "")
         if not row and words:
@@ -315,7 +317,8 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), c
         # The whole list is on screen now, so a caller that picks by POSITION
         # (the language scale) is looking at all of it.
         if choose is not None and shown_rows:
-            row = _norm(choose([item for item in shown_rows if item]))
+            # The whole row: "C2: Proficient" is placed by its code.
+            row = _tail(choose([item for item in full_rows if item]))
             if row:
                 targets.add(row)
                 break
@@ -352,7 +355,8 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), c
     except Exception:
         committed = ""
     wanted = row
-    ok = committed in targets
+    # The button repeats the row in full: "C1: Advanced" is the row "advanced".
+    ok = committed in targets or _tail(committed) in targets
     obs.event(
         "workday.listbox_committed" if ok else "workday.listbox_refused",
         level="INFO" if ok else "WARNING",

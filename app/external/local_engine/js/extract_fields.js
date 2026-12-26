@@ -1107,6 +1107,19 @@
                 // unlabelled, dropped, "Could not insert the application").
                 const named = clean(label?.getAttribute?.('aria-label') || '');
                 if (named) return named;
+                // AN ERROR LINE INSIDE THE LABEL IS NOT ITS NAME. Reply keeps
+                // "Something's not right" in every label; it became the question.
+                const faults = [...(label?.querySelectorAll?.('small[class*="error" i],[class*="error-message" i],[class*="error-text" i],[role="alert"]') || [])]
+                  .filter(n => !n.querySelector('input,select,textarea'));
+                if (faults.length && label.querySelector('input,textarea')) {
+                  const kept = [];
+                  const words = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+                  for (let t = words.nextNode(); t; t = words.nextNode()) {
+                    if (!faults.some(n => n.contains(t)) && !t.parentElement?.closest?.(WIDGET_TEXT)) kept.push(t.nodeValue);
+                  }
+                  const rest = clean(kept.join(' ')) || clean(label.getAttribute('title') || '');
+                  if (rest) return rest;
+                }
                 if (!label?.querySelector?.(WIDGET_TEXT)) return label?.innerText;
                 const parts = [];
                 const walk = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
