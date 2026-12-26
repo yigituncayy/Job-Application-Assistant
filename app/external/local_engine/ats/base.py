@@ -753,6 +753,19 @@ class ATSAdapter(ABC):
                     ):
                         safe_click(button, timeout=3_000)
                         self.page.wait_for_timeout(300)
+                        # The browser's blocker can cut the choice's own script:
+                        # its three buttons then do nothing, its X still closes it.
+                        if dialog.is_visible():
+                            self.page.wait_for_timeout(900)
+                        if dialog.is_visible():
+                            close = dialog.locator(
+                                '[data-bs-dismiss="modal"], [data-dismiss="modal"], button.close, '
+                                'button[aria-label="close" i], button[title="close" i]'
+                            ).first
+                            if close.count() and close.is_visible():
+                                safe_click(close, timeout=3_000)
+                                self.page.wait_for_timeout(500)
+                                obs.event("cookie.closed_by_x", still_open=dialog.is_visible())
                         return
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "handle_cookie_banner.dialog")
