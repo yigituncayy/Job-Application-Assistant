@@ -1508,6 +1508,15 @@ class RepeatRowsMixin(FormEngineConstants):
             if role == "native":
                 native = str(level or "").casefold().startswith("native") or str(cefr or "").casefold() in {"native", "c2+"}
                 return ("answer", "Yes" if native else "No")
+            if role == "language" and not str(field.value or "").strip():
+                # A LANGUAGE ANOTHER BOX ALREADY HOLDS IS NOT ENTERED AGAIN.
+                cached = getattr(self, "_extract_cache", None)
+                held = " | ".join(
+                    normalize_text(str(f.value or "")) for f in (cached[1] if cached else [])
+                    if f.key != field.key and str(f.value or "").strip() and self._is_language_name_field(f))
+                if normalize_text(str(language or "")) and normalize_text(str(language)) in held:
+                    language, level, cefr = next(
+                        (r for r in records if normalize_text(str(r[0] or "")) not in held), records[row])
             if role == "language":
                 options = list(field.options or [])
                 if not options:

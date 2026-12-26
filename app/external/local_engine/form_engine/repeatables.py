@@ -89,9 +89,19 @@ class RepeatableSectionMixin(FormEngineConstants):
         rows.sort(key=strength)
         return rows
 
+    @staticmethod
+    def _is_site_language_menu(field: DetectedField) -> bool:
+        """SuccessFactors' header "Language" showing "English US (English US)".
+
+        Counted as the first spoken-language row, it cost Turkish its row and
+        English was entered twice (2026-12-26).
+        """
+        shown = re.sub(r"[\u200e\u200f]", "", str(field.value or "")).strip()
+        return not field.required and bool(re.fullmatch(r"(.{3,40}?)\s*\(\1\)", shown))
+
     @classmethod
     def _is_language_name_field(cls, field: DetectedField) -> bool:
-        if field.kind not in STRUCTURED_KINDS:
+        if field.kind not in STRUCTURED_KINDS or cls._is_site_language_menu(field):
             return False
         label = normalize_text(field.label)
         # A LEVEL LIST LABELLED "LANGUAGE" IS THE LEVEL. CVWarehouse names both
@@ -892,7 +902,7 @@ class RepeatableSectionMixin(FormEngineConstants):
             if any(
                 re.search(r"\b(languages?|sprachen?|idiomas?|langues?|lingue|talen|diller?)\b",
                           normalize_text(str(f.label or "")))
-                for f in fields
+                for f in fields if not self._is_site_language_menu(f)
             ):
                 self._repeatable_completed.add("languages")
                 return False
