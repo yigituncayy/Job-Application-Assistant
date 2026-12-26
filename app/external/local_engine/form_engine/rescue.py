@@ -403,6 +403,9 @@ class FieldRescueMixin(FormEngineConstants):
                     // The employer's phone is not the applicant's (Paylocity
                     // workHistory.companyPhone got the profile number).
                     if(semantic && /\b(spouse|partner|husband|wife|next of kin|guardian|company|employer|organi[sz]ation|firm|school|university|institution|college|reference|referee|supervisor|manager|emergency|recruiter|arbeitgeber|firma|unternehmen|werkgever|bedrijf|empresa|entreprise|sirket|isveren|referr|recommend|doporu|empfohlen|consigliat|recomend|aanbevolen|polecon|tavsiye)/.test(hint)) continue;
+                    // "Enter the employee BNY email address or N/A": N/A was overwritten
+                    // with the applicant's own address three times (2026-12-26).
+                    if(semantic && /\b(employee|colleague)\b.{0,30}\b(e-?mail|phone|name)\b|\bor n ?\/? ?a\b/.test(ownLabel)) continue;
                     if(el.getAttribute && el.getAttribute('data-eaa-deliberate-blank')) continue;
                     // A REFEREE'S ROW: its Email sits beside "Reference Name 2" and
                     // names nobody itself (Flexjet got the applicant's e-mail x3).
@@ -885,6 +888,9 @@ class FieldRescueMixin(FormEngineConstants):
                     if(historyOwner(el) && ['street_address','postal_code','state','city'].includes(semantic)) continue;
                     // "Company Website" is the employer's site, not the applicant's GitHub.
                     if(semantic && /\b(spouse|partner|husband|wife|next of kin|guardian|company|employer|organi[sz]ation|firm|school|university|institution|college|reference|referee|supervisor|manager|emergency|recruiter|arbeitgeber|firma|unternehmen|werkgever|bedrijf|empresa|entreprise|sirket|isveren|referr|recommend|doporu|empfohlen|consigliat|recomend|aanbevolen|polecon|tavsiye)/.test(hint)) continue;
+                    // "Enter the employee BNY email address or N/A": N/A was overwritten
+                    // with the applicant's own address three times (2026-12-26).
+                    if(semantic && /\b(employee|colleague)\b.{0,30}\b(e-?mail|phone|name)\b|\bor n ?\/? ?a\b/.test(ownLabel)) continue;
                     if(el.getAttribute && el.getAttribute('data-eaa-deliberate-blank')) continue;
                     // A REFEREE'S ROW: its Email sits beside "Reference Name 2" and
                     // names nobody itself (Flexjet got the applicant's e-mail x3).

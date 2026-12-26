@@ -381,6 +381,9 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     q = _asked(label)
     if not q:
         return None
+    # Holding a licence does not say it was "ever suspended": not on record.
+    if re.search(r"\b(?:been|ever|was)\b.{0,60}\b(?:suspended|revoked|disqualified|cancelled|denied)\b", q) and re.search(r"\bdriv\w*", q):
+        return None
     if re.search(r"\btrans (?:experience|person|man|woman|identity|history)\b|\bare you (?:a )?trans(?:gender)?\b", q):
         own = normalize_text(str(personal.get("transgender") or ""))
         if own in {"no", "false"}:
@@ -674,6 +677,14 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
                          and re.search(r"\b(?:eu|e u|european|eea|schengen|member state)\b", q)):
             return "no", "the passport on record is another country's"
         return "yes", "valid passport"
+    # NEVER BARRED BY A REGULATOR: no licence, no financial or audit role on record
+    # (BNY's PCAOB question went Yes, 2026-12-26). A dismissal is another question.
+    if not negated and re.match(r"(?:have|has|had|were|are|did) (?:you|your)\b", q) \
+            and re.search(r"\b(?:barred|debarred|suspended|sanctioned|censured|disciplined|disciplinary action|disqualified|revoked|excluded)\b", q) \
+            and re.search(r"\b(?:oversight board|pcaob|sec|finra|fca|regulator\w*|regulatory|licensing (?:board|body|authority)|professional body|"
+                          r"licen[sc]e|federal (?:program\w*|health\w*|contract\w*)|government (?:program\w*|contract\w*))\b", q) \
+            and not re.search(r"\bdriv\w*|\bclearance\b|\bvisa\b", q):
+        return "no", "no regulator's sanction on record"
     # "BSC" can be a company (Boston Scientific's "Have you participated in BSC
     # co-op programme?" got Yes as the B.Sc., 2026-11-13): an abbreviation
     # beside programme/employee words is not the degree.

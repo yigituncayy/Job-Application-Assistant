@@ -543,6 +543,22 @@ class RepeatableSectionMixin(FormEngineConstants):
             return f"{day:02d}"
         return None
 
+    def _date_in_education_card(self, fields: list[DetectedField], field: DetectedField) -> bool:
+        """Do these dates stand in a school's card? Oracle's "Degree, Major, Start
+        Date" editor got the first job's dates (BNY, 2026-12-26)."""
+        try:
+            index = next(i for i, item in enumerate(fields) if item.fingerprint == field.fingerprint)
+        except StopIteration:
+            return False
+        for item in [*reversed(fields[:index]), *fields[index + 1:]]:
+            found = classify_intent(item.label, item.context_text, kind=item.kind, options=list(item.options or []))
+            if found in {"EDUCATION_HISTORY_SCHOOL", "EDUCATION_HISTORY_DEGREE", "EDUCATION_HISTORY_MAJOR", "HIGHEST_EDUCATION"} \
+                    or normalize_text(item.label).strip(" *") in {"degree", "major", "field of study", "school", "educator", "discipline"}:
+                return True
+            if found in {"WORK_HISTORY_EMPLOYER", "WORK_HISTORY_JOB_TITLE", "WORK_HISTORY_DESCRIPTION"}:
+                return False
+        return False
+
     def _repeatable_work_history_answer(
         self,
         fields: list[DetectedField],
@@ -588,6 +604,8 @@ class RepeatableSectionMixin(FormEngineConstants):
                 source_key = "start_date" if role == "start" else "end_date"
             else:
                 return None
+        if source_key in {"start_date", "end_date"} and self._date_in_education_card(fields, field):
+            return None
 
         rows = list((dict(getattr(self, "profile_data", {}) or {})).get("work_experience") or [])
         if not rows:
@@ -652,6 +670,8 @@ class RepeatableSectionMixin(FormEngineConstants):
             role = self._date_section_role(field)
             if role and self._date_section_part(field):
                 source_key = "start_date" if role == "start" else "end_date"
+            elif intent in {"WORK_HISTORY_START_DATE", "WORK_HISTORY_END_DATE"} and self._date_in_education_card(fields, field):
+                source_key = "start_date" if intent == "WORK_HISTORY_START_DATE" else "end_date"
             else:
                 return None
         rows = [
@@ -1458,6 +1478,12 @@ class RepeatableSectionMixin(FormEngineConstants):
             "additional education history is required",
             "education is required", "please add education",
         ), "education history", _names("education", "school"))
+        # Oracle's saved tile shows "Computer Engineering From January 2020 ...",
+        # not the school: a second, wrong card was opened over it (BNY, 2026-12-26).
+        if education_required and "education is required" not in body and "additional education history" not in body and any(
+                name and re.search(rf"\b{re.escape(name)}\s+from\s+\w+\s+(?:19|20)\d\d\b", body)
+                for name in _names("education", "major") + _names("education", "field")):
+            education_required = False
         # One card per profile record at most: a site that never echoes the
         # saved name must not get an endless row of identical cards.
         reveals = self._repeatable_expand_attempts

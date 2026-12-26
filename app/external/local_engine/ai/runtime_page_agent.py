@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .... import obs
-from ..action_words import BOT_QUESTION
+from ..action_words import BOT_QUESTION, next_pattern as _next_pattern
 from .cascade import DIFFICULT_ROLES, PROFESSIONAL_TEXT_CASCADE_ROLES
 from .executor import ActionExecutor, ExecutionRefused, ExecutorPolicy, parse_action
 from .observer import ObserverLimits, PageObserver, sanitize_known_facts
@@ -241,6 +241,35 @@ def _shape(observation: Any) -> tuple:
             fp.error_signature, fp.state_signature)
 
 
+#: What a site writes under any unanswered question; it never says which one.
+_ERROR_ONLY_RX = re.compile(
+    r"(?i)^\W*(?:this (?:info|information|field|question) is (?:required|mandatory)|required(?: field)?|"
+    r"please (?:select|choose|enter|complete|answer)(?: an?| this)?(?: option| answer| value| field)?|"
+    r"(?:yes|no|select one)|\s|[:.|*])*\W*$")
+
+
+def _question_of(ref: Any) -> str:
+    """The question a Yes/No control stands under, read from the page itself."""
+    try:
+        return str(ref.scope.locator(ref.selector).first.evaluate(r"""el => {
+          const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
+          const bare = s => clean(s).replace(/\b(yes|no|select one|required)\b|this (info|field|question) is required|please select an option|[*:.|]/gi, ' ').replace(/\s+/g, ' ').trim();
+          for (let n = el.parentElement, d = 0; n && d < 9; d += 1, n = n.parentElement) {
+            const said = clean(n.innerText || n.textContent || '');
+            if (said.length > 1500) return '';
+            if (bare(said).length < 12) continue;
+            // Two questions in one block say nothing about which one is meant.
+            const yes = [...n.querySelectorAll('button,label,[role=radio],[role=button],input[type=radio]')]
+              .filter(x => /^yes$/i.test(clean(x.innerText || x.value || ''))).length;
+            return yes > 2 ? '' : said.slice(0, 700);
+          }
+          return '';
+        }""", timeout=1500) or "")
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "page_agent.question_of")
+        return ""
+
+
 def _describe_change(before: Any, after: Any) -> str:
     """What one step did to the page, in words the model can use."""
     b, a = before.fingerprint, after.fingerprint
@@ -308,6 +337,7 @@ class PageAgentMixin:
         history: list[dict[str, str]] = []
         start_shape: tuple | None = None
         quiet_steps = 0
+        turned_page = ""  # the address a Next was pressed on
         previous = None
         for step in range(1, max_steps + 1):
             # THE APPLICATION ALREADY WENT: the dialog saying so is the
@@ -357,6 +387,17 @@ class PageAgentMixin:
             if previous is not None and history:
                 history[-1]["result"] = _describe_change(previous, observation)
                 quiet_steps = quiet_steps + 1 if history[-1]["result"] == "nothing changed" else 0
+                # A NEW STEP IS THE ENGINE'S TO ANSWER. BNY (Oracle): called for one
+                # box, the agent pressed NEXT and went on into the next page, where
+                # it told a bank he had been barred by a regulator (2026-12-26).
+                if turned_page and (
+                        turned_page != str(page.url) or (
+                            not observation.validation_messages
+                            and previous.fingerprint.field_count != observation.fingerprint.field_count)):
+                    print("      [PAGE-AGENT] yeni adıma geçildi; soruları motor cevaplar", flush=True)
+                    result.outcome = "steps"
+                    break
+                turned_page = ""
                 if quiet_steps >= 3:
                     result.outcome = "stalled"
                     break
@@ -381,6 +422,14 @@ class PageAgentMixin:
                     if item.element_id == ref.element_id:
                         context = item.context
                 target = f"{ref.label}" + (f" (in: {context})" if context else "")
+            # A YES/NO IS ANSWERED BY ITS QUESTION, never by "This info is required".
+            unnamed = False
+            if name == "click" and ref is not None and re.fullmatch(r"(?i)\s*(?:yes|no)\s*", str(ref.label or "")):
+                shown = target.split(" (in: ", 1)[1].rstrip(")") if " (in: " in target else ""
+                if _ERROR_ONLY_RX.match(shown) or len(shown) >= 60:  # the observer cuts long questions
+                    asked_here = _question_of(ref)
+                    unnamed = not asked_here and bool(_ERROR_ONLY_RX.match(shown))
+                    target = f"{ref.label} (in: {asked_here})" if asked_here else target
             print(f"      [PAGE-AGENT] adım {step}: {name} {target[:80]!r} — {reason}", flush=True)
             obs.event("ai.page_agent_step", step=step, action=name, target=target[:120], reason=reason)
             if name in {"done", "manual_required"}:
@@ -393,6 +442,13 @@ class PageAgentMixin:
             if name in {"click", "fill", "select_option"} and repeated[pressed] >= 3:
                 result.outcome = "stalled"
                 break
+            if unnamed:
+                print("      [PAGE-AGENT] reddedildi: sorusu okunamayan Yes/No")
+                history.append({"step": str(step), "did": f"click {target}"[:160],
+                                "result": "refused: the question of this Yes/No is not visible; the engine answers it"})
+                obs.event("ai.page_agent_unnamed_choice_refused", target=target[:120], reason=reason)
+                previous = None
+                continue
             # FILES ARE THE ENGINE'S. A click on "Upload" opens the operating
             # system's file dialog, which nothing here can answer (Deel).
             # THE SEND IS THE ENGINE'S. Poolar's "Upload + Send" and HPA's
@@ -705,6 +761,7 @@ class PageAgentMixin:
                 ),
                 viewport=observation.viewport,
             )
+            address = str(page.url)
             try:
                 before_pages = set(page.context.pages)
             except Exception:  # noqa: BLE001
@@ -736,6 +793,7 @@ class PageAgentMixin:
                     obs.swallowed(_obs_exc, "page_agent.lock_answer")
             result.steps.append(did[:160])
             history.append({"step": str(step), "did": did[:160], "result": "?"})
+            turned_page = address if name == "click" and bool(_next_pattern().match(re.sub(r"[^\w &-]+", " ", target.split(" (in:")[0]).strip())) else ""
             previous = observation
             # A CONSENT LINK THE AGENT OPENED IS ACCEPTED BY THE ENGINE.
             # Allianz (SuccessFactors) opens its required "Consent to create
