@@ -15,6 +15,7 @@ Saving a row re-renders the page, so that one ends the step.
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -196,15 +197,37 @@ def _skip_non_english_form(adapter: Any) -> None:
         language = _form_questions_language(adapter)
     if not language:
         from ....language_gate import required_language
-        demanded = required_language(text) if _job_page_or_form(adapter) else ""
+        demanded = required_language(_without_form_words(adapter, text)) if _job_page_or_form(adapter) else ""
         if demanded:
-            obs.event("job.language_required", language=demanded, url=str(adapter.page.url or "")[:200])
+            near = [" ".join(text[max(0, m.start() - 60):m.end() + 60].split())
+                    for m in list(re.finditer(re.escape(demanded), text, re.I))[:4]]
+            obs.event("job.language_required", language=demanded, url=str(adapter.page.url or "")[:200], near=near)
             raise SkipCurrentJob(f"İlan konuşmadığı bir dili şart koşuyor ({demanded}); atlandı")
     if language and _open_english_version(adapter):
         return _skip_non_english_form(adapter)
     if language:
         obs.event("job.language_skipped", language=language, url=str(adapter.page.url or "")[:200])
         raise SkipCurrentJob(f"Form dili İngilizce değil ({language}); yerel alım, atlandı")
+
+
+def _without_form_words(adapter: Any, text: str) -> str:
+    """The page's text less the form's own labels and list rows.
+
+    A form asking for "German" with the levels under it is a question, not the
+    advert's demand: an English-only job was dropped on its second step
+    (2026-12-26).
+    """
+    try:
+        words = adapter.page.evaluate("""() => [...document.querySelectorAll(
+            'form label, form legend, form option, form [role=option], form th, select option, label[for]')]
+            .slice(0, 4000).flatMap(e => String(e.innerText || e.textContent || '').split('\\n'))
+            .map(t => t.replace(/\\s+/g, ' ').trim()).filter(t => t && t.length <= 90)""") or []
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "fill.form_words")
+        return text
+    own = {str(w).casefold() for w in words}
+    return "\n".join(line for line in str(text or "").splitlines()
+                     if " ".join(line.split()).casefold() not in own)
 
 
 def _open_english_version(adapter: Any) -> bool:

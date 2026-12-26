@@ -141,6 +141,9 @@ _VENDOR_CREDIT_HREF = re.compile(r"utm_(?:campaign|content|medium)=(?:powered[-_
 #: SuccessFactors' lead form ("/lp/Data Capture/"), which was filled as the
 #: application (2026-12-12). "/talentcommunity/apply/<id>" is a real one.
 _TALENT_POOL_HREF = re.compile(
+    # "...apply anyway through our spontaneous application form": the link's
+    # words are only "application form", its address says whose (2026-12-26).
+    r"/(?:[\w-]*-)?(?:spontaneous|unsolicited|speculative)-application|candidatur[ae]-spontane[ae]|initiativbewerbung|"
     r"/lp/data(?:%20|[ +_-])?capture|/(?:join[-_]?(?:our[-_]?|the[-_]?)?)?talent[-_]?(?:community|network|pool)(?=[/?#]|$)(?!/apply)|[?&]applytype=jtc\b", re.I,
 )
 
@@ -151,6 +154,11 @@ _LEGAL_TEXT = re.compile(
     r"|terms and conditions|conditions g[eé]n[eé]rales",
     re.I,
 )
+
+
+def leads_to_another_posting(href: str) -> bool:
+    """The link opens a talent pool or a spontaneous application, not this job."""
+    return bool(href and _TALENT_POOL_HREF.search(str(href)))
 
 
 def refuse_reason(text: str, href: str = "") -> str:

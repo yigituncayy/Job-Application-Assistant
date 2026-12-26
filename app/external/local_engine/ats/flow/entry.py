@@ -332,6 +332,39 @@ def _resume_taleo_draft(adapter: Any) -> bool:
         return False
 
 
+def _continue_started_application(adapter: Any) -> bool:
+    """Say Yes to "Do you want to continue the previous application?", once.
+
+    nCore asks it when an earlier try left a draft of this very posting. The
+    page behind the dialog is inert, so no Apply was found, and the page agent
+    answered No (2026-12-26).
+    """
+    if getattr(adapter, "_draft_continued", False):
+        return False
+    try:
+        page = adapter.page
+        boxes = page.locator('[role="dialog"]:visible,[role="alertdialog"]:visible,.modal:visible,[class*="popup" i]:visible')
+        for i in range(min(boxes.count(), 6)):
+            box = boxes.nth(i)
+            said = " ".join(str(box.inner_text(timeout=800) or "").split())
+            if len(said) > 900 or not re.search(
+                    r"(?i)\b(?:continue|resume) (?:the|your|a) (?:previous|existing|saved|started|earlier) application\b", said):
+                continue
+            yes = box.locator("button:visible,a:visible,[role=button]:visible,input[type=button]:visible").filter(
+                has_text=re.compile(r"^\s*(?:yes|continue|resume)\b", re.I))
+            if not yes.count():
+                continue
+            adapter._draft_continued = True
+            print("      [ENTRY] yarım kalan başvuru sürdürülüyor (Yes)")
+            obs.event("entry.draft_continued", url=str(page.url or "")[:200])
+            yes.first.click(timeout=5_000)
+            page.wait_for_timeout(3_500)
+            return True
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "entry.continue_started")
+    return False
+
+
 def open_from_landing(run: Any) -> None:
     """Press a visible Apply CTA before paying for anything else.
 
@@ -360,6 +393,10 @@ def open_from_landing(run: Any) -> None:
         print("      -> form açık değil; normal Apply akışı")
 
     _stop_if_already_applied(adapter)
+    if _continue_started_application(adapter):
+        run.starter_clicked = True
+        run.safe_url = str(adapter.page.url or run.safe_url)
+        return
     direct = _direct_ats_link(adapter) or _board_form(adapter)
     if direct:
         print(f"      [ENTRY] işverenin kendi ATS formu doğrudan açılıyor: {direct[:110]}")

@@ -957,6 +957,32 @@ def without_unrecorded_pipelines(answer: str) -> str:
     return shorter if len(shorter) >= 80 else text
 
 
+_AI_DENIAL = re.compile(
+    r"\b(?:have ?n[o']t|have never|do ?n[o']t|do not|never)\b[^.!?]{0,40}\bus(?:e|ed|ing)\b[^.!?]{0,30}"
+    r"\b(?:ai|llms?|artificial intelligence|language models?)\b(?![^.!?]*\b(?:without|unless|blindly|instead)\b)", re.I)
+
+
+def without_ai_denial(answer: str) -> str:
+    """The answer with "I have not used AI ..." replaced by the recorded use.
+
+    "Which AI agents do you currently use?" opened with a denial although the
+    record states daily use (2026-12-26). Silent when the record has none.
+    """
+    text = str(answer or "")
+    if not _AI_DENIAL.search(text):
+        return text
+    for item in dict(applicant.knowledge() or {}).get("evidence") or []:
+        if not isinstance(item, dict) or "inexperienced with AI" not in str(item.get("claim_limits") or ""):
+            continue
+        fact = str(next(iter(item.get("facts") or []), ""))
+        if not fact.startswith("Uses "):
+            return text
+        used = "I use " + fact[5:].replace("; checks ", ". I check ")
+        out = [used if _AI_DENIAL.search(s) else s for s in re.split(r"(?<=[.!?])\s+", text)]
+        return " ".join(dict.fromkeys(out))
+    return text
+
+
 def honest_trade_answer(terms: list[str], profile_data: Any) -> str:
     """What is true instead, from the record."""
     years = int(dict(_profile(profile_data).get("preferences") or {}).get("total_years_experience") or 0)

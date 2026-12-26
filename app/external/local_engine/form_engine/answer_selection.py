@@ -4000,11 +4000,11 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
         chosen_meta["source"] = "RECORD_TRUTH"
         chosen_from_ai = False
     try:
-        from ..ai.answer_truth import fabricated_trade_claims, honest_trade_answer, without_unrecorded_pipelines
+        from ..ai.answer_truth import fabricated_trade_claims, honest_trade_answer, without_ai_denial, without_unrecorded_pipelines
         if selected_field.kind in {"text", "textarea"}:
-            told = without_unrecorded_pipelines(str(answer))
+            told = without_ai_denial(without_unrecorded_pipelines(str(answer)))
             if told != str(answer):
-                print(f"      [TRUTH-RECORD] {str(selected_field.label or '')[:60]}: kayıtta olmayan pipeline cümlesi çıkarıldı")
+                print(f"      [TRUTH-RECORD] {str(selected_field.label or '')[:60]}: kayıtla çelişen cümle düzeltildi")
                 answer = told
         made_up = fabricated_trade_claims(str(answer), dict(getattr(engine, "profile_data", {}) or {})) \
             if selected_field.kind in {"text", "textarea"} else []
