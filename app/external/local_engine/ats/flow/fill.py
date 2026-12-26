@@ -211,6 +211,11 @@ def _skip_non_english_form(adapter: Any) -> None:
         obs.swallowed(_obs_exc, "fill.form_language")
         return
     _skip_when_told_not_to_apply(text)
+    from ....job_filters import citizens_only
+    closed = citizens_only(text)
+    if closed:
+        obs.event("job.citizens_only", text=closed)
+        raise LocationBlocked(f"İlan yalnız o ülkenin vatandaşlarına açık: {closed[:100]}")
     language = non_english(text)
     # THE SITE'S HOME PAGE IS NOT THE ADVERT. Lufthansa Systems' English advert
     # was dropped because its Apply link led to the Hungarian start page, which
