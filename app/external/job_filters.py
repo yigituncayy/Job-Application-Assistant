@@ -98,6 +98,9 @@ def blocked_title_word(title: str, config: dict[str, Any] | None) -> str:
     required = section.get("required_title_words")
     needed = tuple(required or ()) if required is not None else (
         DEFAULT_REQUIRED_TITLE_WORDS if applicant.works_in_it() else ())
+    # A NETWORK OF PEOPLE IS NOT A COMPUTER NETWORK: "Career Network Specialist
+    # - Savings" (an insurer's adviser) was applied to on that word (2026-12-26).
+    text = _PEOPLE_NETWORK.sub(" ", text) if needed else text
     # THE TITLE ITSELF NAMES THE OTHER FIELD: "High Lift System Specialist",
     # "Signaling Systems Engineer - ETCS", "DSP System Engineer". The advert
     # check needs the page open; the card already says it.
@@ -110,6 +113,11 @@ def blocked_title_word(title: str, config: dict[str, Any] | None) -> str:
     return ""
 
 
+
+_PEOPLE_NETWORK = re.compile(
+    r"\b(?:career|dealer(?:ship)?|broker(?:age)?|agent|agency|advis[eo]r|provider|physician|hospital|partner|retail|store|branch|"
+    r"franchise|sales|distribution|supplier|alumni|donor|school|social|influencer|affiliate|creator|logistics|transport(?:ation)?|"
+    r"supply chain|road|rail|water|sewer|gas|heat(?:ing)?|electricity|ad|media)\s+networks?\b", re.I)
 
 _OTHER_FIELD_TITLE = re.compile(
     r"\b(?:flight|avionics?|aircraft|aerospace|propulsion|hydraulic\w*|high[- ]lift|hypersustentateurs?|carburant|payload|"
