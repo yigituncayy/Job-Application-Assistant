@@ -455,15 +455,19 @@ _EVIDENCE_LEAK_RX = re.compile(
     # AN INVENTED LINK IS THE SAME LEAK. The only page the applicant has is
     # their LinkedIn; a model wrote "https://github.com/candidate-handle||
     # https://portfolio.com/candidate-handle" into a links box (2026-10-19).
-    r"|(?:(?:https?://|www\.)(?!(?:[a-z]{2,3}\.|www\.)?linkedin\.com|(?:www\.)?github\.com/candidate-handle\b)[^\s|,;]+)"
-    r"|(?:(?<![A-Za-z0-9_.@/])(?!github\.com/candidate-handle\b)(?:github|gitlab|portfolio|behance|dribbble)\.(?:com|io|dev)/\S+)",
+    r"|(?:(?:https?://|www\.)(?!(?:[a-z]{2,3}\.|www\.)?linkedin\.com)[^\s|,;]+)"
+    r"|(?:(?<![A-Za-z0-9_.@/])(?:github|gitlab|portfolio|behance|dribbble)\.(?:com|io|dev)/\S+)",
     re.I,
 )
 
 
 def leaked_evidence_key(answer: str) -> str:
     """The evidence key an answer exposes, or "" when it reads as prose."""
-    match = _EVIDENCE_LEAK_RX.search(str(answer or ""))
+    text = str(answer or "")
+    # The applicant's own recorded pages are not invented ones: their GitHub
+    # was refused by nine routes in a row (36 s, box left empty, 2026-12-26).
+    text = re.sub(rf"(?i)(?:https?://)?(?:{applicant.own_link_pattern()})[^\s|,;]*", " ", text)
+    match = _EVIDENCE_LEAK_RX.search(text)
     return match.group(0) if match else ""
 
 

@@ -78,6 +78,17 @@ node => {
   if (node.tagName === 'SELECT') {
     return [...(node.selectedOptions || [])].map(o => clean(o.text)).filter(Boolean);
   }
+  // EVERY ADDED TAG IS A BOX OF ITS OWN (Revolut People's links): Enter in the
+  // "new" box draws another input beside it. Unread, one link was added six times.
+  const hint = clean(node.getAttribute('placeholder'));
+  if (node.tagName === 'INPUT' && !clean(node.value) && /\benter\b/i.test(hint)) {
+    let list = node.parentElement;
+    for (let d = 0; list && d < 7; d++, list = list.parentElement) {
+      const rows = [...list.querySelectorAll('input')].filter(el => el !== node && clean(el.getAttribute('placeholder')) === hint);
+      if (rows.length) return rows.map(el => clean(el.value)).filter(Boolean);
+      if (list.querySelectorAll('input:not([type="hidden"]),select,textarea').length > 1) break;
+    }
+  }
   // SmartRecruiters <spl-multiselect-autocomplete>: chips are spl-tag >
   // .c-spl-tag-label in shadow roots, seven hosts above the search box. Unread,
   // every committed row was reported "eklenemedi" (Kanz, 2026-12-21).
