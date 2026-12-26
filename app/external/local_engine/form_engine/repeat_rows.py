@@ -1473,7 +1473,7 @@ class RepeatRowsMixin(FormEngineConstants):
             if row >= len(records):
                 return ("blank" if editor else "surplus", "")
             language, level, cefr = records[row]
-            if role == "level":
+            if role in {"level", "native", "fluent"}:
                 # THE LEVEL BELONGS TO THE LANGUAGE ITS ROW SHOWS. Wise
                 # (SmartRecruiters): the row's "Languages" box held English
                 # and its level got Turkish's "Native" from record 1.

@@ -51,6 +51,9 @@ _IMPAIRMENT_ROW = re.compile(
     r"|physical|chronic pain|memory|flexibility)\b[^?]{0,70}")
 
 
+_LANGUAGE_ROW_FLAG = re.compile(
+    r"native|(?:this|it) is my (?:native|first) language|(?:this is )?(?:my )?(?:native language|mother tongue)|"
+    r"i am (?:fluent in|a native speaker of) this language")
 _CURRENT_JOB_BOX = re.compile(
     r"(?:is )?(?:this )?(?:is )?(?:my |your |the )?(?:current|present) (?:job|position|role|employment|employer)|"
     # Paylocity: a model ticked it on a finished internship and it was sent.
@@ -2800,6 +2803,20 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
             chosen = (field, row_answer[1])
             chosen_meta = {"source": "REPEAT_ROW_PROFILE", "intent": "HISTORY_ROW"}
             print(f"      [ROW] {field.label[:60]}: {row_answer[1]}")
+    # "THIS IS MY NATIVE LANGUAGE" IS A TICK ABOUT ITS OWN ROW. A model was asked
+    # once, about Turkish, and its "true" ticked English and German as well (three
+    # applications, 12-22 to 12-26). An unreadable row stays unticked.
+    if chosen is None and field.kind == "checkbox" and _LANGUAGE_ROW_FLAG.fullmatch(normalize_text(field.label).strip(" ?*.:")):
+        row_answer = engine._repeat_row_answer(field, observe_only=True)
+        wanted = bool(row_answer and row_answer == ("answer", "Yes"))
+        ticked = normalize_text(str(field.value or "")) not in {"", "no", "false", "off", "0"}
+        print(f"      [ROW] {field.label[:60]}: {'Yes' if wanted else 'No'}")
+        if wanted == ticked:
+            _skip(ignored_optional, field, "kutu kayitla ayni")
+            engine._mark_deliberate_blank(field)
+            return None
+        chosen = (field, "Yes" if wanted else "No")
+        chosen_meta = {"source": "REPEAT_ROW_PROFILE", "intent": "HISTORY_ROW"}
     # A TICK BOX IS NEVER A HISTORY ROW: Schwarz's talent-pool switch ("be kept
     # up to date") was given "May 2026" as a row date (2026-12-20).
     if chosen is None and field.kind not in {"checkbox", "checkbox_group", "radio", "file"}:
