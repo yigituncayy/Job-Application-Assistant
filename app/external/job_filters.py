@@ -126,7 +126,7 @@ _PEOPLE_NETWORK = re.compile(
 _OTHER_FIELD_TITLE = re.compile(
     r"\b(?:flight|avionics?|aircraft|aerospace|propulsion|hydraulic\w*|high[- ]lift|hypersustentateurs?|carburant|payload|"
     r"spacecraft|satellites?|signal?ling|etcs|ertms|rolling stock|mbse|dsp|fpga|rf|power systems?|scada|plc|hvac|robotics?|"
-    r"learning (?:management )?systems?|lms|learning technolog(?:y|ies)|mechanical|mechatronic\w*|electrical|electrician|elektroniker|industrial automation|uas|uav|radar|automotive|ups)\b", re.I)
+    r"building systems?|facilit(?:y|ies) systems?|learning (?:management )?systems?|lms|learning technolog(?:y|ies)|mechanical|mechatronic\w*|electrical|electrician|elektroniker|industrial automation|uas|uav|radar|automotive|ups)\b", re.I)
 
 
 #: "SYSTEMS ENGINEER" IS ALSO AN AIRCRAFT'S, A TRAIN'S AND A WAFER MACHINE'S.
@@ -172,6 +172,13 @@ _CITIZENS_ONLY = re.compile(
 )
 
 
+#: Work INSIDE classified systems needs a clearance, and a clearance needs the
+#: citizenship, even where the advert never says "citizen" (2026-12-26).
+_CLASSIFIED_WORK = re.compile(
+    r"\bclassified (?:area|environments?|spaces?|systems?|computing|lab(?:oratory)?)\b"
+    r"(?![^.;\n]{0,60}\b(?:a plus|preferred|desired|an asset|nice to have|beneficial)\b)", re.I)
+
+
 def citizens_only(advert: str) -> str:
     """The advert's own words when it hires only citizens of a country the applicant is not one of."""
     from app import applicant
@@ -193,6 +200,9 @@ def citizens_only(advert: str) -> str:
                             text[found.end():]):
             continue
         return " ".join(text[found.start():found.end() + 40].split())[:140]
+    inside = _CLASSIFIED_WORK.search(text)
+    if inside and own and not any(re.search(rf"(?i)\b{re.escape(key)}\b", text) for key in own):
+        return " ".join(text[max(0, inside.start() - 40):inside.end() + 40].split())[:140]
     return ""
 
 

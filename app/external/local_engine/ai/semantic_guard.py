@@ -167,9 +167,22 @@ def legal_truth_from_profile(
         "location": str(getattr(job, "location", "") or ""),
         "description": str(getattr(job, "description", "") or "")[:3000],
         # Salary reads the posted band, which usually sits at the bottom.
-        "advert": str(getattr(job, "description", "") or ""),
+        "advert": _pay_text(job),
     }
     return claim, legal_truth(claim, facts=facts, applicant=applicant, job=job_dict)
+
+
+def _pay_text(job: Any) -> str:
+    """What names this job's pay: the saved advert, then the employer's page.
+
+    A link that opens straight on the form (Pinpoint "/applications/new") shows
+    no advert: a posted 90,000 - 110,000 was answered 71,000 (2026-12-26).
+    """
+    from app import job_corpus
+
+    page = str(getattr(job, "description", "") or "")
+    saved = job_corpus.description_for(str(getattr(job, "job_id", "") or "")) if getattr(job, "job_id", "") else ""
+    return f"{saved}\n\n{page}" if saved else page
 
 
 def plan_from_profile_object(
@@ -214,7 +227,7 @@ def plan_from_profile_object(
         "location": str(getattr(job, "location", "") or ""),
         "description": str(getattr(job, "description", "") or "")[:3000],
         # Salary reads the posted band, which usually sits at the bottom.
-        "advert": str(getattr(job, "description", "") or ""),
+        "advert": _pay_text(job),
         "pay_country": str(getattr(job, "pay_country", "") or ""),
         "search_location": str(getattr(job, "search_location", "") or ""),
         "pay_periods_offered": str(getattr(job, "pay_periods_offered", "") or ""),
