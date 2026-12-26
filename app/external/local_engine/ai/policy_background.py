@@ -443,12 +443,17 @@ def _years_band_option(options: list[str], years: float) -> str | None:
             continue
         lower_word = re.search(r"\b(?:more than|over|mehr als|uber|at least|mindestens)\b", text)
         upper_word = re.search(r"\b(?:less than|under|below|fewer than|weniger als|unter)\b", text)
-        if lower_word and upper_word and len(nums) >= 2:
+        # "3 to fewer than 5 years" has its floor before the "fewer than"; read as
+        # "fewer than 3" the next band up won (Bronco Wine, 2026-12-26).
+        opens = upper_word is not None and bool(re.search(r"\d", text[: upper_word.start()])) or (
+            "<" in raw and bool(re.search(r"\d", raw[: raw.index("<")])))
+        if (lower_word or opens) and (upper_word or opens) and len(nums) >= 2:
             # A TWO-SIDED BAND IS BETWEEN ITS NUMBERS. Service Global's "More
             # than 10 years but less than 12 years" was read by its "less
             # than" alone -- years < 10 -- and three years claimed ten.
             lo, hi = nums[0], nums[1]
-            lo_ok = years >= lo if re.search(r"\b(?:at least|mindestens)\b", text) else years > lo
+            strict = lower_word is not None and not re.search(r"\b(?:at least|mindestens)\b", text)
+            lo_ok = years > lo if strict else years >= lo
             if lo_ok and years < hi and lo > best_floor:
                 best, best_floor = str(option), lo
             continue
