@@ -1346,6 +1346,27 @@ class ATSAdapter(ABC):
                 "İşveren başvurudan önce değerlendirme testi istiyor (Aon); test adaya ait",
                 code="assessment_required", recoverable=False,
             )
+        # Workday's own "Take Assessment" step leads to an outside test or tax
+        # survey; "Save and Continue" only answers "You must complete the
+        # assessment", pressed three times on five jobs (2026-12-26).
+        if "myworkdayjobs.com" in str(getattr(self.page, "url", "") or ""):
+            try:
+                waiting = bool(self.page.evaluate(
+                    r"""() => {
+                      const shown = n => { const r = n.getBoundingClientRect(); return r.width > 2 && r.height > 2; };
+                      const said = n => (n.innerText || '').replace(/\s+/g, ' ').trim();
+                      const rx = /^take (?:the )?assessment$/i;
+                      return [...document.querySelectorAll('h1,h2,h3')].some(n => shown(n) && rx.test(said(n)))
+                        && [...document.querySelectorAll('button,a,[role="button"],[role="link"]')].some(n => shown(n) && rx.test(said(n)));
+                    }"""))
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "before_step.assessment")
+                waiting = False
+            if waiting:
+                raise ManualCheckpoint(
+                    "İşveren gönderimden önce dış sitede bir test/anket istiyor (Take Assessment); adaya ait",
+                    code="assessment_required", recoverable=False,
+                )
         # ANOTHER JOB'S FORM IS NEVER FILLED. A closed Phenom posting lists
         # similar jobs with their own "Apply Now": BRP's 37232 opened 37361
         # (Team Leader) and was answered up to Submit (2026-12-22).
