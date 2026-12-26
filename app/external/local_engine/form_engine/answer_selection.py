@@ -1728,6 +1728,18 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
             chosen_meta = {"source": "TRUTH_RECORD", "intent": "PERMIT_DETAIL"}
             print(f"      [PERMIT-DETAIL] {str(field.label or '')[:60]}: izin yok (kayıt)")
 
+    # "HAVE YOU FOLLOWED THE STEPS IN HOW TO APPLY?" The steps can be an e-mail
+    # with a write-up that nobody sent; a model wrote "Yes, I have followed the
+    # steps" (BambooHR, 2026-12-26). Say only what this form proves.
+    if chosen is None and field.kind in {"text", "textarea"} and re.search(
+        r"(?i)\b(?:have|did) you\b.{0,80}\b(?:follow(?:ed)?|complet(?:ed?|ing)|done)\b.{0,30}\b(?:steps|instructions)\b",
+        str(field.label or ""),
+    ):
+        chosen = (field, "I have read the description and I am applying through this form. "
+                         "Please tell me if you need anything further by e-mail.")
+        chosen_meta = {"source": "TRUTH_RECORD", "intent": "APPLY_STEPS"}
+        print(f"      [APPLY-STEPS] {str(field.label or '')[:60]}: ilanın ayrı adımları olabilir; yapıldı denmedi")
+
     # A CITIZENSHIP HE HOLDS HAS NO END DATE. edara (Oracle): the citizenship
     # card's optional "To Date" got their birth date, Oracle then demanded status
     # "Expired" and the page agent tried to set it (2026-11-18). An end/to
