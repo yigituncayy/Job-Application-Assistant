@@ -115,6 +115,29 @@ def unattended_beat() -> None:
     beat()
 
 
+def _workday_down_behind_not_found(page, text: str) -> bool:
+    """Workday draws "Page not found" for live jobs while its servers are down.
+
+    The page's own data address tells: it forwards to the maintenance page.
+    A live SRE job was closed for good that way (2026-12-26).
+    """
+    from urllib.parse import urlsplit
+    at = urlsplit(str(getattr(page, "url", "") or ""))
+    host = (at.hostname or "").lower()
+    path = re.match(r"/(?:[a-z]{2}-[A-Z]{2}/)?([^/]+)(/job/[^?#]+?)(?:/apply.*)?$", at.path or "")
+    if not host.endswith(".myworkdayjobs.com") or not path or not re.search(
+            r"(?i)page (?:not found|you are looking for)", text[:1500]):
+        return False
+    try:
+        reply = page.context.request.get(
+            f"https://{host}/wday/cxs/{host.split('.')[0]}/{path.group(1)}{path.group(2)}",
+            headers={"Accept": "application/json"}, timeout=12_000)
+        return bool(_MAINTENANCE_URL.search(str(reply.url or "")) or reply.status >= 500)
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "_workday_down_behind_not_found")
+        return False
+
+
 def _page_in_maintenance(page) -> bool:
     """The page is a maintenance notice: by its address or its own sentence."""
     try:
@@ -123,6 +146,8 @@ def _page_in_maintenance(page) -> bool:
         text = str(page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 3000)") or "")
     except Exception:  # noqa: BLE001
         return False
+    if _workday_down_behind_not_found(page, text):
+        return True
     # A GATEWAY ERROR IS A SERVER HICCUP, NOT A MISSING FORM. SuccessFactors
     # career sites (Hiab, Swiss Re) answered "504 Gateway Time-out / The server
     # didn't respond in time"; the job ended as application_entry_not_found

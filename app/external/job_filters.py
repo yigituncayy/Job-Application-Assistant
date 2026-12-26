@@ -46,6 +46,9 @@ DEFAULT_REQUIRED_TITLE_WORDS: tuple[str, ...] = (
     r"data ?-?cent(?:er|re)s?", r"datacenter", r"noc",
     # "Technician" alone is no field: electricians, aircraft, cooling and
     # repair jobs were applied to on that one word (2026-12-26).
+    # Five of the applicant's own field dropped in one night (2026-12-26).
+    r"red ?hat", r"rhel", r"firewalls?", r"(?:m|o|office )?365", r"cisco", r"ipam", r"managed services", r"hpc",
+    r"high performance computing",
     r"pc", r"remote hands", r"wireless", r"wi-?fi", r"informati\w*", r"bilgi", r"computer", r"hosting",
     r"vmware", r"virtuali\w*", r"citrix", r"storage", r"backup", r"platform",
     r"unified communications", r"ip", r"ipx", r"voice core", r"directory services?",
