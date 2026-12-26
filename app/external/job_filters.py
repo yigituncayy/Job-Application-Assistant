@@ -167,7 +167,11 @@ _CITIZENS_ONLY = re.compile(
     r"\b(?:must|required to|needs? to|have to) (?:be|hold|possess|have)\b[^.;\n]{0,40}?\b" + _NATION.format(1) + r" (?:national )?citizen(?:s|ship)?\b"
     r"|\b" + _NATION.format(2) + r" citizenship\b[^.;\n]{0,140}?\b(?:is|are) (?:absolutely |strictly )?(?:required|necessary|mandatory|essential|a must)\b"
     r"|\b" + _NATION.format(3) + r" citizen(?:s|ship)? (?:only|required)\b"
-    r"|\brequires? " + _NATION.format(4) + r" citizenship\b",
+    r"|\brequires? " + _NATION.format(4) + r" citizenship\b"
+    # "Only U.S. citizens are eligible for this role" (CAE, 2026-12-26).
+    r"|\bonly " + _NATION.format(5) + r" (?:national )?citizens\b[^.;\n]{0,30}?\b(?:are|is|may|can|will|eligible|considered)\b"
+    r"|\b(?:open|limited|restricted|available)(?: only)? to " + _NATION.format(6) + r" (?:national )?citizens\b"
+    r"(?![^.;\n]{0,70}\b(?:visa|permits?|authori[sz]ed|right to work)\b)",
     re.I,
 )
 

@@ -190,6 +190,15 @@ def resolve(
                 return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
                         "confidence": 0.98, "grounding_keys": ["willing_to_relocate"], "short_reason": "relocation preference"}
         if value is not None and not options:
+            # "Which states are you willing to relocate to?" got a paragraph
+            # about the career (CAE, 2026-12-26).
+            where = re.match(r"(?:which|what) (?:\w+ ){0,2}?(states?|cit(?:y|ies)|locations?|countr(?:y|ies)|regions?|areas?)\b", normalize_text(question))
+            if where and bool(value):
+                place = {"s": "state", "c": "location", "l": "location", "r": "region", "a": "location"}[where.group(1)[0]]
+                return {"status": "planned", "intent": intent, "action": "fill_text",
+                        "value": f"Any {place}. I am open to relocating wherever the role is based.",
+                        "confidence": 0.96, "grounding_keys": ["willing_to_relocate"],
+                        "short_reason": "open to relocating to every site"}
             # Some forms ask it as a free-text box ("This position requires
             # relocation - are you willing to relocate to Vienna?"). The
             # preference is recorded; only the control shape differs.
