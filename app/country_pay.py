@@ -667,6 +667,10 @@ def _money_tokens(currency: str) -> tuple[str, ...]:
     return tuple(tokens)
 
 
+#: Currency codes that are everyday words unless written in capitals.
+_WORD_NOT_MONEY = re.compile(r"(?i:all)|[Mm]ad|[Tt]op|[Cc]up|[Gg]el|[Rr]on|[Tt]ry|[Ss]os|[Bb]am")
+
+
 def _foreign_money_re(currency: str) -> re.Pattern[str]:
     own = set(_money_tokens(currency))
     foreign: list[str] = [r"₺"]
@@ -741,7 +745,9 @@ def published_band(
         if not tagged and currency not in _DOLLAR_TOKENS:
             continue
         window = body[max(0, match.start() - 24):match.end() + 24]
-        if foreign.search(window):
+        # "$86,600 - $181,800 / All offers are contingent...": ALL is the Albanian
+        # lek, and the band was dropped for it (2026-12-26).
+        if any(not _WORD_NOT_MONEY.fullmatch(m.group(0)) for m in foreign.finditer(window)):
             continue
         low_raw, high_raw = match.group("low"), match.group("high")
         low, high = _band_number(low_raw), _band_number(high_raw)
