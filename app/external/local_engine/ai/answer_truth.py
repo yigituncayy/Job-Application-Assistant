@@ -1058,6 +1058,11 @@ def years_cap(label: str, context: str, answer: str, profile_data: Any) -> str |
     text = str(answer or "").strip()
     if not re.fullmatch(r"\d{1,2}(?:[.,]\d)?\+?", text):
         return None
+    # The number answers its own label: an hourly wage of 37 beside a question
+    # about "years of experience" became 3 (CareDx, 2026-12-26).
+    if re.search(r"\b(?:wage|salary|pay|compensation|remuneration|rate|notice|age|hours?|days?|weeks?|percent\w*|gpa)\b", normalize_text(label)) \
+            and not re.search(r"\byears?\b|\byrs\b|\bexperience\b", normalize_text(label)):
+        return None
     where = normalize_text(f"{label} {str(context or '')[:400]}")
     if not re.search(r"\byears?\b.{0,40}\bexperience\b|\bexperience\b.{0,40}\byears?\b|\byrs\b", where):
         return None

@@ -1110,6 +1110,21 @@ class FieldAgentMixin(FormEngineConstants):
             return "unknown", parent
         return ("active" if active else "inactive"), parent
 
+    def _without_other_questions(self, field: DetectedField) -> str:
+        """The text around a control, less the page's other questions.
+
+        "What is your desired hourly wage?" and "...on-call one week per month"
+        stood above "What is your desired salary?": the yearly ask was divided
+        by twelve and "6250" typed (CareDx, 2026-12-26).
+        """
+        text = str(field.context_text or "")
+        cached = getattr(self, "_extract_cache", None)
+        labels = {str(f.label or "").strip() for f in (list(cached[1]) if cached else []) if f.key != field.key}
+        labels.discard(str(field.label or "").strip())
+        for label in sorted((one for one in labels if len(one) >= 12), key=len, reverse=True):
+            text = re.sub(r"\s+".join(re.escape(word) for word in label.split()), " ", text, flags=re.I)
+        return text
+
     def _date_beside_signature(self, field: DetectedField) -> str:
         """Today, for a bare "Date" box on the same line as a signed name, or "".
 
@@ -1298,7 +1313,7 @@ class FieldAgentMixin(FormEngineConstants):
                     # "Please confirm any bonus or benefits" made the expected
                     # salary "0" (2026-12-22).
                     beside = re.sub(r"(?i)\b(?:variable|bonus\w*|commission|provision)\b", " ",
-                                    str(policy_field.context_text or "")[:900])
+                                    self._without_other_questions(policy_field)[:900])
                     policy_question = f"{policy_question} {beside}".strip()
             plan=plan_from_profile_object(
                 intent, options=policy_options,
