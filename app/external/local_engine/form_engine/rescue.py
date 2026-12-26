@@ -282,6 +282,10 @@ class FieldRescueMixin(FormEngineConstants):
                         .find(n=>!n.contains(el) && clean(n.innerText||n.textContent||''));
                       if(lab) return clean(lab.innerText||lab.textContent||'');
                     }
+                    // ITS OWN NAME BEATS THE NEAREST TEXT. A date's "Day" box sat under
+                    // "Email *" and was filled with the e-mail (2026-12-26).
+                    const said=clean(el.getAttribute('aria-label'));
+                    if(said && !/^(?:text|input|field|text ?(?:field|input|box|area)|required)$/i.test(said)) return said;
                     return geometricText(el);
                   };
 
@@ -777,6 +781,10 @@ class FieldRescueMixin(FormEngineConstants):
                         .find(n=>!n.contains(el) && clean(n.innerText||n.textContent||''));
                       if(lab) return clean(lab.innerText||lab.textContent||'');
                     }
+                    // ITS OWN NAME BEATS THE NEAREST TEXT. A date's "Day" box sat under
+                    // "Email *" and was filled with the e-mail (2026-12-26).
+                    const said=clean(el.getAttribute('aria-label'));
+                    if(said && !/^(?:text|input|field|text ?(?:field|input|box|area)|required)$/i.test(said)) return said;
                     return geometricText(el);
                   };
 
