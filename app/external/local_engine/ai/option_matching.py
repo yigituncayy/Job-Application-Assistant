@@ -762,6 +762,9 @@ def _is_job_location_preference(question: str) -> bool:
         # (Italy, UK, Spain, Poland); a model answered "Turkey" and the
         # write failed on four jobs (2026-11-04..06).
         "plan to be based", "planning to be based",
+        # "What location would you prefer to be based at?" went to a model,
+        # which took a city the job is not in (2026-12-26).
+        "prefer to be based", "like to be based", "location would you prefer", "location do you prefer",
         "where will you be based", "where would you be based", "country will you work from",
     ))
 

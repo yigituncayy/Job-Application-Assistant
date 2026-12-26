@@ -148,8 +148,10 @@ def resolve(
                 "short_reason": "plural location question; accept every offered site",
             }
         job_location = job.get("location", "") if isinstance(job, dict) else getattr(job, "location", "")
-        job_city = normalize_text(str(job_location or "").split(",")[0])
-        job_city = job_city.split("(")[0].strip()
+        # Cut "(Hybrid)" BEFORE normalizing: that drops the bracket, and
+        # "rennes hybrid" matched no row of the job's own cities (2026-12-26).
+        job_location = re.sub(r"\s*\([^)]*\)\s*$", "", str(job_location or ""))
+        job_city = normalize_text(job_location.split(",")[0]).strip()
         if job_city and len(options) > 6:
             at_job = [o for o in options if job_city and job_city in normalize_text(o)]
             if at_job:
