@@ -156,6 +156,28 @@ def _new_questions(adapter: Any, before: set[tuple[str, str]] | None) -> list[st
     ]
 
 
+def _page_changed_under_the_fill(adapter: Any, now: set[tuple[str, str]] | None) -> bool:
+    """The page at Submit is not the page that was filled.
+
+    UltiPro drew its questions a second after "Save and continue": the engine
+    had read the page it was leaving, found it complete and pressed Submit over
+    six untouched questions (2026-12-26). Once per page: read it again.
+    """
+    worked = getattr(adapter.form, "_questions_worked_on", None)
+    if not worked or not now:
+        return False
+    if len(now & worked) * 2 >= len(now):
+        return False  # mostly the same questions
+    unseen = _new_questions(adapter, worked)
+    token = frozenset(now)
+    if len(unseen) < 2 or getattr(adapter, "_reread_before_submit", None) == token:
+        return False
+    adapter._reread_before_submit = token
+    obs.event("submit.page_changed_under_fill", questions=unseen[:6])
+    print(f"      [SUBMIT] sayfa doldurmadan sonra değişmiş; {len(unseen)} yeni soru okunuyor")
+    return True
+
+
 _LOCKED_REVIEW_JS = r"""(label) => {
   const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
   const seen = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
@@ -361,6 +383,8 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             )
     submit_before = adapter._snapshot() if run.submit_like else None
     questions_before = _question_keys(adapter) if run.submit_like else None
+    if run.submit_like and _page_changed_under_the_fill(adapter, questions_before):
+        return restart("gönderimden önce sayfa değişmiş; yeni soruları cevaplanacak")
     # WHAT THE EMPLOYER IS ABOUT TO RECEIVE.
     #
     # Everything after this click is either a new step or a sent

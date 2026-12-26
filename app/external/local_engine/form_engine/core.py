@@ -513,6 +513,7 @@ class FormEngineCore(FormEngineConstants):
         form -- which is exactly when the shape is worth reading.
         """
         try:
+            self._questions_worked_on = {(str(f.kind or ""), normalize_text(f.label)) for f in fields}
             shape = tuple(sorted(str(item.fingerprint or item.key) for item in fields))
             if shape == getattr(self, "_logged_form_shape", None):
                 return
