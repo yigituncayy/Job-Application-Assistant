@@ -2198,6 +2198,12 @@ class LocalFallbackProcessor:
             self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", barren)
             self.tracking_db.rest_for(job_id, hours=72)
             return False
+        twin = "" if operator_rerun else self.tracking_db.sent_same_link(row)
+        if twin:
+            print(f"[SKIP-DB] aynı işveren bağlantısına zaten başvuruldu: {twin}")
+            obs.event("unattended.same_link", job_id=job_id, twin=twin)
+            self.tracking_db.set_status(job_id, "ALREADY_APPLIED", f"Aynı işveren bağlantısı: {twin}")
+            return False
         self._resume_account_captchas()
         # R closes no tab of the person's (a pass from the menu meets tabs
         # they opened themselves).

@@ -23,6 +23,25 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+#: Query names that say where the click came from, never which job it is.
+_TRACKING_QUERY = re.compile(
+    r"(?i)^(?:utm_.*|source|src|gh_src|lever-source.*|ref|refid|referrer|referer|trk|trackid|tm_.*|bid|jobsite|"
+    r"jobboardsource|jobpipeline|iisn?|iisjobboard.*|mode|lang|locale|_ga|gclid|fbclid|dclid|rx_.*|applysource|channel|"
+    r"feed.*|campaign.*|recruitersource|postingsource|embed|gns|codes|sourcetype|appcast.*|partnerid|urlhash)$")
+
+
+def posting_key(url: str) -> str:
+    """The employer's posting without its tracking, or "" when no id is in it."""
+    from urllib.parse import parse_qsl, urlsplit
+
+    parts = urlsplit(str(url or ""))
+    query = sorted((k.lower(), v) for k, v in parse_qsl(parts.query) if not _TRACKING_QUERY.match(k))
+    path = re.sub(r"(?i)/(?:apply|applications?|applications/new|applymanually|login)?/?$", "", parts.path)
+    if not parts.hostname or not re.search(r"\d{3,}|[0-9a-f]{8}-", f"{path}{query}"):
+        return ""
+    return f"{parts.hostname.lower()}{path.lower()}?{query}"
+
+
 class ExternalDatabase:
     """Completely separate DB from Easy Apply.
 
@@ -557,6 +576,27 @@ class ExternalDatabase:
             if row:
                 return str(row[0]), "REGION_CLOSED"
         return "", ""
+
+    def sent_same_link(self, row: Any, days: int = 30) -> str:
+        """The id of an application already sent to this very posting, or "".
+
+        One posting, two company names: "Qcells North America" and "Qcells
+        Georgia" led to the same page and both were sent (2026-12-26; 37 such
+        repeats in eight weeks, every one the same job).
+        """
+        wanted = posting_key(row["external_url"])
+        if not wanted:
+            return ""
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).replace(microsecond=0).isoformat()
+        for other in self.conn.execute(
+            "SELECT linkedin_job_id, external_url FROM external_jobs WHERE linkedin_job_id<>? "
+            "AND status IN ('LOCAL_SUBMITTED','LOCAL_UNCONFIRMED') AND COALESCE(applied_at, updated_at)>=? "
+            "AND external_url LIKE ?",
+            (str(row["linkedin_job_id"]), since, f"%{wanted.split('/')[0].split('?')[0]}%"),
+        ):
+            if posting_key(other["external_url"]) == wanted:
+                return str(other["linkedin_job_id"])
+        return ""
 
     def resting_same_link(self, row: Any) -> str:
         """Why the same advert (same link, same title) under another id is resting, or ""."""
