@@ -152,6 +152,14 @@ _ENGINEERING_TERMS = re.compile(
     r"medical device|clinical)\b", re.I)
 
 
+#: "Advanced System Technician" at a cable operator: ladders, pole gaffs and 90
+#: pounds, applied to on its title (2026-12-26). The only hit in 5,200 adverts.
+_FIELD_TERMS = re.compile(
+    r"\b(?:outside plant|bucket trucks?|pole gaffs?|ladders?|energized (?:equipment|lines?)|power lines|customer premises|"
+    r"coaxial|inclement weather|underground cable|aerial (?:lift|cable)|scissor lifts?|climbing|lift,? (?:push|carry)\w*|"
+    r"conduit|cable pulling|hand tools|power tools)\b", re.I)
+
+
 _NATION = (r"(?P<n{0}>u\.?s\.?|united states|american|canadian|australian|british|uk|new zealand)")
 #: A citizenship the advert DEMANDS. Measured on 5231 saved adverts: 61 hits, all
 #: outright demands, 20 of them applied to for nothing (2026-12-26).
@@ -197,6 +205,9 @@ def off_field_advert(title: str, advert: str) -> str:
         return ""
     ours = {m.lower() for m in _IT_TERMS.findall(advert)}
     other = {m.lower() for m in _ENGINEERING_TERMS.findall(advert)}
+    outdoor = {m.lower() for m in _FIELD_TERMS.findall(advert)}
+    if len(outdoor) >= 4 and len(ours) <= 3:
+        return "outdoor field work: " + ", ".join(sorted(outdoor)[:5])
     if len(other) - len(ours) < 2:
         return ""
     return "off-field advert: " + ", ".join(sorted(other)[:5])
