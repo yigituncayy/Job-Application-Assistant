@@ -1437,6 +1437,26 @@ def not_a_question(field: DetectedField) -> bool:
     )
 
 
+def _date_piece_question(engine: Any, field: Any) -> str:
+    """The question over one Month / Day / Year box, read from its own legend."""
+    try:
+        return str(engine._scope.locator(f'[data-eaa-field="{field.key}"]').first.evaluate(r"""el => {
+          const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+          let box = el.parentElement;
+          for (let d = 0; box && d < 9; d++, box = box.parentElement) {
+            if (box.querySelectorAll('input:not([type="hidden"]),select,textarea').length > 3) return '';
+            for (const n of box.querySelectorAll('legend,label')) {
+              const said = clean(n.innerText);
+              if (said && !/^\W*(?:month|day|year|mm|dd|yyyy)\W*$/i.test(said)) return said;
+            }
+          }
+          return '';
+        }""", timeout=1500) or "")
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "answer_selection.date_piece_question")
+        return ""
+
+
 def _parent_answer(engine: FormEngine, field: DetectedField, fields: list[DetectedField]) -> str:
     """The answer the engine gave the nearest choice question above this box."""
     try:
@@ -1679,19 +1699,29 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
     # "No" (a date box), failed validation and the job timed out three runs;
     # NETGEAR's "If you hold an Irish Residence Permit, please state the
     # Stamp type and expiry" got "Istanbul" (2026-10-28).
+    # A date drawn as Month / Day / Year boxes is asked by its legend: "Visa
+    # expiry date (if applicable)" got 01, 01 and 2025 from a model (2026-12-26).
+    permit_label = str(field.label or "")
+    date_piece = chosen is None and bool(re.fullmatch(r"(?i)\W*(?:month|day|year)\W*", permit_label))
+    if date_piece:
+        permit_label = _date_piece_question(engine, field) or permit_label
     permit_detail = re.search(
         r"(?i)\b(?:valid\w*|expir\w*|until|number|no\.|stamp|type|issue\w*)\b.{0,40}"
         r"\b(?:work permit|residen\w* permit|residence card|visa|permit)\b"
         r"|\b(?:work permit|residen\w* permit|residence card|visa|permit)\b.{0,40}"
         r"\b(?:valid\w* (?:until|to|through)|expir\w*|number|stamp)\b",
-        str(field.label or ""),
+        permit_label,
     )
-    if chosen is None and permit_detail and field.kind in {"text", "textarea", "date"} \
-            and not re.search(r"(?i)\b(?:do|does|are|will|would|have|require|need)\s+you\b", str(field.label or "")):
+    if permit_detail and date_piece and field.required:
+        _skip(ignored_optional, field, "sahip olmadigi iznin tarihi uydurulmaz")
+        print(f"      [PERMIT-DETAIL] {permit_label[:60]}: izin yok, tarih uydurulmadı")
+        return None
+    if chosen is None and permit_detail and (date_piece or field.kind in {"text", "textarea", "date"}) \
+            and not re.search(r"(?i)\b(?:do|does|are|will|would|have|require|need)\s+you\b", permit_label):
         if not field.required:
             engine._mark_deliberate_blank(field)
             _skip(ignored_optional, field, "sahip olmadigi iznin ayrintisi")
-            print(f"      [PERMIT-DETAIL] {str(field.label or '')[:60]}: izin yok, boş bırakıldı")
+            print(f"      [PERMIT-DETAIL] {permit_label[:60]}: izin yok, boş bırakıldı")
             return None
         if field.kind != "date":
             chosen = (field, "N/A - I do not currently hold this permit.")
