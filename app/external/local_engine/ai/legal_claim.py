@@ -347,6 +347,13 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     question = re.sub(
         r"\s*\(\s*(?:please\s+)?(?:note|nb|n\.b\.|hinweis|remarque|nota)\b[^()]*\)\s*\??", " ", question, flags=re.I,
     ).strip() or question
+    # NOR ARE ITS EXAMPLES. "Will you need sponsorship ... (for example, are you
+    # currently on an F-1, H-1B or other work visa)?" was read as holding a
+    # visa and the true Yes was refused (CareDx, 2026-12-26). The sentence
+    # decides whenever it is a need question without the brackets.
+    bare = re.sub(r"\s*\(\s*(?:for (?:example|instance)|eg|ie|such as|including)\b[^()]*\)", " ", question, flags=re.I).strip()
+    if bare != question.strip() and re.search(r"\b(?:need|requir\w*)\b[^?.]{0,40}\bsponsor", bare, re.I):
+        question = bare
     # AN AGE CONFIRMATION IS NOT A STATUS QUESTION. ABB: "I confirm that I'm
     # 18 years old or elder, or, according to local legislation, I am
     # permitted to work in the job ... even if I am under 18" -- the minor's
