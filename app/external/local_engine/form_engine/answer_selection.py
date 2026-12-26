@@ -1740,6 +1740,18 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
         chosen_meta = {"source": "TRUTH_RECORD", "intent": "APPLY_STEPS"}
         print(f"      [APPLY-STEPS] {str(field.label or '')[:60]}: ilanın ayrı adımları olabilir; yapıldı denmedi")
 
+    # AN OPT-OUT IS THE APPLICANT'S OWN CHOICE. A model ticked ADP's "I want to
+    # opt out from having my resume reviewed by artificial intelligence"
+    # (2026-12-26); an optional opt-out box stays as the site shows it.
+    if chosen is None and field.kind == "checkbox" and not field.required and re.search(
+        r"(?i)\b(?:opt(?:ing)?[ -]?out|object)\b.{0,90}\b(?:artificial intelligence|a\.?i\.?|automated|algorithm\w*|machine learning)(?=\W|$)",
+        str(field.label or ""),
+    ):
+        engine._mark_deliberate_blank(field)
+        _skip(ignored_optional, field, "yapay zeka degerlendirmesinden cikma secimi basvuranindir")
+        print(f"      [OPT-OUT] {str(field.label or '')[:60]}: işaretlenmedi")
+        return None
+
     # A CITIZENSHIP HE HOLDS HAS NO END DATE. edara (Oracle): the citizenship
     # card's optional "To Date" got their birth date, Oracle then demanded status
     # "Expired" and the page agent tried to set it (2026-11-18). An end/to
