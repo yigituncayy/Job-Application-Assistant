@@ -834,6 +834,9 @@ def _active_captcha_dom(page: Page) -> bool:
         # ep group's jCaptcha draws "6 + 6 =" on a canvas beside
         # <input class="jCaptcha">; unseen, Submit was pressed three times.
         'input[class*="captcha" i]:not([type="hidden"]), '
+        # Infor's sign-up: a nameless box after <label class="lm-captcha-label">
+        # (DXP); Submit was pressed with it empty (2026-12-26).
+        'label[class*="captcha" i] + input:not([type="hidden"]), '
         'canvas[class*="captcha" i], [class*="captcha" i] canvas, '
         'img[src*="captcha" i], img[alt*="captcha" i], img[id*="captcha" i]'
     )

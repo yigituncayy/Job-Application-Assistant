@@ -2001,7 +2001,7 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
     # the policy typed "No" into it twice before the security hold noticed.
     # Left empty, the security gate owns it (captcha_policy).
     if field.kind in {"text", "number", "textarea"} and re.search(
-        r"\bcaptcha\b|security code|code from the image|kod z obrazka|g[uü]venlik kodu|sicherheitscode",
+        r"\bcaptcha\b|security code|code from the image|(?:text|characters|letters) (?:in|from|shown in) (?:the )?(?:image|picture)|kod z obrazka|g[uü]venlik kodu|sicherheitscode",
         f"{field.label} {getattr(field, 'dom_id', '') or ''}", re.I,
     ):
         print(f"      [SECURITY] CAPTCHA kutusu cevaplanmaz: {field.label[:60]}")

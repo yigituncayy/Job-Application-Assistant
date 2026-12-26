@@ -282,6 +282,10 @@ class WorkdayAdapter(GenericAdapter):
         r"|inizio|incorpora|ba[sş]la|entry date|commencement|fr[uü]hest", re.I
     )
 
+    _RELOCATION_DATE_RX = re.compile(
+        r"^\W*(?:when|by when|what date)\b.{0,60}\b(?:relocat|mov(?:e|ing) to)|\b(?:relocation|moving) date\b", re.I
+    )
+
     def _answer_workday_dates(self, personal: dict) -> None:
         """Write a Workday date as ONE answer, section by section.
 
@@ -292,7 +296,7 @@ class WorkdayAdapter(GenericAdapter):
         legend; a start date is today, a birth date is the record's. Anything
         else stays with the shared pass.
         """
-        from datetime import date
+        from datetime import date, timedelta
 
         from . import workday_my_experience as experience
 
@@ -326,6 +330,12 @@ class WorkdayAdapter(GenericAdapter):
                 if not match:
                     continue
                 day, month, year = int(match.group(1)), int(match.group(2)), match.group(3)
+            elif self._RELOCATION_DATE_RX.search(label):
+                # "When will you be relocating to one of the states?" (Ivy Tech,
+                # 2026-12-26) asks for a plan: about two months, a move abroad
+                # is never tomorrow.
+                moved = date.today() + timedelta(days=60)
+                year, month, day = str(moved.year), moved.month, moved.day
             elif self._START_DATE_RX.search(label) or self._TODAY_RX.search(label):
                 # Morningstar: "If you consent to our data privacy policy,
                 # please select today's date below" -- a signature date.

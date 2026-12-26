@@ -189,7 +189,10 @@ _CLASSIFIED_WORK = re.compile(
 _CLEARANCE = re.compile(
     r"\b(?:active|current|final|existing|in-scope|must (?:currently )?(?:have|hold|possess|maintain)|requires?|required:?)\b"
     r"[^.;\n]{0,45}\b(?:top[- ]secret|ts/sci|secret|dod)\b[^.;\n]{0,30}\bclearance\b"
-    r"|\b(?:top[- ]secret|ts/sci|secret|dod)\b[^.;\n]{0,30}\bclearance\b[^.;\n]{0,40}\b(?:required|mandatory|necessary)\b", re.I)
+    r"|\b(?:top[- ]secret|ts/sci|secret|dod)\b[^.;\n]{0,30}\bclearance\b[^.;\n]{0,40}\b(?:required|mandatory|necessary)\b"
+    # SAIC's own header line and a requirement that is nothing but its name.
+    r"|\bclearance required:?\s+(?:top[- ]secret|ts/sci|secret)\b"
+    r"|(?<![^\n])[^\w\n]*(?:dod |u\.?s\.? )?(?:top[- ]secret|ts/sci|secret) (?:security )?clearance[^\w\n]*(?![^\n])", re.I)
 _OPTIONAL_LINE = re.compile(
     r"\b(?:a plus|preferred|desired|desirable|an asset|nice to have|beneficial|advantage\w*|not (?:required|necessary|mandatory)|"
     r"no\b[^.;\n]{0,30}\bclearance|ideally|bonus)\b", re.I)
