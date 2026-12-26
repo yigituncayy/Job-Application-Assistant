@@ -422,14 +422,17 @@ class FieldActionMixin:
             )
 
         racing: list[tuple[Any, str, Any, Any]] = []
+        patience = _ROUTE_PATIENCE_SECONDS * (1.8 if prose_brief else 1.0)
 
         def _first_answer(role: str, route: str, model: Any, identity: Any, more: bool) -> tuple[str, Any, Any, Any]:
             """(role, model, identity, response) of whichever asked route answers first."""
-            if self._transport is not None or prose_brief:
+            if self._transport is not None:
                 return role, model, identity, _call_form_provider(role, route, model)
             mine = _ROUTE_POOL.submit(contextvars.copy_context().run, _call_form_provider, role, route, model)
             racing.append((mine, role, model, identity))
-            patience_until = time.monotonic() + (_ROUTE_PATIENCE_SECONDS if more else 14.0)
+            # A paragraph takes 5 s as a rule; one route that hung held a
+            # motivation box for 44 s (2026-12-26).
+            patience_until = time.monotonic() + (patience if more else 25.0 if prose_brief else 14.0)
             own_error: BaseException | None = None
             while True:
                 for entry in [item for item in racing if item[0].done()]:
@@ -514,7 +517,7 @@ class FieldActionMixin:
                     )
                     role, model, identity, response = _first_answer(role, route, model, identity, more)
                 except _StillRunning:
-                    self.log(f"[FORM-AGENT] {role} {_ROUTE_PATIENCE_SECONDS:.0f} sn'de cevap vermedi; sıradaki rota yanında soruluyor")
+                    self.log(f"[FORM-AGENT] {role} {patience:.0f} sn'de cevap vermedi; sıradaki rota yanında soruluyor")
                     continue
                 except ProviderBadRequest as first_error:
                     message = str(first_error).casefold()

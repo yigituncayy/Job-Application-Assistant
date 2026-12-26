@@ -3391,8 +3391,12 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
         # Oracle's "Average Grade" took a model's invented "3.5. My university
         # uses a 4.0 scale..." (Fortinet, 2026-12-21).
         r"(?i)\bgpa\b|grade point average|cumulative grade|\bgrade (?:obtained|achieved|awarded)\b"
-        r"|\b(?:average|overall|final|mean) (?:grade|mark|score)s?\b|\bgrade average\b|\bnotendurchschnitt\b|\bnot ortalamas",
-        str(field.label or "")):
+        r"|\b(?:average|overall|final|mean) (?:grade|mark|score)s?\b|\bgrade average\b|\bnotendurchschnitt\b|\bnot ortalamas"
+        # A bare "Grade" is the degree's only under an education heading (a
+        # language row has one too): a model wrote "3.0/4.0" (2026-12-26).
+        r"|^\W*grades?\W*$",
+        str(field.label or "")) and (not re.fullmatch(r"(?i)\W*grades?\W*", str(field.label or "")) or re.search(
+            r"\b(?:academic|education|educational|degree|university|studies)\b", engine._section_title(field))):
         scale_other = re.search(r"(?i)out of (?:5|10|100)|/\s*(?:5|10|100)\b|\b(?:5|10|100)[- ]point", str(field.label or ""))
         # A DEGREE EDITOR'S GPA GATES THE DEGREE: Bending Spoons keeps "Add
         # degree" disabled until it is given, so it is required in effect.
