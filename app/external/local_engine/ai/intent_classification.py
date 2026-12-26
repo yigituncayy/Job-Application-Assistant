@@ -98,6 +98,15 @@ def classify_intent(
     if intent in {"SENSITIVE_MANUAL", "VOLUNTARY_DEMOGRAPHICS", "UNKNOWN"} and re.fullmatch(
             r"(?i)[\s*]*(?:data|privacy|gdpr|data (?:privacy|processing|retention|protection)) consent[\s*:]*", str(label or "")):
         return "APPLICATION_PRIVACY_CONSENT"
+    # "IF YOU HAVE RELATIVES HERE / IF YOU WORK HERE, LIST ..." is the detail of
+    # something that is not so: N/A when required, else left empty. The relatives
+    # box got the applicant's own name, the employee box a past job as current.
+    if not options and re.match(
+        r"(?i)[\s*]*if you (?:(?:currently )?have (?:any |a )?(?:close |immediate )?(?:relatives?|family members?)\b"
+        r"|are (?:currently|presently|already) (?:working (?:for|at|with)|employed (?:by|at|with)|an? employee of)\b)"
+        r".{0,160}\b(?:list|provide|state|specify|name|mention|indicate|enter|give)\b", str(label or "")
+    ) and not re.search(r"(?i)government|politic|public official|elsewhere|another|\b(?:your|a) (?:current )?(?:company|employer)\b", str(label or "")):
+        return "FORMER_EMPLOYEE_DETAIL"
     # A RELATIVE AT THE COMPANY IS ASKED IN THE FIRST SENTENCE. The definition
     # under it ("Personal Relationship refers to any ... sexual relationship")
     # made it a sensitive fact and stopped the job (Metrolinx, 2026-12-25).

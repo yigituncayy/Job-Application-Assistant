@@ -38,7 +38,7 @@ class FormEngineConstants:
         r"referr|referred|recommend|doporu|empfohlen|consigliat|recomend|aanbevolen|polecon|tavsiye|"
         # "...applying as a teaching couple, the full name of your spouse"
         # got the applicant's own name (H-FARM, 2026-12-12).
-        r"spouse|partner|husband|wife|next of kin|parent|guardian|"
+        r"relatives?\b|family members?\b|spouse|partner|husband|wife|next of kin|parent|guardian|"
         r"employee|colleague|coworker|connections?|their|ajanl)"
     )
 
