@@ -718,6 +718,12 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             ),
         )
         if evidence.confirmed:
+            # A THANK-YOU THAT WAITS FOR ITS LINK IS NOT THE END. Reply: "Your
+            # application will only be successfully submitted once you have
+            # verified your email address" was stored as sent (2026-12-26).
+            verified = _complete_by_email_link(adapter, submit_before, only_when_required=True)
+            if verified is not None:
+                return verified
             return SubmissionResult(
                 "SUBMITTED",
                 "Başvuru gönderildi ve çoklu başarı sinyaliyle doğrulandı.",
@@ -864,7 +870,18 @@ _VERIFY_TO_COMPLETE_RX = re.compile(
 )
 
 
-def _complete_by_email_link(adapter: Any, submit_before: Any) -> SubmissionResult | None:
+#: The page makes the link a CONDITION. "A confirmation email is on its way" is
+#: every receipt and must not cost two minutes of waiting.
+_ONLY_ONCE_VERIFIED_RX = re.compile(
+    r"\b(?:only|not|until|before|unless)\b[^.!?]{0,120}\b(?:verif(?:y|ied)|confirm(?:ed)?|validated?)\b[^.!?]{0,30}\be-?mail"
+    r"|\b(?:verify|confirm|validate) your e-?mail(?: address)?\b[^.!?]{0,60}\bto (?:complete|finali[sz]e|submit)\b"
+    r"|\bto (?:complete|finali[sz]e|submit) your application\b[^.!?]{0,60}\b(?:verify|confirm|validate) your e-?mail"
+    r"|\b(?:complete|submitted|processed|valid) once you (?:have )?(?:verif|confirm|validat)\w+",
+    re.I)
+
+
+def _complete_by_email_link(adapter: Any, submit_before: Any, *,
+                            only_when_required: bool = False) -> SubmissionResult | None:
     """A sent form that waits for its e-mail link is finished from the inbox.
 
     Teamtailor (SCI Serviclients) answered "Enviar solicitud" with "Verifica
@@ -876,7 +893,7 @@ def _complete_by_email_link(adapter: Any, submit_before: Any) -> SubmissionResul
         text = str(adapter.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 4000)") or "")
     except Exception:  # noqa: BLE001
         return None
-    if not _VERIFY_TO_COMPLETE_RX.search(text):
+    if not (_ONLY_ONCE_VERIFIED_RX if only_when_required else _VERIFY_TO_COMPLETE_RX).search(text):
         return None
     flow = getattr(adapter, "account_flow", None)
     if flow is None:
