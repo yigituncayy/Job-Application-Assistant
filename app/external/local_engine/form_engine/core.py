@@ -39,6 +39,9 @@ def _same_answer(shown: str, expected: str) -> bool:
     one, two = normalize_text(shown), normalize_text(expected)
     if one == two:
         return True
+    # ADP's phone types are Cell / Home / Work: "Cell" is the answer "Mobile".
+    if {one, two} <= {"mobile", "cell", "cellular", "cell phone", "mobile phone"}:
+        return True
     return min(len(one), len(two)) >= 120 and (one.startswith(two) or two.startswith(one))
 
 

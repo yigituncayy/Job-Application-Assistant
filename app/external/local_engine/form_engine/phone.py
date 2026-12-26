@@ -536,7 +536,7 @@ class PhoneNumberMixin(FormEngineConstants):
                     const fors=ids.map(i=>document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(i)}"]`)).filter(Boolean).map(l=>l.innerText);
                     return [el.getAttribute('aria-label'),by,...fors,...[...(el.labels||[])].map(l=>l.innerText)].join(' ');
                   };
-                  const rx=/country\s*(?:\/\s*)?(?:dial(?:ing)?\s*)?code|l[äa]ndervorwahl|landesvorwahl|indicatif (?:pays|t[ée]l)|c[óo]digo de pa[ií]s|prefisso internazionale/i;
+                  const rx=/country\s*(?:\/\s*(?:(?:territory|region)\s*)?)?(?:dial(?:ing)?\s*)?code|l[äa]ndervorwahl|landesvorwahl|indicatif (?:pays|t[ée]l)|c[óo]digo de pa[ií]s|prefisso internazionale/i;
                   for(const host of document.querySelectorAll('.sapMSlt')){
                     if(!rx.test(named(host))) continue;
                     try{
@@ -565,7 +565,7 @@ class PhoneNumberMixin(FormEngineConstants):
         try:
             return bool(eval_deep(self._scope, r"""() => {
               const NS = window.__EAA, clean = v => String(v || '').replace(/\s+/g, ' ').trim();
-              const rx = /\b(?:phone|dial(?:l?ing)?|calling)\s*(?:country\s*)?(?:code|prefix)\b/i;
+              const rx = /\b(?:phone|dial(?:l?ing)?|calling)\s*(?:country\s*)?(?:code|prefix)\b|\bcountry(?:\s*\/\s*(?:territory|region))?\s*code\b/i;
               return NS.deepQueryAll('select,.select2-selection[role="combobox"]').some(el => {
                 const box = el.getBoundingClientRect();
                 if (box.width < 3 || box.height < 3) return false;
@@ -1039,9 +1039,6 @@ class PhoneNumberMixin(FormEngineConstants):
                 target = (
                     self.page.locator(f'[id="{dom_id}"]').first if dom_id else None
                 )
-            # Its own placeholder outranks the "+90..." typed in the box beside it.
-            if self._blank_dial_list():
-                return False
                 if target is None or not target.count():
                     # THE PICKER REPLACES ITS OWN INPUT, ID AND ALL.
                     # Rippling's react-select mounts a new node per keystroke
@@ -1056,6 +1053,9 @@ class PhoneNumberMixin(FormEngineConstants):
                     target = self.field_locator(relocated.key)
                     if not target.count():
                         return False
+            # Its own placeholder outranks the "+90..." typed in the box beside it.
+            if self._blank_dial_list():
+                return False
             if eval_deep(target, self._DIAL_SHOWS_HOME, default=False):
                 return True
             # THE NUMBER CAN CARRY ITS OWN COUNTRY. Tally's picker button says

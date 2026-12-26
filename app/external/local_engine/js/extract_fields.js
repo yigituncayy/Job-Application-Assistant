@@ -2242,8 +2242,10 @@
                 // box at "<question> <option>" (VSN, 2026-12-04).
                 const groupIds = new Set((control.parentElement?.closest('[role="radiogroup"],[role="group"],fieldset')
                   ?.getAttribute('aria-labelledby') || '').split(' ').filter(Boolean));
+                // An alert named there is not the option (ADP: "q_1-error").
                 const byIds = (control.getAttribute('aria-labelledby') || '').split(' ').filter(id => id && !groupIds.has(id))
-                  .map(id => document.getElementById(id)).filter(Boolean)
+                  .map(id => document.getElementById(id))
+                  .filter(n => n && !n.matches('[role="alert"],[slot="alert"],[id$="-error"]'))
                   .map(n => clean(n.innerText || n.textContent)).join(' ');
                 if (byIds) return byIds;
                 const own = clean(
@@ -2266,6 +2268,13 @@
                     const spoken = optionText(twin);
                     if (spoken && spoken !== clean(twin.getAttribute('value'))) return spoken;
                   }
+                }
+                // A web component draws the option's words in its own shadow
+                // root: ADP's "No, I am not an Active Employee" was read as
+                // "25515539" and answered blind (2026-12-27).
+                if (control.shadowRoot && window.__EAA?.deepTextOf) {
+                  const drawn = clean(window.__EAA.deepTextOf(control, 200));
+                  if (drawn) return drawn;
                 }
                 return window.__EAA?.besideText?.(control) || clean(control.value || control.innerText);
               };
@@ -3932,6 +3941,10 @@
                   node.setAttribute('data-eaa-aux-display','editor-toolbar');
                   continue;
                 }
+
+                // A template row's list is no row either (Bloomberg, Avature: the
+                // first language row counted as the second and was deleted, 4x).
+                if (node.closest?.('[hidden][aria-hidden="true"], [class*="row--sample"]')) continue;
 
                 const container = fieldContainer(node);
                 // OTYS hides the <select> inside its own hidden .select_hider;

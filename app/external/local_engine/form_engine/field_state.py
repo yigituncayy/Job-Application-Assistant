@@ -451,7 +451,7 @@ class FieldStateMixin(FormEngineConstants):
                     if(!cke && qlEd) ckeText=clean(qlEd.innerText||qlEd.textContent||'');
                     // A div[role=button][aria-haspopup] select (Hibob) shows its
                     // choice as its own text, exactly like a <button>.
-                    const buttonLike = tag==='button'
+                    const buttonLike = tag==='button' || node.hasAttribute?.('data-eaa-shadow-select')  // ADP
                       || (role==='button' && /^(true|listbox|menu|tree|dialog|grid)$/.test(node.getAttribute?.('aria-haspopup')||''));
                     const listLike = role==='combobox'
                       || node.getAttribute?.('aria-haspopup')==='listbox'
@@ -594,7 +594,7 @@ class FieldStateMixin(FormEngineConstants):
                       const groupIds=new Set((el.closest?.('[role="radiogroup"],fieldset')?.getAttribute('aria-labelledby')||'').split(/\s+/).filter(Boolean));
                       const ids=by.split(/\s+/);
                       const named=ids.filter(id=>!(ids.length>1 && groupIds.has(id))).map(id=>document.getElementById(id))
-                        .filter(Boolean).map(n=>clean(n.innerText||n.textContent||''))
+                        .filter(n=>n&&!n.matches('[role="alert"],[slot="alert"],[id$="-error"]')).map(n=>clean(n.innerText||n.textContent||''))
                         .filter(Boolean).join(' ');
                       if(named) return named;
                     }
@@ -617,6 +617,10 @@ class FieldStateMixin(FormEngineConstants):
                         const said=optionText(twin);
                         if(said&&said!==clean(twin.getAttribute('value'))) return said;
                       }
+                    }
+                    if(el.shadowRoot&&window.__EAA?.deepTextOf){  // ADP's sdf-radio-button
+                      const drawn=clean(window.__EAA.deepTextOf(el,200));
+                      if(drawn) return drawn;
                     }
                     const beside=window.__EAA?.besideText?.(el)||'';
                     if(beside) return beside;

@@ -214,6 +214,11 @@ def _named_employer(q: str) -> str | None:
     m = re.search(
         r"\b(?:ever|previously|formerly|before|already)\b(?: been)? (?:employed|worked|work) (?:by|at|for|in) "
         r"([a-z0-9][\w&.\-]*(?: [\w&.\-]+){0,3})", q)
+    # "Have you ever worked with X, or any of its affiliates?" went Yes as a tool,
+    # and a practice was invented for it (2026-12-27): only a company has them.
+    m = m or re.search(
+        r"\b(?:ever|previously|formerly|before|already) (?:worked|work) with "
+        r"([a-z0-9][\w&.\-]*(?: [\w&.\-]+){0,3}?),? or (?:(?:any|one) of )?(?:an?|any|its|their|our|the) (?:\w+ )?(?:affiliat|subsidiar|group compan)", q)
     if not m:
         return None
     name = re.sub(r"^the ", "", m.group(1).strip())
@@ -552,6 +557,10 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         employer = normalize_text(alum.group(1))
         if employer and not any(h and (h.split()[0] in employer or employer.split()[0] in h) for h in held):
             return "no", "never worked for this employer"
+    # One degree on record is the latest one (Bloomberg got No, 2026-12-27).
+    if re.search(r"^(?:is|was) this your (?:most (?:current|recent)|latest|highest|current) (?:level of )?(?:education|degree)\b", q) \
+            and len(profile.get("education") or []) == 1 and not re.search(r"\bcurrently (?:enrolled|studying)\b", q):
+        return "yes", "the only degree on record"
     # Any "have you ever been employed by / worked in <Org>", however long:
     # Citi's "Have you ever been employed by KPMG LLP ... in a director or above
     # position and/or performed any services for Citi ..." and BNP Paribas'

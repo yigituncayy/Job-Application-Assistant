@@ -204,6 +204,8 @@ class FileUploadMixin(FormEngineConstants):
         ]
         if not stems:
             return False
+        if any(self._save_upload_window(Path(str(n)).name) for n in dict.fromkeys(names) if n):
+            return True
         try:
             for _stage in range(3):
                 marked = ""
@@ -634,6 +636,7 @@ class FileUploadMixin(FormEngineConstants):
                             continue
                     self.page.wait_for_timeout(180)
                     if self._resume_upload_persisted_anywhere(resume.name):
+                        self._save_upload_window(resume.name)
                         self._file_upload_receipts["resume"] = resume.name
                         self._resume_rescued_url = str(self.page.url or ""); _RESUME_RESCUED.add((str(getattr(getattr(self, "job", None), "job_id", "") or ""), self._resume_rescued_url))
                         print("      [SHADOW-RESCUE] resume: custom upload verified")
@@ -1902,6 +1905,7 @@ class FileUploadMixin(FormEngineConstants):
                 for _ in range(4):
                     self.page.wait_for_timeout(180)
                     if self._resume_upload_persisted_anywhere(resume_name):
+                        self._save_upload_window(resume_name)
                         self._file_upload_receipts["resume"] = resume_name
                         # One CV per page on this branch too: Microsoft's
                         # parser re-ran on a second rescue at the end of the
@@ -1912,6 +1916,36 @@ class FileUploadMixin(FormEngineConstants):
             except Exception:
                 continue
         return 0
+
+    def _save_upload_window(self, file_name: str) -> bool:
+        """Press Save in the open window that already lists our file.
+
+        ADP's "Resume Upload" keeps the chosen CV in the window until Save;
+        its name counted as uploaded, the form behind still said "Resume is
+        required" (ECS, 2026-12-27).
+        """
+        try:
+            boxes = self.page.locator("sdf-focus-pane:visible")
+            for i in range(min(boxes.count(), 6)):
+                box = boxes.nth(i)
+                if not box.get_by_text(file_name).count():
+                    continue
+                save = box.get_by_role("button", name=re.compile(r"^\s*(?:save|speichern|enregistrer|guardar|kaydet)\s*$", re.I))
+                for j in range(min(save.count(), 4)):
+                    if not save.nth(j).is_visible():
+                        continue
+                    save.nth(j).click(timeout=5_000)
+                    for _ in range(60):
+                        self.page.wait_for_timeout(250)
+                        if not save.count() or not save.first.is_visible():
+                            break
+                    self.page.wait_for_timeout(800)
+                    print("      [UPLOAD] yükleme penceresi: Save basıldı")
+                    obs.event("upload.window_saved")
+                    return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_save_upload_window")
+        return False
 
     def _upload_in_window(self, resume: Path, wait_s: float = 4.0, *, chosen: bool = False) -> bool:
         """Work an upload window: choose from this computer, Upload, Done.
@@ -3364,6 +3398,7 @@ class FileUploadMixin(FormEngineConstants):
         # "Submitted Documents"; chosen again it turned Next into an "Upload
         # Files" that never ended (2026-12-27).
         if self._resume_upload_persisted_anywhere(self._pdf_twin(Path(str(self.files.resume))).name):
+            self._save_upload_window(self._pdf_twin(Path(str(self.files.resume))).name)
             print("      ✓ Resume/CV: sayfada zaten kayıtlı; yeniden yüklenmiyor")
             self._file_upload_receipts["resume"] = resume_name
             return True

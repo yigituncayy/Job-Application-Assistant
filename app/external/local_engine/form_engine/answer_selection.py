@@ -2212,6 +2212,15 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
             engine._mark_deliberate_blank(field)
             return None
 
+    # The site already lists the CV's skills; its box only adds more (ADP).
+    if not field.required and field.kind == "combobox" and re.match(r"(?i)\s*(?:search|add) (?:for )?(?:a )?skills?\b", str(field.label or "")):
+        from .parsed_skills import site_already_lists_skills
+
+        if site_already_lists_skills(engine):
+            _skip(ignored_optional, field, "beceriler CV'den zaten listelenmiş")
+            engine._mark_deliberate_blank(field)
+            return None
+
     # A SKILLS BOX TAKES SKILLS. Allgeier's one-line "Skills hinzufügen" got a
     # model's paragraph ("I have worked as a System & Network Assistant...").
     # The recorded skills, short, comma-separated.
@@ -2475,6 +2484,11 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
             _skip(ignored_optional, field, "opsiyonel sehir/eyalet kutusu listesiz")
             engine._deferred_operations.add(engine._operation_key(field))
             print(f"      [PROFILE-FIRST] optional opaque location control skipped: {field.label[:100]}")
+            return None
+        if profile_answer and protected_semantic == "state" and engine._component_list_is_empty(field):
+            _skip(ignored_optional, field, "eyalet listesi bu ülke için boş")
+            engine._mark_deliberate_blank(field)
+            print(f"      [PROFILE-FIRST] {field.label[:60]}: listede '-' dışında satır yok; boş bırakıldı")
             return None
         if profile_answer and engine._answer_shape_safe(field, profile_answer):
             # A LIST THAT ONLY ASKS FOR TYPING HAS NO ROWS YET. Bizneo's

@@ -53,6 +53,7 @@ from . import (
     submit,
     supervisor,
     surface_guard,
+    tax_survey,
     transition,
 )
 from .outcome import PhaseResult, carry_on, is_terminal
@@ -75,6 +76,8 @@ PHASES: tuple[Phase, ...] = (
     Phase("confirmation", confirmation.applies, confirmation.execute),
     # The click opened a chooser, not the form.
     Phase("entry.choice_dialog", entry.applies_choice_dialog, entry.resolve_choice_dialog),
+    # A voluntary tax survey lies over the application.
+    Phase("tax_survey", tax_survey.applies, tax_survey.execute),
     # Assert the structural verdict, or pay for a classification.
     Phase("supervisor", supervisor.applies, supervisor.execute),
     # A landing CTA outranks questions that were already in the DOM below it.

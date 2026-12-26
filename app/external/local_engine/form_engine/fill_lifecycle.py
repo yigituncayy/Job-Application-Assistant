@@ -6,11 +6,13 @@ Counters belong to one fill pass, not to the engine's application lifetime.
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .... import obs
+from .... import applicant, obs
 from ..models import DetectedField
+from .parsed_skills import drop_unrecorded_tags
 
 if TYPE_CHECKING:
     from .engine import FormEngine
@@ -35,6 +37,8 @@ def prepare_fill_pass(
             initial_fields = None
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "prepare_fill_pass.upload_dialog")
+    drop_unrecorded_tags(engine, json.dumps(
+        [getattr(engine, "profile_data", None) or {}, applicant.profile(), applicant.knowledge()], ensure_ascii=False, default=str))
     # A SELECT PANEL LEFT OPEN OWNS THE PAGE. Angular Material's overlay
     # backdrop swallowed every click and the next list read the open panel's
     # rows (Sanofi: Degree offered "Field of Study"). Close it first.

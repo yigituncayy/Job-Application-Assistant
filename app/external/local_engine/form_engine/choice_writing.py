@@ -48,6 +48,37 @@ def _own_country_spellings(answer: str) -> tuple[str, ...]:
 
 
 class ChoiceWriterMixin(FormEngineConstants):
+    def _component_list_is_empty(self, field: DetectedField) -> bool:
+        """Does this list, opened now, hold nothing but "-"?
+
+        ADP's State has no rows once Country is Turkey. Read before that choice
+        it still lists the US states and counts as required (2026-12-27).
+        """
+        if field.kind != "combobox":
+            return False
+        try:
+            target = self.page.locator(f'[data-eaa-field="{field.key}"]').first
+            if not target.count() or not target.evaluate(
+                    "el => el.hasAttribute('data-eaa-shadow-select') && !!el.getRootNode().host"):
+                return False
+            tag = str(target.evaluate("el => el.getRootNode().host.localName"))
+            rows = self._scope.locator(tag).filter(has=target).first.locator('[role="option"]:visible')
+            if target.get_attribute("aria-expanded") != "true":
+                target.click(timeout=2_500)
+            seen: list[str] = []
+            for _ in range(20):
+                self.page.wait_for_timeout(200)
+                now = [" ".join(t.split()) for t in rows.all_inner_texts()]
+                if now and now == seen:
+                    break
+                seen = now
+            if target.get_attribute("aria-expanded") == "true":
+                target.click(timeout=2_000)
+            return bool(seen) and not any(row.strip("- ") for row in seen)
+        except Exception as _obs_exc:  # noqa: BLE001 - the ordinary writer decides
+            obs.swallowed(_obs_exc, "_component_list_is_empty")
+            return False
+
     def _write_filtering_component_select(self, target, field: DetectedField, answer: str) -> bool:
         """A web component's list with its own filter box (ADP sdf-select-simple).
 
@@ -650,12 +681,12 @@ class ChoiceWriterMixin(FormEngineConstants):
                 const byIds = clean((control.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
                   .filter((id, i, all) => !(all.length > 1 && groupIds.has(id)))
                   .map(id => (root.getElementById ? root.getElementById(id) : document.getElementById(id)))
-                  .filter(Boolean).map(n => n.innerText || n.textContent).join(' '));
+                  .filter(n => n && !n.matches('[role="alert"],[slot="alert"],[id$="-error"]')).map(n => n.innerText || n.textContent).join(' '));
                 if (byIds) return byIds;
                 const twin = twinOf(control);
                 const spoken = twin ? optionText(twin) : '';
                 if (spoken && spoken !== clean(twin.getAttribute('value'))) return spoken;
-                return clean(NS.deepTextOf(control, 80)) || window.__EAA?.besideText?.(control) || clean(control.value);
+                return clean(NS.deepTextOf(control, 200)) || window.__EAA?.besideText?.(control) || clean(control.value);
               };
               const wantedNorm = norm(wanted);
               const wantedBool = boolValue(wanted);

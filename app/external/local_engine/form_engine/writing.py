@@ -436,6 +436,12 @@ class FieldWriterMixin(FormEngineConstants):
                          r"\s*(\d{2,5})\s*char", str(getattr(field, "error", "") or ""))
         if said and (not limit or int(said.group(1)) < limit):
             limit = int(said.group(1))
+        # "Maximum length exceeded" and no number (Bloomberg's Notes line, Avature):
+        # the usual 255, then half of whatever was refused.
+        if not limit and re.search(r"(?i)max\w* length (?:was |is )?exceeded|\b(?:text|value|answer) is too long",
+                                   str(getattr(field, "error", "") or "")):
+            held = len(str(field.value or ""))
+            limit = 250 if held > 255 else max(held // 2, 40) if held else 0
         if not limit:
             # THE PAGE'S ERROR LIST NAMES THE BOX. Taleo: 'The value in the
             # field "Job Title" exceeds the maximum length allowed (25).'

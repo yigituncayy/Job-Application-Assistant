@@ -1122,6 +1122,10 @@ class FieldExtractionMixin(FormEngineConstants):
                           const shown=clean(el.innerText||el.textContent||'');
                           value=clean((rows.find(o=>o.getAttribute('aria-selected')==='true')
                             || rows.find(o=>clean(o.textContent)===shown))?.textContent||'');
+                          // ADP drops the rows when the list closes: "Cell" on the
+                          // button read as unanswered (Hawaiian Telcom, 2026-12-27).
+                          const named=clean(el.querySelector('#selected-label')?.textContent||'');
+                          if(!value && named && named===shown && !/^(?:-+|(?:select|choose|please)\b.*)$/i.test(named)) value=named;
                         }
                       }
                       // A multiselect's search box is empty; its answer is its
