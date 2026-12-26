@@ -132,6 +132,16 @@ _REQ_RX = re.compile(
     rf"|\b({_REQ_LANGS})[- ]speaking\b)",
     re.I,
 )
+#: "Knowledge of French and English is required", "Bilingual (English/French)":
+#: the pair hid the language from the rule above. 5,231 saved adverts: 17 real
+#: demands, 7 of them applied to for nothing (2026-12-26).
+_PAIR_RX = re.compile(
+    rf"\b(?:({_REQ_LANGS})\s*(?:and|&|/)\s*english|english\s*(?:and|&|/|as well as)\s*({_REQ_LANGS}))\b(?:\s+languages?)?(?:\s+skills?)?"
+    rf"[^.;\n]{{0,25}}?\s+(?:is|are)\s+(?:both\s+)?(?:a must|mandatory|required|essential|necessary)\b"
+    rf"|\bbilingual(?:ism)?\b\W{{0,3}}(?:in\s+|required\W+)?\(?(?:({_REQ_LANGS})\s*(?:and|&|/|-)\s*english|english\s*(?:and|&|/|-)\s*({_REQ_LANGS}))\b"
+    r"(?![^.;\n]{0,20}\bmay be\b)",
+    re.I,
+)
 _OPTIONAL_RX = re.compile(r"(?i)\b(?:plus|nice to have|advantage|advantageous|asset|bonus|preferred|desirable|beneficial|would be|ideally|or english|english or)\b")
 
 
@@ -165,11 +175,11 @@ def required_language(text: str) -> str:
         # (A2)") is no demand; an English-only job was dropped on it (2026-12-25).
         if re.search(r"\b(?:I am|I'm|I have|I've|I speak|I hold|my)\b", sentence) or re.search(r"(?i)\bbasic proficiency\b", sentence):
             continue
-        match = _REQ_RX.search(sentence)
-        if not match or _OPTIONAL_RX.search(sentence) or sentence.rstrip().endswith("?"):
+        rx = _REQ_RX if _REQ_RX.search(sentence) else _PAIR_RX
+        if not rx.search(sentence) or _OPTIONAL_RX.search(sentence) or sentence.rstrip().endswith("?"):
             continue
         # "English and Turkish" names two; one the applicant works in is no bar.
-        named = [next(g for g in found.groups() if g).casefold() for found in _REQ_RX.finditer(sentence)]
+        named = [next(g for g in found.groups() if g).casefold() for found in rx.finditer(sentence)]
         barred = [name for name in named if applicant.language_code(name) not in applicant.working_language_codes()]
         if barred:
             return barred[0]

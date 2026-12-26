@@ -1773,7 +1773,12 @@ class LocalFallbackProcessor:
             r"company|employer|job title|title|field of study|major|discipline|from|to|start date|end date)\W*(?:required)?\W*",
             str(getattr(field, "label", "") or ""),
         )
+        # "DO YOU MEET THE BASIC QUALIFICATIONS FOR THIS ROLE?" is about this
+        # advert, not the last one (2026-12-26).
         if callable(bank) and not row_field and not re.search(
+            r"(?i)\b(?:meet|have|possess)\b.{0,60}\b(?:qualifications?|requirements?)\b",
+            str(getattr(field, "label", "") or ""),
+        ) and not re.search(
             r"(?i)\b(current(?:ly)? (?:location|based|live|reside)|where (?:do|are) you (?:currently )?(?:live|reside|based|located)|residen\w*)\b",
             str(getattr(field, "label", "") or ""),
         ):
