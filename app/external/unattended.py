@@ -1157,12 +1157,14 @@ def supervise(project_root: Path, run_dir: Path, config: dict[str, Any]) -> int:
             if reason and ("kullanıcı" in reason or "disk" in reason):
                 break
             state.pop("stop_reason", None)
-            restarts += 1
             # A restart asked for (new code) is no crash: two of them closed the
             # automation browser with a filled form in it (2026-12-26).
             asked = Path(project_root) / "data" / "external_runtime" / "planned_restart"
             planned = asked.exists() and time.time() - asked.stat().st_mtime < 120
             asked.unlink(missing_ok=True)
+            # Nor does it use up the crash limit: twenty updates ended a healthy
+            # run (2026-12-26).
+            restarts += 0 if planned else 1
             quick = time.monotonic() - started < 300 and not planned
             quick_failures = quick_failures + 1 if quick else 0
             state["restarts"] = restarts
