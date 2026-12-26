@@ -427,6 +427,12 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
         probe = normalize_text(f"{question} {context}")
     if not probe or _NOT_ABOUT_APPLICANT_RX.search(probe):
         return None
+    # A CONTRACT TIE IS NOT A STATUS EITHER: "employment restrictions ...
+    # including non-solicitation, non-compete" was answered with the work
+    # permit (2026-12-26). A question that also names a visa/permit stays here.
+    if re.search(r"\bnon ?(?:compete|competition|solicitation)\b|\brestrictive covenants?\b", probe) and not re.search(
+            r"\b(?:visas?|permits?|sponsor\w*|right to work|work authori[sz]ation|citizen\w*|immigration)\b", probe):
+        return None
     # A DATA-PROCESSING CONSENT IS NOT A STATUS QUESTION. D-ploy's "I consent
     # ... The authorization given by completing this form entitles D-ploy ...
     # to store and process my data" was read as right to work and got NO

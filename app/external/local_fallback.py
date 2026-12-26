@@ -4461,6 +4461,7 @@ class LocalFallbackProcessor:
                     if loop_broken:
                         exc = ManualCheckpoint(f"Döngü kırıldı: {exc}", code="step_loop", recoverable=False)
                     checkpoint_code = str(getattr(exc, "code", "manual_required") or "manual_required")
+                    email_step_held = "e-posta adımı captcha korumalı" in str(exc).casefold()
                     if self.unattended is not None:
                         self.unattended.note_checkpoint(checkpoint_code, str(exc))
                     if checkpoint_code in {"action_not_found", "application_entry_not_found", "step_loop"}:
@@ -5171,6 +5172,10 @@ class LocalFallbackProcessor:
                                 ) or bool(re.search(r"(?i)/(?:register|registration|sign-?up|create-?account)\b", str(page.url or "")))
                             except Exception as _obs_exc:  # noqa: BLE001
                                 obs.swallowed(_obs_exc, "captcha_leave_open.account_page")
+                        # ONLY THE E-MAIL IS TYPED: the sign-in step in front of
+                        # the form was filed "form tamam" in 19 s (2026-12-26).
+                        email_step = bool(not missing and email_step_held and not account_page)
+                        account_page = account_page or email_step
                         if account_page:
                             # The note key stays (R finds these jobs by it); the
                             # instruction says what the page wants: a sign-in
@@ -5182,6 +5187,8 @@ class LocalFallbackProcessor:
                             note = (f"{ACCOUNT_CAPTCHA_NOTE}; giriş formu dolu: CAPTCHA'yı tikle + Sign In, başvuruyu program doldurur"
                                     if signing_in else
                                     f"{ACCOUNT_CAPTCHA_NOTE}; CAPTCHA'yı çöz + hesabı aç, başvuruyu program doldurur")
+                            if email_step:
+                                note = f"{ACCOUNT_CAPTCHA_NOTE}; yalnız e-posta yazıldı, form henüz boş: Continue + CAPTCHA sende, sonra R"
                             try:
                                 flow = adapter.account_flow
                                 # A sign-in left for the tick keeps what the
