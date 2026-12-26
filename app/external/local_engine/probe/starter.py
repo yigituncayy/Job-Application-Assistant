@@ -161,7 +161,29 @@ def leads_to_another_posting(href: str) -> bool:
     return bool(href and _TALENT_POOL_HREF.search(str(href)))
 
 
-def refuse_reason(text: str, href: str = "") -> str:
+_JOB_ID_PARAM = re.compile(r"[?&](gh_jid|ashby_jid|jobseqno|jobid|job_id|reqid|requisitionid|vacancyid|postingid)=([\w-]+)", re.I)
+_ROLE_NOUN = re.compile(
+    r"\b(?:engineer|ingenier[oa]|ing[eé]nieur|specialist|especialista|technician|t[eé]cnico|technicien|administrator|administrador|"
+    r"analyst|analista|developer|desarrollador|consultant|consultor|manager|gerente|architect|arquitecto|coordinator|scientist|designer)\b", re.I)
+_APPLY_VERB = re.compile(
+    r"\b(?:apply|bewerb\w*|sollicit\w*|postul\w*|candidat\w*|aplic(?:a|ar|á)|aplikuj\w*|ba[sş]vur\w*|jelentkez\w*|s[oø]g|interested|"
+    r"interess\w*|(?:application|application form) (?:for|to))\b", re.I)
+
+
+def names_other_job(text: str, href: str = "", page_url: str = "") -> bool:
+    """The control is another posting's card: its own job id, or a job title.
+
+    Orion's closed posting showed the job list; "Aplications Support Engineer -
+    Hibrido (CDMX)" was pressed as the way in and a Mexican job's form opened
+    (2026-12-26).
+    """
+    here = {k.casefold(): v for k, v in _JOB_ID_PARAM.findall(str(page_url or ""))}
+    if any(here.get(k.casefold(), v) != v for k, v in _JOB_ID_PARAM.findall(str(href or ""))):
+        return True
+    return bool(_ROLE_NOUN.search(text) and not _APPLY_VERB.search(text) and not is_apply_entry(text))
+
+
+def refuse_reason(text: str, href: str = "", page_url: str = "") -> str:
     """Why this control must not be pressed to enter an application, or ""."""
     # A FORM'S OWN SUBMIT IS NOT A WAY IN.
     #
@@ -206,6 +228,8 @@ def refuse_reason(text: str, href: str = "") -> str:
                  r"|deployment|monitoring|maintenance|performance|architect\w*|delivery|admin\w*|analyst|packaging)\b", text)
     if subject and not _STEM_RE.search(text[:subject.start()] + text[subject.end():]):
         return "not_an_entry"
+    if names_other_job(text, href, page_url):
+        return "other_posting"
     # AN APPLY THAT GOES THROUGH THE SITE'S LOGIN AND COMES BACK IS THE WAY
     # IN. ELMO's only "Apply" is /login/?redirectURL=<the form>; vetoed, the
     # nav link "Application Disclosure" was pressed three times instead.
@@ -282,7 +306,7 @@ def scan_application_starters(page: Any) -> list[dict[str, Any]]:
                 "score": score,
                 "index": int(row.get("index") or 0),
                 "scope": scope,
-                "refused": refuse_reason(text, str(row.get("href") or "")),
+                "refused": refuse_reason(text, str(row.get("href") or ""), str(getattr(page, "url", "") or "")),
             })
     found.sort(key=lambda row: -row["score"])
     return found
