@@ -20,7 +20,7 @@ import time
 from typing import Any
 
 from ..... import obs
-from ...exceptions import SkipCurrentJob
+from ...exceptions import LocationBlocked, SkipCurrentJob
 from .outcome import PhaseResult, carry_on, restart
 
 NAME = "fill"
@@ -177,6 +177,31 @@ def _history_may_advance(adapter: Any) -> bool:
     return seen[key] <= 2
 
 
+#: The advert itself turns the applicant away. Only the outright instruction
+#: counts; "must be authorized to work" is a question the form asks.
+_DO_NOT_APPLY_RX = re.compile(
+    r"\b(?:[Pp]lease )?(?:[Dd]o not|DO NOT|[Dd]on't) apply if you (?:are not|aren't|do not have|don't have|are not (?:already|currently|legally))\b"
+    r"[^.!?\n]{0,40}\b(?:authori[sz]ed|authori[sz]ation|eligible|permit|right|allowed|entitled)\b"
+    r"[^.!?\n]{0,20}\bwork\b(?:[^.!?\n]{0,12}\bin (?:the )?(?P<where>[A-Z][A-Za-z]+(?: [A-Z][A-Za-z]+)?))?",
+)
+
+
+def _skip_when_told_not_to_apply(text: str) -> None:
+    """"Do not apply if you are not authorized to work in Canada" ends the job.
+
+    Job Bank says so on foreign-closed adverts; the run went on and opened a
+    government account for nothing (2026-12-26).
+    """
+    from app import applicant
+    found = _DO_NOT_APPLY_RX.search(str(text or ""))
+    if not found or not found.group("where"):
+        return
+    if applicant.work_authorized_in(found.group("where")) is not False:
+        return
+    obs.event("job.told_not_to_apply", text=" ".join(found.group(0).split())[:160])
+    raise LocationBlocked(f"İlan çalışma izni olmayanın başvurmamasını istiyor: {' '.join(found.group(0).split())[:100]}")
+
+
 def _skip_non_english_form(adapter: Any) -> None:
     try:
         from ....language_gate import non_english
@@ -185,6 +210,7 @@ def _skip_non_english_form(adapter: Any) -> None:
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "fill.form_language")
         return
+    _skip_when_told_not_to_apply(text)
     language = non_english(text)
     # THE SITE'S HOME PAGE IS NOT THE ADVERT. Lufthansa Systems' English advert
     # was dropped because its Apply link led to the Hungarian start page, which
