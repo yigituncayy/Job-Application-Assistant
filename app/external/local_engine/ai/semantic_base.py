@@ -6,6 +6,13 @@ import unicodedata
 from functools import lru_cache
 from typing import Any, Iterable
 
+#: "Are you applying for a role located in <country>?": the job's own location
+#: answers it, never the applicant's.
+JOB_IN_NAMED_COUNTRY_RX = re.compile(
+    r"(?i)\W*(?:are you applying (?:for|to)|is) (?:a|an|the|this)?\s*(?:role|job|position|vacancy|opportunity)\s*"
+    r"(?:you are applying (?:for|to)\s*)?(?:that is |which is )?(?:located |based )?(?:in|within) (?:the )?"
+    r"(?!(?:a |an )?(?:different|another|other)\b)(?P<place>[^?,;(]{2,40}?)\s*\??\s*\*?\s*$")
+
 
 _TRANSLITERATE = str.maketrans({
     "ø": "o", "ł": "l", "æ": "ae", "œ": "oe", "ð": "d", "đ": "d",

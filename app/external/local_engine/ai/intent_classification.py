@@ -46,6 +46,7 @@ from .option_matching import (
 )
 from .intent_stance import is_stance_question
 from .semantic_base import (
+    JOB_IN_NAMED_COUNTRY_RX,
     _contains_any,
     _norm_kind,
     _text,
@@ -596,6 +597,10 @@ def _classify_intent(
     # than your current residence?" is answered by the job's location.
     if re.search(r"\b(?:role|job|position|vacancy|opportunity)\b.{0,40}\b(?:in|from)\s+(?:a\s+)?(?:different|another)\s+country\s+"
                  r"(?:than|from|to)\s+(?:your|where you)", own):
+        return "JOB_IN_OTHER_COUNTRY"
+    # "Are you applying for a role located in the United States?" -- a model
+    # said No for a job in Atlanta (BD, 2026-12-26).
+    if JOB_IN_NAMED_COUNTRY_RX.match(str(label or "")):
         return "JOB_IN_OTHER_COUNTRY"
     # A RESIDENCE BOX NAMES A PLACE. meteocontrol's "Current Residence" took
     # the sponsorship question beside it and "Yes" was sent (2026-10-31).

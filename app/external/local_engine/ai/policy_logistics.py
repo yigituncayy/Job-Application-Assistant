@@ -11,6 +11,7 @@ from .option_matching import (
     yes_option,
 )
 from .semantic_base import (
+    JOB_IN_NAMED_COUNTRY_RX,
     normalize_text,
 )
 from .policy_support import UNHANDLED
@@ -124,6 +125,16 @@ def resolve(
         if not named:
             return None
         abroad = named != person.home().key
+        asked = JOB_IN_NAMED_COUNTRY_RX.match(str(question or ""))
+        if asked:
+            # The question names a country: is THIS job there?
+            place = re.sub(r"(?i)\bu\.\s?s\.?(?:\s?a\.?)?", "United States", asked.group("place"))
+            place = re.sub(r"(?i)\b(?:uk|u\.k\.?)(?!\w)", "United Kingdom", place)
+            wanted = _country_of(place.strip(" ?.*"))
+            # A state or city ("in California?") is not decided by its country.
+            if not wanted or not re.search(rf"\b(?:{re.escape(wanted)}|usa?|america)\b", normalize_text(place)):
+                return None
+            abroad = wanted == named
         if options:
             choice = yes_option(options) if abroad else no_option(options)
             if not choice:
