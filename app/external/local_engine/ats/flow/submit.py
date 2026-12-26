@@ -156,6 +156,54 @@ def _new_questions(adapter: Any, before: set[tuple[str, str]] | None) -> list[st
     ]
 
 
+_LOCKED_REVIEW_JS = r"""(label) => {
+  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+  const seen = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const back = /^(edit|change|modify|back|go back|bearbeiten|ändern|zurück|modifier|retour|modifica|indietro|editar|volver|edytuj|wstecz|düzenle|geri)$/i;
+  for (const form of document.querySelectorAll('form')) {
+    const boxes = [...form.querySelectorAll('input,textarea,select')].filter(el => seen(el)
+      && !/^(hidden|submit|button|image|reset|checkbox|radio|file)$/i.test(el.type || ''));
+    const locked = boxes.filter(el => (el.matches(':disabled') || el.readOnly) && clean(el.value));
+    if (locked.length < 3 || boxes.some(el => !el.matches(':disabled') && !el.readOnly)) continue;
+    const presses = [...form.querySelectorAll('button,input[type="submit"],a,[role="button"]')].filter(seen);
+    const send = presses.filter(el => clean(el.innerText || el.value).toLowerCase() === clean(label).toLowerCase()
+      && !el.matches(':disabled') && el.getAttribute('aria-disabled') !== 'true' && el.getAttribute('aria-busy') !== 'true');
+    if (send.length !== 1 || !presses.some(el => back.test(clean(el.innerText || el.value)))) continue;
+    document.querySelectorAll('[data-eaa-review-send]').forEach(el => el.removeAttribute('data-eaa-review-send'));
+    send[0].setAttribute('data-eaa-review-send', '1');
+    return true;
+  }
+  return false;
+}"""
+
+
+def _send_from_locked_review(adapter: Any, label: str) -> bool:
+    """The first press only showed the answers back, locked, over a second button.
+
+    Reply: "Apply now" -> "Application Step #2", every box disabled, "Apply now"
+    and "Edit" below; read as the send, the application never left (2026-12-26).
+    A form that locks itself WHILE sending has no Edit and a dead button; the
+    page must also stand still for two seconds.
+    """
+    page = adapter.page
+    try:
+        if not label or not page.evaluate(_LOCKED_REVIEW_JS, label):
+            return False
+        url = str(page.url or "")
+        page.wait_for_timeout(2_000)
+        if str(page.url or "") != url or not page.evaluate(_LOCKED_REVIEW_JS, label):
+            return False
+        print(f"      [SUBMIT] cevaplar kilitli bir inceleme adımında gösterildi; oradaki '{label}' basılıyor")
+        obs.event("apply.locked_review_send", label=label[:80])
+        page.locator('[data-eaa-review-send="1"]').first.click(timeout=5_000)
+        page.wait_for_timeout(700)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "submit.locked_review")
+        return False
+
+
 REVIEW_FILE = Path("data/external_runtime/submit_review.txt")
 
 
@@ -579,6 +627,12 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             )
             adapter.mark_progress()
             return restart("buton yeni adım açtı; sayfa yeniden okunacak")
+        if not post_click_issues and _send_from_locked_review(adapter, str(run.action_label or "")):
+            adapter.check_security()
+            try:
+                post_click_issues = adapter.form.validation_required_issues_all_scopes()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "submit.locked_review_issues")
         if not post_click_issues:
             # One full hard-gate pass catches native invalid controls
             # that do not render explicit text. Avoid doing this heavy
