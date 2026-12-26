@@ -23,6 +23,7 @@ from ..ai.legal_claim import (
 )
 from ..ai.semantic_guard import legal_truth_from_profile, plan_from_profile_object
 from ..ai.intent_classification import _is_read_acknowledgement
+from ..action_words import BOT_QUESTION
 from ..exceptions import LocationBlocked, ManualCheckpoint
 from ..manual_security import is_one_time_code_field
 from ..models import DetectedField
@@ -1984,12 +1985,20 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
         _skip(ignored_optional, field, "liste sorusunun satiri")
         return None
 
+    # "ARE YOU AN LLM?" IS A BOT CHECK IN WORDS (Prior Labs): the person's to
+    # answer. Skipped, the page agent typed an answer into it (2026-12-26).
+    if BOT_QUESTION.match(str(field.label or "")):
+        if field.required:
+            raise ManualCheckpoint(
+                f"kişiye ait bot sorusu: {str(field.label)[:80]}", code="bot_question", recoverable=False)
+        _skip(ignored_optional, field, "bot sorusu")
+        return None
+
     # A CAPTCHA BOX IS NEVER ANSWERED. Manpower (HU) labelled it "CAPTCHA";
     # the policy typed "No" into it twice before the security hold noticed.
     # Left empty, the security gate owns it (captcha_policy).
     if field.kind in {"text", "number", "textarea"} and re.search(
-        # "Are you an LLM?" (Prior Labs) is the same check in words: the person's.
-        r"^\W*are you (?:an? )?(?:llm|large language model|robot|bot|human|ai|ai agent)\s*\?|\bcaptcha\b|security code|code from the image|kod z obrazka|g[uü]venlik kodu|sicherheitscode",
+        r"\bcaptcha\b|security code|code from the image|kod z obrazka|g[uü]venlik kodu|sicherheitscode",
         f"{field.label} {getattr(field, 'dom_id', '') or ''}", re.I,
     ):
         print(f"      [SECURITY] CAPTCHA kutusu cevaplanmaz: {field.label[:60]}")

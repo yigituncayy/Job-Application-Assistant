@@ -179,6 +179,17 @@ _CLASSIFIED_WORK = re.compile(
     r"(?![^.;\n]{0,60}\b(?:a plus|preferred|desired|an asset|nice to have|beneficial)\b)", re.I)
 
 
+#: "Active Secret clearance", "Final DoD Secret security clearance": granted to
+#: citizens only. 47 of 5,240 adverts, 15 applied to for nothing (2026-12-26).
+_CLEARANCE = re.compile(
+    r"\b(?:active|current|final|existing|in-scope|must (?:currently )?(?:have|hold|possess|maintain)|requires?|required:?)\b"
+    r"[^.;\n]{0,45}\b(?:top[- ]secret|ts/sci|secret|dod)\b[^.;\n]{0,30}\bclearance\b"
+    r"|\b(?:top[- ]secret|ts/sci|secret|dod)\b[^.;\n]{0,30}\bclearance\b[^.;\n]{0,40}\b(?:required|mandatory|necessary)\b", re.I)
+_OPTIONAL_LINE = re.compile(
+    r"\b(?:a plus|preferred|desired|desirable|an asset|nice to have|beneficial|advantage\w*|not (?:required|necessary|mandatory)|"
+    r"no\b[^.;\n]{0,30}\bclearance|ideally|bonus)\b", re.I)
+
+
 def citizens_only(advert: str) -> str:
     """The advert's own words when it hires only citizens of a country the applicant is not one of."""
     from app import applicant
@@ -200,7 +211,9 @@ def citizens_only(advert: str) -> str:
                             text[found.end():]):
             continue
         return " ".join(text[found.start():found.end() + 40].split())[:140]
-    inside = _CLASSIFIED_WORK.search(text)
+    inside = _CLASSIFIED_WORK.search(text) or next(
+        (m for m in _CLEARANCE.finditer(text) if not _OPTIONAL_LINE.search(
+            text[text.rfind("\n", 0, m.start()) + 1:(text.find("\n", m.end()) + 1 or len(text))])), None)
     if inside and own and not any(re.search(rf"(?i)\b{re.escape(key)}\b", text) for key in own):
         return " ".join(text[max(0, inside.start() - 40):inside.end() + 40].split())[:140]
     return ""

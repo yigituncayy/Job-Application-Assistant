@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .... import obs
+from ..action_words import BOT_QUESTION
 from .cascade import DIFFICULT_ROLES, PROFESSIONAL_TEXT_CASCADE_ROLES
 from .executor import ActionExecutor, ExecutionRefused, ExecutorPolicy, parse_action
 from .observer import ObserverLimits, PageObserver, sanitize_known_facts
@@ -404,6 +405,12 @@ class PageAgentMixin:
             if name == "click" and (bare_apply or _SEND_RX.search(target.split(" (in:")[0])):
                 history.append({"step": str(step), "did": f"click {target}"[:160],
                                 "result": "refused: submitting is done by the engine; answer done"})
+                previous = None
+                continue
+            # A BOT CHECK IN WORDS IS THE PERSON'S ("Are you an LLM?").
+            if BOT_QUESTION.match(target.split(" (in:")[0].strip()):
+                history.append({"step": str(step), "did": f"{name} {target}"[:160],
+                                "result": "refused: only the person answers this; answer manual_required"})
                 previous = None
                 continue
             # A DECOY LEAVES THE APPLICATION. RFA (Greenhouse): the agent pressed

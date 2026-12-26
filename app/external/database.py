@@ -525,6 +525,15 @@ class ExternalDatabase:
         ):
             if key(row[1]) == title_key:
                 return str(row[0]), "ACCOUNT_IMPOSSIBLE"
+        # LEFT TO THE PERSON under another card's id: the same form asks the
+        # same question (Prior Labs, three cards of one job, 2026-12-26).
+        for row in self.conn.execute(
+            "SELECT linkedin_job_id, title FROM external_jobs WHERE company=? COLLATE NOCASE AND linkedin_job_id<>? "
+            "AND updated_at>=? AND (last_error LIKE '%question left to the user%' OR last_error LIKE '%bot sorusu%')",
+            (str(company).strip(), str(linkedin_job_id), since),
+        ):
+            if key(row[1]) == title_key:
+                return str(row[0]), "LEFT_TO_PERSON"
         # A POSTER CLOSED TO THE APPLICANT'S REGION. Jobster's adverts said "not
         # available in your region" 67 times out of 67, Hired 36 of 36: each
         # card still cost a LinkedIn view and its 45-90 s (2026-12-22).

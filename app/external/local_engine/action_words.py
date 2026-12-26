@@ -275,6 +275,11 @@ APPLY_ENTRY_WORDS: tuple[str, ...] = (
 )
 
 
+#: "Are you an LLM?": a bot check asked in words. Only the person answers it.
+BOT_QUESTION = re.compile(
+    r"^\W*are you (?:an? )?(?:llm|large language model|robot|bot|human|ai|ai agent)\s*\?", re.I)
+
+
 #: Word stems that make a label apply-SHAPED. A hit here only earns a look;
 #: the whole label is still judged by is_third_party_apply/is_decoy first.
 APPLY_STEM_WORDS: tuple[str, ...] = (
