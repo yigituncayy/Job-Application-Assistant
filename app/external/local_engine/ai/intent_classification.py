@@ -588,7 +588,9 @@ def _classify_intent(
     # Nuclear Labs asked "Have you resided outside Canada for six months or
     # more in the last five years?" and the model answered No for an
     # applicant who has always lived in Türkiye.
-    if re.search(r"\b(resided|reside|lived|living|live|residence|stayed)\b.{0,30}\boutside( of)?\b", own):
+    if re.search(r"\b(resided|reside|lived|living|live|residence|stayed)\b.{0,30}\boutside( of)?\b", own) and not re.search(
+            # "If you live outside of the area, would you be willing to relocate?" asks about moving.
+            r"\brelocat\w*|\bcommut\w*|\bwilling to\b|\bif you\b[^,?]{0,20}\b(?:reside|live|are living)\b", own):
         return "RESIDED_OUTSIDE"
     # IS THE JOB ABROAD? "...a role that is located in a different country
     # than your current residence?" is answered by the job's location.
