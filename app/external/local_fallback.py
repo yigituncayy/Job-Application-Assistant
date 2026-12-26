@@ -520,7 +520,10 @@ class LocalFallbackProcessor:
             # A notice is a short line, or the first sentence of a short paragraph.
             if len(line) > 160 and len(line) <= 400:
                 line = re.split(r"(?<=[.!?])\s+", line, maxsplit=1)[0]
-            if line and len(line) <= 160 and cls._CLOSED_POSTING_RX.search(_norm(line)):
+            said = cls._CLOSED_POSTING_RX.search(_norm(line)) if line and len(line) <= 160 else None
+            # "...keep your information for 6 months, to start after the vacancy
+            # has been filled" is a consent on an open form (2026-12-26).
+            if said and not re.search(r"\b(?:after|once|when|until|if)\b(?:\s+\w+){0,2}\s*$", _norm(line)[:said.start()]):
                 return line
         return ""
 
