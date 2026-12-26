@@ -251,6 +251,8 @@ def prose_box_brief(
         "with each record: a plan is not a completed migration, a skill is not an invented "
         "project, and a plausible command is not a recorded action. Do not expose source IDs "
         "or claim_limits to the recruiter. Never invent a result to complete a STAR template. "
+        "Name the system the record names; never recast an incident as a cloud, AWS or Kubernetes one "
+        "to fit the question, nor add checks it does not list -- say the method carries over instead. "
         "A plausible benefit is still an unsupported result: do not claim fewer errors, "
         "improved reliability, reduced downtime or faster work unless that exact outcome is "
         "recorded. Prefer the observed action or test instead. Before returning, remove any "

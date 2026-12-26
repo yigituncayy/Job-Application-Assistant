@@ -82,6 +82,21 @@ def phone_format_retried(adapter: Any, label: str) -> bool:
     return True
 
 
+def sent_with_last_press(adapter) -> str:
+    """The label of this run's own sending press over a filled form, or "".
+
+    Pitch N Hire's "Save & Apply" closes the window and the advert then says
+    "Applied": this run's application was filed as an old one (2026-12-26).
+    """
+    job = str(getattr(getattr(adapter, "job", None), "job_id", "") or id(adapter))
+    key = (_PRESSES.get(job) or (None, 0))[0]
+    if not key:
+        return ""
+    _url, labels, label = key
+    filled = sum(1 for item in labels if str(item).rpartition("=")[2].strip())
+    return label if filled >= 3 and re.search(r"\b(?:apply|submit|send)\b", label) else ""
+
+
 def repeated_click(adapter, label: str, limit: int = 2) -> bool:
     """Has this button already been pressed `limit` times on this very page?
 
