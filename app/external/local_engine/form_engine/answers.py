@@ -316,6 +316,12 @@ class AnswerSelectionMixin(FormEngineConstants):
                     probe = field if field.options else self._agent_prepare_field(field)
                     plan = (self._agent_policy_plan(probe) or {}) if probe.options else {}
                     wanted = str(plan.get("value") or "")
+                    # The box's own row outranks the general rule: "Computer
+                    # Science" was written by the row, called wrong by the rule
+                    # ("Engineering") and written again (Greenhouse, 2026-12-26).
+                    own = self._repeat_row_answer(probe, observe_only=True)
+                    if own and own[0] == "answer" and own[1]:
+                        wanted = str(own[1])
                     if intent == "EDUCATION_DISCIPLINE":
                         from .answer_selection import major_not_listed
                         if major_not_listed(self, probe):

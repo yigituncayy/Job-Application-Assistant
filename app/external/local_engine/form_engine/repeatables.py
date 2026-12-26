@@ -1557,12 +1557,17 @@ class RepeatableSectionMixin(FormEngineConstants):
                 # A school box that belongs to an education ROW and already
                 # names the school is that row (UltiPro: the section header
                 # held "Education +" only, the filled row sat below it, and a
-                # blank "Other" row was added above Anadolu).
+                # blank "Other" row was added above Anadolu). "Other" in such a
+                # box is the school the list does not offer: Greenhouse got a
+                # second, empty education row for it (2026-12-26).
                 try:
                     row_schools = sum(
                         1 for item in self.extract_fields()
                         if str(item.value or "").strip()
-                        and normalize_text(str(item.value)) in known_schools
+                        and (normalize_text(str(item.value)) in known_schools or (
+                            re.match(r"other\b|(?:my )?(?:school|university|institution)?\s*(?:is )?not (?:listed|in (?:the )?list)",
+                                     normalize_text(str(item.value)))
+                            and re.search(r"\b(?:school|university|institution|college)\b", normalize_text(item.label))))
                         and self._editor_kind(item) == "education"
                     )
                 except Exception as _obs_exc:  # noqa: BLE001
