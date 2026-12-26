@@ -43,6 +43,9 @@ _STOPWORDS: dict[str, frozenset[str]] = {
 #: a ..." ten times over read as Czech ("a", "do") and dropped an English
 #: Taleo form (Targa, 2026-12-25).
 _ENGLISH_TOO = frozenset("a an and as at be by do for from he i in is it me no of on or per pro so such the to we".split())
+#: ...and they say nothing for English either where that language writes them:
+#: Finnish "on" ("is") made a wholly Finnish advert read as 60% English.
+_ENGLISH_ONLY = {lang: _STOPWORDS["en"] - stops for lang, stops in _STOPWORDS.items() if lang != "en"}
 _STOPWORDS = {lang: stops if lang == "en" else stops - _ENGLISH_TOO for lang, stops in _STOPWORDS.items()}
 
 #: Question words that exist in one language only. A form's labels are short
@@ -74,7 +77,8 @@ def text_language(text: str) -> tuple[str, float]:
     # text uses many different function words, most of them longer.
     if best != "en" and len({w for w in words if len(w) > 1 and w in _STOPWORDS[best]}) < 4:
         return "", 1.0
-    return best, counts["en"] / max(1, counts[best])
+    english = counts["en"] if best == "en" else sum(1 for w in words if w in _ENGLISH_ONLY[best])
+    return best, english / max(1, counts[best])
 
 
 def non_english_labels(text: str) -> str:
