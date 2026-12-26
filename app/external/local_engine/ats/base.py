@@ -736,15 +736,20 @@ class ATSAdapter(ABC):
                 '[role="dialog"][aria-label*="cookie" i]'
             ).first
             if dialog.count() and dialog.is_visible():
-                buttons = dialog.locator("button, [role=button]")
+                # Technomedia draws its three as <input type=button>: unread, the
+                # window kept the keyboard and the phone box stayed empty (2026-12-26).
+                buttons = dialog.locator("button, [role=button], input[type=button], input[type=submit]")
                 for index in range(min(buttons.count(), 12)):
                     button = buttons.nth(index)
-                    if button.is_visible() and re.search(
+                    if not button.is_visible():
+                        continue
+                    said = str(button.evaluate("el => el.innerText || el.value || ''", timeout=800) or "")
+                    if re.search(
                         r"(?i)\b(?:all|alle[mns]?|alles|tout|tous|toutes|tutt[ioe]|todo|todas|todos|tudo|wszystk\w+|"
-                        r"alla|kaikki|v[sš]e\w*|t[uü]m\w*|[oö]sszes\w*|toate)\b", button.inner_text(timeout=800) or "",
+                        r"alla|kaikki|v[sš]e\w*|t[uü]m\w*|[oö]sszes\w*|toate)\b", said,
                     ) and not re.search(
                         r"(?i)reject|declin|refus|ablehn|weiger|rifiut|rechaz|recus|odrzu|avvis|afvis|odm[ií]t|reddet|deny",
-                        button.inner_text(timeout=800) or "",
+                        said,
                     ):
                         safe_click(button, timeout=3_000)
                         self.page.wait_for_timeout(300)
