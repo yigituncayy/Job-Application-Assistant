@@ -46,6 +46,37 @@
                 const named = document.getElementById(box.parentElement?.getAttribute('aria-labelledby') || '');
                 if (!clean(box.getAttribute('aria-label')) && named) box.setAttribute('aria-label', clean(named.innerText));
               }
+              // ...AND ONE WITHOUT EVEN THAT: a label whose `for` names no element, over
+              // a div of class "select" with an arrow (SoftServe). The required source
+              // list was never seen and the form was left as complete.
+              for (const name of document.querySelectorAll('form label[for]')) {
+                const block = name.parentElement;
+                if (!name.htmlFor || document.getElementById(name.htmlFor) || name.control || !block
+                    || block.querySelectorAll('label').length !== 1
+                    || block.querySelector('input:not([type="hidden"]),select,textarea,button,[role],[contenteditable="true"]')) continue;
+                const box = [...block.querySelectorAll('div,span')].find(el => el.querySelector('svg,i,img')
+                  && [...el.classList].some(token => /^(?:[\w-]*[-_])?(?:select|dropdown)$/i.test(token)));
+                if (!box) continue;
+                box.setAttribute('role', 'combobox');
+                box.setAttribute('aria-haspopup', 'listbox');
+                box.setAttribute('data-eaa-drawn-select', '1');
+                box.setAttribute('aria-label', clean(name.textContent));
+                if (/\*\s*$/.test(clean(name.textContent))) box.setAttribute('aria-required', 'true');
+                // Its rows are born on opening, plain divs too: named as they appear.
+                const nameRows = () => {
+                  const first = [...block.querySelectorAll('div,li,span')].find(el => !box.contains(el) && !el.children.length
+                    && clean(el.textContent) && el.className && [...el.parentElement.children].filter(x => x.className === el.className).length > 1);
+                  const list = first && first.parentElement;
+                  box.setAttribute('aria-expanded', String(Boolean(list)));
+                  if (!list) { box.removeAttribute('aria-controls'); return; }
+                  if (!list.id) list.id = 'eaa-list-' + Math.random().toString(36).slice(2, 9);
+                  list.setAttribute('role', 'listbox');
+                  for (const row of list.children) if (!row.children.length && clean(row.textContent)) row.setAttribute('role', 'option');
+                  box.setAttribute('aria-controls', list.id);
+                };
+                nameRows();
+                new MutationObserver(nameRows).observe(block, {childList: true, subtree: true});
+              }
               // SAP UI5 SPEAKS ITS OWN DIALECT (Schwarz / Lidl / Kaufland easyapply).
               // Its switch is a role=switch named "Reject", its single-choice table
               // names every radio "Item Selection", and one label ("Zip code / City")
