@@ -426,6 +426,9 @@ def _asks_about_the_move(question: str, location: str = "") -> bool:
     # workloads from on-premises to the cloud" got "I live in Istanbul and
     # will relocate to Stockholm" appended to a technical answer.
     text = _TECHNICAL_MOVE_RX.sub(" ", str(question or ""))
+    # A relative's or referrer's "work location" is not the applicant's.
+    if re.search(r"(?i)\b(?:relatives?|family members?|referred by|spouse)\b", text):
+        return False
     if _MOVE_QUESTION_RX.search(text):
         return True
     # "Why Germany?" / "Why Munich?" names the place without any keyword.

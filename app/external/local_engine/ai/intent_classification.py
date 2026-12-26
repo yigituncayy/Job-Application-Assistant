@@ -1773,6 +1773,20 @@ def asks_for_detail(question: str) -> bool:
     ))
 
 
+def bare_no_is_asked_for(question: str, value: str) -> bool:
+    """"If yes, indicate the name. If not, answer no." wants exactly that word.
+
+    Coeur's referral box: every No was refused as too short for a box that
+    names a detail, and the job was given up (2026-12-26).
+    """
+    if _text(value) not in {"no", "none", "n/a", "n a", "not applicable"}:
+        return False
+    return bool(re.search(
+        r"(?i)\bif (?:not|no|none|not applicable|n/a)\b[\s,:;-]*(?:then )?(?:please )?"
+        r"(?:answer|type|write|enter|state|put|say|indicate|respond|reply)(?: with)?[\s:]*[\"'\u201c\u2018]?(?:no|none|n/?a|not applicable)\b",
+        str(question or "")))
+
+
 def open_question(question: str) -> bool:
     """A long what/which/how/why question typed into a free box."""
     text = _text(question)

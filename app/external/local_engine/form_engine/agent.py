@@ -11,7 +11,7 @@ from app import applicant
 from ..dom_utils import clear_of_cover
 from .... import obs
 from ..ai.form_agent_v2 import STRUCTURED_KINDS
-from ..ai.intent_classification import asks_for_detail
+from ..ai.intent_classification import asks_for_detail, bare_no_is_asked_for
 from ..ai.semantic_base import is_bare_boolean
 from ..ai.skill_checklist import experience_question_yes, skill_checklist_value
 from ..ai.form_agent_v2 import action_compatible
@@ -1640,6 +1640,7 @@ class FieldAgentMixin(FormEngineConstants):
             and field.kind in {"text", "textarea"}
             and not field.options
             and len(normalize_text(value).split()) <= 2
+            and not bare_no_is_asked_for(field.label, value)
         ):
             prompt = normalize_text(f"{field.label} {field.context_text[:200]}")
             if asks_for_detail(f"{field.label} {field.context_text[:200]}") or any(token in prompt for token in (

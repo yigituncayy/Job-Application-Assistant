@@ -16,7 +16,7 @@ from ..ai.form_agent_v2 import employment_card_context, looks_like_salutation_op
 from ..ai.intent_history import applicant_contact_block
 from ..ai.form_agent_v2 import plan_from_profile_object
 from ..ai.form_agent_v2 import refers_to_prior_employment
-from ..ai.intent_classification import asks_for_detail
+from ..ai.intent_classification import asks_for_detail, bare_no_is_asked_for
 from ..ai.semantic_base import is_bare_boolean
 from ..exceptions import ManualCheckpoint
 from ..models import AnswerRequest
@@ -1916,6 +1916,7 @@ class AnswerSelectionMixin(FormEngineConstants):
             field.kind in {"text", "textarea"}
             and not field.options
             and is_bare_boolean(value)
+            and not bare_no_is_asked_for(field.label, value)
             and asks_for_detail(f"{field.label} {field.context_text[:200]}")
         ):
             return False
