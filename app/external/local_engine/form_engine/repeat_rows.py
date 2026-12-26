@@ -716,6 +716,12 @@ class RepeatRowsMixin(FormEngineConstants):
             # Workday: "I am fluent in this language." -- the row's flag.
             if str(field.kind or "") in {"checkbox", "radio"} and re.search(r"\b(fluent|fliessend|courant|fluido)\b", label):
                 return "fluent"
+            # "Language Ability: Reading / Speaking / Writing" asks WHICH skill the
+            # level is for. Read as the language's name, it "offered" none of
+            # his languages, all three were struck off and English was never
+            # entered (Aristocrat, 2026-12-26).
+            if _language_abilities(field):
+                return "ability"
             for role in ("level", "language"):
                 if _has_word(label, specific[role]):
                     return role
@@ -1505,6 +1511,9 @@ class RepeatRowsMixin(FormEngineConstants):
                 from ..ai.option_matching import level_is_fluent
 
                 return ("answer", "Yes" if level_is_fluent(normalize_text(str(level or "")), normalize_text(str(cefr or ""))) else "No")
+            if role == "ability":
+                rows = _language_abilities(field)
+                return ("answer", next((o for o in rows if re.search(r"(?i)speak|spoken|oral", o)), rows[0]))
             if role == "native":
                 native = str(level or "").casefold().startswith("native") or str(cefr or "").casefold() in {"native", "c2+"}
                 return ("answer", "Yes" if native else "No")
@@ -2007,6 +2016,14 @@ _EDITOR_JS = r"""
   return null;
 }
 """
+
+
+def _language_abilities(field: DetectedField) -> list[str]:
+    """The rows of a list that names skills (Reading, Speaking...), else []."""
+    rows = [str(o).strip() for o in (field.options or []) if str(o).strip()
+            and not re.match(r"(?i)(?:select|choose|please|--)", str(o).strip())]
+    skill = re.compile(r"(?i)(?:read|speak|writ|listen|spoken|oral|comprehen|understand)\w*(?:\s*(?:and|&|/|,)\s*\w+)*")
+    return rows if len(rows) >= 2 and all(skill.fullmatch(o) for o in rows) else []
 
 
 def _date_part_answer(value: str, field: DetectedField) -> str | None:
