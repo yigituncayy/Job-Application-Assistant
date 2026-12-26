@@ -119,6 +119,9 @@ def resolve(
         # happened. Optional means leave it alone; required means say so.
         if _worked_for_company(applicant, facts, job):
             return None
+        if re.search(r"\b(?:relatives?|family members?)\b", normalize_text(question)) and \
+                str(_fact(facts, applicant, "related_to_employee")).strip().casefold() not in {"no", "false"}:
+            return None
         if not required:
             return {
                 "status": "planned", "intent": intent, "action": "skip_optional",

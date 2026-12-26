@@ -357,6 +357,12 @@ EXPERIENCE_TRAILING_NOISE = re.compile(
 )
 
 
+_CONTACT_FACTS = frozenset({
+    "first_name", "last_name", "full_name", "email", "phone", "linkedin_url", "website",
+    "state", "city", "street_address", "postal_code",
+})
+
+
 class AnswerEngine:
     def __init__(
         self,
@@ -756,6 +762,13 @@ class AnswerEngine:
             # A profile alias names a fact, not a substring: German "ort"
             # must not match "portfolio" when the website fact is absent.
             if any(re.search(r"(?<!\w)" + re.escape(normalize_text(marker)) + r"(?!\w)", q) for marker in markers):
+                # Another owner's name or phone is not the applicant's: "list any
+                # relatives working here, their full name" got the applicant's own.
+                if key in _CONTACT_FACTS:
+                    from .form_engine.constants import FormEngineConstants  # form_engine imports this module
+
+                    if FormEngineConstants._OTHER_OWNER_RX.search(q):
+                        return None
                 value = personal.get(key)
                 if value not in (None, ""):
                     return str(value)

@@ -68,6 +68,13 @@ def resolve(
                     "value": neutral, "confidence": 0.995,
                     "grounding_keys": ["currently_employed"],
                     "short_reason": "no current employment record"}
+        # A paragraph box asks for a breakdown: the bare 0 was refused there and
+        # the model sent the EXPECTED salary as the current package (2026-12-26).
+        if str(kind or "").casefold() == "textarea":
+            return {"status": "planned", "intent": intent, "action": "fill_text",
+                    "value": "I am not currently employed, so I have no current salary or allowances.",
+                    "confidence": 0.995, "grounding_keys": ["currently_employed"],
+                    "short_reason": "no current employment record"}
         return {"status": "planned", "intent": intent, "action": "fill_number",
                 "value": "0", "confidence": 0.995,
                 "grounding_keys": ["currently_employed"],
