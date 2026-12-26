@@ -175,7 +175,8 @@ _CITIZENS_ONLY = re.compile(
 #: Work INSIDE classified systems needs a clearance, and a clearance needs the
 #: citizenship, even where the advert never says "citizen" (2026-12-26).
 _CLASSIFIED_WORK = re.compile(
-    r"\bclassified (?:area|environments?|spaces?|systems?|computing|lab(?:oratory)?)\b"
+    r"(?<!un)(?<!un-)\bclassified(?: (?:\(siprnet\)|local area))?(?:(?:,? and/or|,? and|,| &)? ?(?:unclassified|cloud|voice[\w ]{0,20}|on[- ]prem\w*|\(niprnet\))){0,3},?(?: and)?"
+    r" (?:area|environments?|spaces?|systems?|computing|lab(?:oratory)?|networks?|modes|high[- ]performance computing)\b"
     r"(?![^.;\n]{0,60}\b(?:a plus|preferred|desired|an asset|nice to have|beneficial)\b)", re.I)
 
 
