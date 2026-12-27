@@ -37,6 +37,8 @@ NEXT_WORDS: tuple[str, ...] = (
     # action_not_found, 2026-10-18).
     "submit profile & continue", "submit profile and continue",
     "submit & continue", "submit and continue",
+    # Lonza's profile step after the upload (2026-12-27).
+    "use uploaded cv", "use uploaded resume", "use this cv", "use this resume",
     # A CV parser's "fill the form from my CV" is a step, not the send: LHH's
     # "CARICA E COMPILA AUTOMATICAMENTE" is a form submit button in its modal.
     "carica e compila automaticamente", "compila automaticamente", "autofill",

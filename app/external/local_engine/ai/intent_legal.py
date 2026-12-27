@@ -692,7 +692,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     if has("retain your data", "keep your data", "future opportunities", "future roles", "future vacancies", "this or other opportunities", "about other opportunities", "talent pool", "candidate pool", "for 12 months", "up to 12 months", "bewaren voor toekomstige", "toekomstige vacatures"):
         return "FUTURE_OPPORTUNITIES_CONSENT"
     if has(
-        "marketing", "newsletter", "promotional", "promotions",
+        "marketing", "newsletter", "mailing list", "promotional", "promotions",
         "commercial email", "offers and news", "product updates",
         "marketing communications", "nieuwsbrief", "promotionele",
         "nieuws en updates", "summits en kennisevenementen",

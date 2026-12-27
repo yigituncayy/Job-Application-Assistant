@@ -1392,7 +1392,7 @@ class AccountFlowManager:
                   const strongLegal=/(i\s+(?:have\s+)?(?:read|agree|accept|consent|acknowledge|understood)|i\s+confirm|have read and understood|privacy statement|privacy policy|terms of use|terms and conditions)/;
                   // E.S. Fox (SuccessFactors) "Hear more about career opportunities"
                   // (fbclc_campaignEmailEnabled) came ticked and stayed ticked.
-                  const marketing=/(notification|job posting notification|newsletter|marketing|promotional|job alerts|email updates|sms|hear (?:more )?(?:about|from)|keep me (?:informed|updated|posted)|stay (?:informed|in touch|up to date)|subscribe|campaign|news and|latest news)/;
+                  const marketing=/(notification|job posting notification|newsletter|mailing list|marketing|promotional|job alerts|email updates|sms|hear (?:more )?(?:about|from)|keep me (?:informed|updated|posted)|stay (?:informed|in touch|up to date)|subscribe|campaign|news and|latest news)/;
                   const future=/(future job|future role|other suitable role|other suitable position|talent pool|talent community|contacted regarding other)/;
                   const stateOf=el=>!!(el?.checked||el?.getAttribute?.('aria-checked')==='true'||['checked','on','true','selected'].includes(norm(el?.getAttribute?.('data-state')||'')));
                   const textFor=el=>{

@@ -466,8 +466,10 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             # ENPULSION (Personio): every field filled, "Submit Application"
             # greyed out under Cloudflare Turnstile -- filed LOOP, not
             # CAPTCHA_PENDING (2026-11-12).
-            from .submit import _captcha_widget_on_page
-            if _captcha_widget_on_page(adapter.page):
+            # An invisible reCAPTCHA (0x0 frame) holds nothing: Lonza's CV step
+            # was left as a CAPTCHA with no CAPTCHA on it (2026-12-27).
+            from .submit import _captcha_widget_on_page, _only_invisible_recaptcha
+            if _captcha_widget_on_page(adapter.page) and not _only_invisible_recaptcha(adapter.page):
                 raise ManualCheckpoint(
                     "CAPTCHA/bot doğrulaması gönderim düğmesini tutuyor; çözüp gönder.",
                     code="captcha", recoverable=False,

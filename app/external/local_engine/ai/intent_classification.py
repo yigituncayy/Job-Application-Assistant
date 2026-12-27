@@ -387,7 +387,7 @@ def _consent_intent(text: str) -> str:
     if re.search(r"\b(?:like|wish|want|agree|consent)\s+to\s+receiv(?:e|ing)\b.{0,60}\b(?:communications?|messages?|updates|news|information|emails?)\b", text) and not re.search(r"\b(?:application|status|interview)\b", text):
         return "MARKETING_CONSENT"
     if _contains_any(text, (
-        "marketing", "newsletter", "promotional", "promotions", "commercial email",
+        "marketing", "newsletter", "mailing list", "promotional", "promotions", "commercial email",
         "offers and news", "product updates", "marketing communications",
         # Oracle: "I agree to receive Recruiting Campaigns" -- AI ticked it.
         "recruiting campaign", "recruitment campaign",

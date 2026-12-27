@@ -1017,6 +1017,28 @@ def _captcha_widget_on_page(page) -> bool:
     return False
 
 
+def _only_invisible_recaptcha(page) -> bool:
+    """Every bot-check frame is Google's invisible one: nothing to tick."""
+    found = False
+    for frame in list(getattr(page, "frames", []) or []):
+        url = str(getattr(frame, "url", "") or "")
+        if not re.search(r"challenges\.cloudflare\.com|recaptcha|hcaptcha\.com|/captcha|friendlycaptcha|frcapi", url, re.I):
+            continue
+        if not re.search(r"recaptcha/(?:api2|enterprise)/", url, re.I):
+            return False
+        found = True
+        if "size=invisible" in url:
+            if "/bframe" not in url:
+                continue
+        try:
+            box = frame.frame_element().bounding_box()
+        except Exception:  # noqa: BLE001
+            box = None
+        if box and box.get("width", 0) > 2 and box.get("height", 0) > 2:
+            return False
+    return found
+
+
 def _visible_captcha_challenge(page) -> str:
     """A CAPTCHA challenge frame that is open on screen right now."""
     for frame in list(getattr(page, "frames", []) or []):
