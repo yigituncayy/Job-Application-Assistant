@@ -3578,9 +3578,9 @@ class AccountFlowManager:
             return False
         print("      -> sıfırlama maili bekleniyor")
         link = fetch_verification_link(
-            # 100 s: inside the 140 s no-progress watchdog, which killed every
-            # 180 s wait as a LOOP. A reset mail that comes at all comes in one.
-            hosts, since=requested_at - 5, timeout_seconds=100.0, fresh_after=requested_at - 5,
+            # A reset mail that comes at all comes at once: all 7 of December's
+            # were in the box within 4 s, 16 others never came and cost 100 s each.
+            hosts, since=requested_at - 5, timeout_seconds=40.0, fresh_after=requested_at - 5,
             stop=self._mail_wait_stop,
         )
         if not link:
