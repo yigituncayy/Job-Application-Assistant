@@ -620,6 +620,11 @@ def _classify_intent(
             # "If you live outside of the area, would you be willing to relocate?" asks about moving.
             r"\brelocat\w*|\bcommut\w*|\bwilling to\b|\bif you\b[^,?]{0,20}\b(?:reside|live|are living)\b", own):
         return "RESIDED_OUTSIDE"
+    # LIVING THERE OR MOVING THERE is asked of the mover too: "are you actively
+    # living in Vermont or planning to move here?" got a model's No (2026-12-27).
+    if re.search(r"\b(?:liv(?:e|ing)|resid(?:e|ing|ent)|located|based)\b.{0,60}\bor\b.{0,40}"
+                 r"\b(?:plan(?:ning)?|willing|able|open|prepared|ready|intend(?:ing)?|happy)\b.{0,12}\b(?:mov(?:e|ing)|relocat\w*)\b", own):
+        return "WILLING_TO_RELOCATE"
     # IS THE JOB ABROAD? "...a role that is located in a different country
     # than your current residence?" is answered by the job's location.
     if re.search(r"\b(?:role|job|position|vacancy|opportunity)\b.{0,40}\b(?:in|from)\s+(?:a\s+)?(?:different|another)\s+country\s+"
