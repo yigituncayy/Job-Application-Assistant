@@ -284,7 +284,8 @@ def main() -> None:
                             pass
                         print(
                             f"[STEP {index:02d}] {str(field.label or field.key)[:50]} "
-                            f"<- {str(answer)[:40]}",
+                            # A password never reaches the console or the run log.
+                            f"<- {'***' if field.kind == 'password' or 'password' in str(field.label or '').casefold() else str(answer)[:40]}",
                             flush=True,
                         )
 

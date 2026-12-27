@@ -1331,7 +1331,9 @@ class DropdownMixin(FormEngineConstants):
             except Exception as _obs_exc2:  # noqa: BLE001
                 obs.swallowed(_obs_exc2, "_click_marked_option_row.synthetic")
         try:
-            row.evaluate("el => el.removeAttribute('data-eaa-option-target')", timeout=1000)
+            # A list that closed took the row with it: waiting for it cost 1 s a pick (Meta).
+            if row.count():
+                row.evaluate("el => el.removeAttribute('data-eaa-option-target')", timeout=300)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_click_marked_option_row.unmark")
         return clicked

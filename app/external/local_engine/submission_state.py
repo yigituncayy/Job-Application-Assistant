@@ -576,6 +576,15 @@ class SubmissionSuccessDetector:
         # Meta: "Before you submit your application, ... You can still apply" [Submit anyway]
         r"|\bbefore you submit your application\b.{0,900}\b(?:submit|send|apply) anyway\b", re.I | re.S)
 
+    @staticmethod
+    def _applied_today(text: str) -> bool:
+        from datetime import date
+        day = date.today()
+        for found in re.finditer(r"(?i)\bapplied on:?\s+(\d{1,4})[/.-](\d{1,2})[/.-](\d{1,4})\b", str(text or "")):
+            if sorted(int(part) for part in found.groups()) == sorted((day.year, day.month, day.day)):
+                return True
+        return False
+
     @classmethod
     def assess_text(
         cls,
@@ -642,6 +651,13 @@ class SubmissionSuccessDetector:
                 ):
                     strong_hits = ["form_reported_submitted"]
                     break
+        # ORACLE'S OWN LIST: after Submit and the mailed code Texas Instruments
+        # opened "My Applications": "Status: Application/Resume Received ...
+        # Applied on 12/27/2026" -- called unconfirmed (2026-12-27). Today's
+        # date on the row, a form that is gone, and nothing like it before.
+        if not strong_hits and submitted and not after_field_count and cls._applied_today(text) \
+                and not cls._applied_today(before_text):
+            strong_hits = ["listed_as_applied_today"]
         # THE THANK-YOU THAT WAS ALREADY THERE PROVES NOTHING. softgarden (EOS)
         # renders "Thank you, we have successfully received your application!"
         # in its template; Submit behind an unsolved FriendlyCaptcha was
