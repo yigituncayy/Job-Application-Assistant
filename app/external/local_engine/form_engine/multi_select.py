@@ -295,6 +295,10 @@ class MultiSelectMixin(FormEngineConstants):
                 return True
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_chip_holds.country_code")
+        # "PAYROLL (CONSULTANCY)" IS NOT "PAYROLL (NO CONSULTANCY)": one word
+        # turns it round, and the third i4m row was taken as already chosen.
+        turned = lambda text: bool(re.search(r"\b(?:no|not|non|without|never|kein\w*|nicht|ohne|geen|niet|zonder|sans|pas|sin|degil)\b", text))
+        chips = [c for c in chips if turned(normalize_text(c)) == turned(wanted)]
         for chip in chips:
             have = normalize_text(chip)
             if have == wanted:
@@ -303,6 +307,41 @@ class MultiSelectMixin(FormEngineConstants):
             if len(short) >= 4 and f" {short} " in f" {long_} ":
                 return True
         return find_option(item, list(chips), threshold=0.9) is not None if chips else False
+
+    def _press_painted_rows(self, target, labels: list[str]) -> bool:
+        """Choose every row of a painted multi list (OTYS) in one open list.
+
+        Opened and pressed once per choice, the list stayed open over its own
+        rows, a press landed twice and took the choice back: i4m's "I want to
+        work as" ended with 0 chosen (user, 2026-12-27). A row the select
+        already holds is not touched; the select must hold them all at the end.
+        """
+        try:
+            return bool(target.evaluate(r"""async (el, labels) => {
+              const norm = v => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+              const box = el.closest('.select.multiple');
+              if (!box || !el.multiple) return false;
+              const rest = () => new Promise(r => setTimeout(r, 120));
+              const press = n => ['mousedown', 'mouseup', 'click'].forEach(t =>
+                n.dispatchEvent(new MouseEvent(t, {bubbles: true, cancelable: true, view: window})));
+              const held = o => [...el.selectedOptions].some(s => s.value === o.value);
+              const opener = box.querySelector('.active_options_wrapper');
+              const shown = () => [...box.querySelectorAll('.option')].some(r => r.offsetWidth > 0);
+              const wanted = labels.map(l => [...el.options].find(o => norm(o.text) === norm(l)));
+              if (!opener || wanted.some(o => !o)) return false;
+              if (!shown()) { press(opener); await rest(); }
+              for (const option of wanted) {
+                if (held(option)) continue;
+                const row = [...box.querySelectorAll('.option')].find(r => r.getAttribute('value') === option.value);
+                if (!row) return false;
+                press(row); await rest();
+              }
+              if (shown()) { press(opener); await rest(); }
+              return wanted.every(held);
+            }""", labels))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_press_painted_rows")
+            return False
 
     def _multi_select_matches(self, field: DetectedField, expected: str) -> bool:
         """Verified when every listed answer is a chip of this control."""
@@ -763,7 +802,9 @@ class MultiSelectMixin(FormEngineConstants):
                 hidden = not target.is_visible(timeout=200)
             except Exception:  # noqa: BLE001
                 hidden = False
-            if hidden and labels and all(self._sync_painted_select(field, label) for label in labels):
+            if hidden and labels and self._press_painted_rows(target, labels):
+                pass  # every row was pressed in the site's own list
+            elif hidden and labels and all(self._sync_painted_select(field, label) for label in labels):
                 pass  # the site's painted list wrote its own hidden select
             elif hidden:
                 target.evaluate(r'''(el, labels) => {

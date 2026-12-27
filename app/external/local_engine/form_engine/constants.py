@@ -267,7 +267,9 @@ class FormEngineConstants:
         "education": (
             r"education|training|school|university|degree|academic|ausbildung|bildung"
             r"|opleiding|formacion|formacao|educacao|scolarite|istruzione|formazione",
-            r"work experience|employment|work history|language|skill|certification|referen",
+            # "Prior Experience 1..3" beside a stepper that says "Applicant
+            # Education" got an empty 4th job row (Turner UI5, 2026-12-27).
+            r"(?:work|prior|previous|professional|job|relevant) experience|employment|work history|language|skill|certification|referen",
         ),
         "languages": (
             r"language|proficiency|sprachen|sprachkenntnisse|talen|idiomas|langues"
@@ -340,7 +342,7 @@ class FormEngineConstants:
                 }
               }
               const headings=clean([...(node.querySelectorAll?.(
-                'h1,h2,h3,h4,h5,h6,legend,[class*="heading" i],[class*="section-title" i],[class*="title" i]'
+                'h1,h2,h3,h4,h5,h6,legend,[ui5-title],[class*="heading" i],[class*="section-title" i],[class*="title" i]'
               )||[])].slice(0,6).map(el=>el.innerText||el.textContent||'').join(' '));
               const probe=norm(headings||clean(node.innerText||node.textContent||'').slice(0,600));
               if(!probe) { if(node.matches?.('form,[data-eaa-application-root]')) break; continue; }

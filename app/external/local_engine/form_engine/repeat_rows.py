@@ -1077,6 +1077,8 @@ class RepeatRowsMixin(FormEngineConstants):
             if not target.count():
                 return False
             verdict = str(target.evaluate(_SURPLUS_ROW_JS) or "")
+            if verdict != "marked" and str(field.key).startswith("s"):
+                verdict = str(target.evaluate(_SURPLUS_SHADOW_ROW_JS) or "")
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_drop_surplus_history_row.mark")
             return False
@@ -1877,6 +1879,40 @@ _SURPLUS_EDITOR_JS = r"""el => {
   }
   return {};
 }"""
+
+#: The same row drawn with web components (UI5): boxes and Delete sit in
+#: shadow roots, so the climb crosses hosts. The row is the smallest box with
+#: exactly one Delete, 2-12 boxes, and a sibling Delete further out.
+_SURPLUS_SHADOW_ROW_JS = r"""
+el => {
+  const DELETE = /^(delete|remove|sil|kaldır|löschen|entfernen|verwijderen|supprimer|eliminar|rimuovi|elimina|excluir|remover|usuń|slett|ta bort|fjern)$/i;
+  const E = window.__EAA;
+  if (!E || !E.deepQueryWithin) return 'no-row';
+  const up = n => { const r = n.getRootNode && n.getRootNode(); return n.parentElement || (r && r.nodeType === 11 ? r.host : null); };
+  const deletes = box => {
+    const all = E.deepQueryWithin(box, 'button,[role=button],[ui5-button]').filter(b =>
+      DELETE.test(String(b.innerText || b.getAttribute('accessible-name') || b.getAttribute('aria-label') || '').trim()));
+    return all.filter(b => !all.some(o => o !== b && b.getRootNode && b.getRootNode().host === o));
+  };
+  let row = null, own = null;
+  for (let n = up(el), d = 0; n && d < 24 && n !== document.body; d++, n = up(n)) {
+    const found = deletes(n);
+    if (!found.length) continue;
+    if (found.length > 1) {
+      if (!row) return 'no-delete';
+      document.querySelectorAll('[data-eaa-row-delete]').forEach(x => x.removeAttribute('data-eaa-row-delete'));
+      own.setAttribute('data-eaa-row-delete', '1');
+      return 'marked';
+    }
+    if (!row) {
+      const boxes = E.deepQueryWithin(n, '[data-eaa-field]').length;
+      if (boxes < 2 || boxes > 12) return 'no-row';
+      row = n; own = found[0];
+    }
+  }
+  return 'no-row';
+}
+"""
 
 _SURPLUS_ROW_JS = r"""
 el => {

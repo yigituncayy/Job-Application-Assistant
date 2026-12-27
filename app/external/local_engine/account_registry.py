@@ -132,6 +132,10 @@ class AccountRegistry:
         status, _ = self._row(url)
         return "" if status in NO_ACCOUNT_STATUSES or status == "reset_no_mail" else status
 
+    def unseen(self, url: str) -> bool:
+        """No record of any kind for this portal yet."""
+        return not self._row(url)[0]
+
     def has_account(self, url: str) -> bool:
         """The site is KNOWN to hold an account (not merely a filled sign-up form)."""
         status, _ = self._row(url)

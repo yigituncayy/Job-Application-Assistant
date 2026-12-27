@@ -198,6 +198,14 @@ class AccountFlowManager:
         r"^\s*e-?posta\s+ile\s+(?:devam|giri[sş]|kay[iı]t)\b.*$",
     )
 
+    RETURNING_APPLICANT = (
+        r"^\s*i(?: have|'ve) (?:already )?(?:registered|applied)(?: here)? before\s*$",
+        r"^\s*i(?: have|'ve) already (?:registered|applied)\s*$",
+        r"^\s*ik heb (?:me )?(?:al )?eerder (?:geregistreerd|gesolliciteerd)\s*$",
+        r"^\s*ich (?:habe mich|bin) bereits (?:registriert|beworben)\s*$",
+        r"^\s*je (?:me )?suis d[eé]j[aà] (?:inscrit|enregistr[eé])\S*\s*$",
+    )
+
     LOGIN_PATTERNS = (
         r"^sign in$", r"^log in$", r"^login$", r"anmelden", r"einloggen",
         r"se connecter", r"accedi", r"iniciar sesion", r"iniciar sesión", r"inloggen",
@@ -788,6 +796,11 @@ class AccountFlowManager:
                     current = ""
                     try:
                         current = loc.input_value()
+                        # OTYS writes the hint into the value: i4m was sent
+                        # "E-mail / Username:" as the e-mail (2026-12-27).
+                        if current.strip() and current.strip() == str(
+                                loc.get_attribute("data-placeholder") or "").strip():
+                            current = ""
                     except Exception as _obs_exc:
                         obs.swallowed(_obs_exc, "_fill_first")
                     if not current.strip():
@@ -3313,6 +3326,7 @@ class AccountFlowManager:
 
     _WRONG_PASSWORD_RX = re.compile(
         r"wrong (?:email address or )?password|incorrect password|might be locked|password (?:is )?(?:incorrect|wrong)"
+        r"|\bacces denied\b"  # OTYS (i4m), its own spelling
         r"|(?:username|user name|e-?mail|login) (?:and|or) password (?:may be|is|are|was|were) (?:incorrect|invalid|wrong)"
         r"|invalid (?:username|user name|e-?mail|login|credentials)(?: or password)?|incorrect (?:username|user name|e-?mail)(?: or password)?"
         r"|password errata|credenziali non valide|falsches passwort|benutzername oder passwort (?:ist )?(?:falsch|ung[üu]ltig)"
@@ -3336,7 +3350,7 @@ class AccountFlowManager:
         return bool(self._WRONG_PASSWORD_RX.search(said))
 
     _FORGOT_RX = (
-        r"forgot\s+(?:your\s+)?password", r"reset\s+(?:your\s+)?password", r"trouble\s+signing\s+in",
+        r"forgot(?:ten)?\s+(?:(?:your|my)\s+)?password", r"reset\s+(?:your\s+)?password", r"trouble\s+signing\s+in",
         r"passwort\s+vergessen", r"passwort\s+zur[üu]cksetzen", r"mot\s+de\s+passe\s+oubli",
         r"olvid\w*\s+(?:tu\s+|su\s+)?contrase", r"password\s+dimenticat", r"recuper\w*\s+(?:la\s+)?password", r"wachtwoord\s+vergeten",
         r"glemt\s+(?:dit\s+)?(?:adgangskode|passord|lösenord)", r"şifremi\s+unuttum",
@@ -3375,6 +3389,22 @@ class AccountFlowManager:
                     return
             except Exception as exc:  # noqa: BLE001
                 obs.swallowed(exc, "_press_workday_aware.overlay")
+        # A COVERED SUBMIT IS PRESSED ITSELF. i4m's cookie box lies over
+        # "Login and apply": the forced click hit the box, nothing was posted
+        # and the sign-in read as refused (2026-12-27).
+        try:
+            covered = bool(control.evaluate("""e => {
+              if (!/^(submit|image)$/i.test(e.type || '') || !e.form) return false;
+              e.scrollIntoView({block: 'center'});
+              const r = e.getBoundingClientRect();
+              const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              return Boolean(top && top !== e && !e.contains(top));
+            }"""))
+            if covered:
+                control.evaluate("e => e.click()")
+                return
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_press_workday_aware.covered")
         safe_click(control, timeout=5_000)
 
     def _reset_password(self, credentials: dict[str, str]) -> bool:
@@ -3516,17 +3546,40 @@ class AccountFlowManager:
             obs.event("account.password_reset_no_form", host=host)
             return False
         try:
-            save = find_clickable(self.page, (
+            # The password form's own button first, whatever it is called: i4m's
+            # had no known name, and a cookie box offered its "Save".
+            own = self.page.locator(
+                'form:has(input[type="password"]:visible) button[type="submit"]:visible, '
+                'form:has(input[type="password"]:visible) input[type="submit"]:visible')
+            save = own.first if own.count() == 1 else find_clickable(self.page, (
                 r"reset\s+password", r"change\s+password", r"set\s+password", r"save", r"submit", r"confirm",
                 r"update", r"continue", r"speichern", r"[äa]ndern", r"best[äa]tigen", r"enregistrer", r"guardar",
                 r"opslaan", r"kaydet", r"salva", r"conferma", r"imposta", r"cambia", r"invia", r"next",
             ), prefer_bottom=True)
             if save is None:
+                obs.event("account.password_reset_no_button", host=host)
+                print("      -> yeni parola sayfasında kaydet düğmesi bulunamadı")
                 return False
             self._press_workday_aware(save)
             self.page.wait_for_timeout(4_000)
         except Exception as exc:  # noqa: BLE001
             obs.swallowed(exc, "_reset_password.save")
+            return False
+        # A CAPTCHA ON THE NEW-PASSWORD PAGE IS THE PERSON'S. i4m kept the page
+        # and the old password; "reset" was printed and every run asked for
+        # another mail (2026-12-27). Signed into from now on, never reset.
+        try:
+            unsaved = bool(self.page.locator(
+                'iframe[src*="recaptcha"]:visible, iframe[src*="hcaptcha"]:visible').count()
+                and self.page.locator(self.ACCOUNT_PASSWORD_INPUT + ":visible").count()
+                and not _captcha_solution_present(self.page))
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_reset_password.captcha")
+            unsaved = False
+        if unsaved:
+            print("      -> yeni parola sayfası CAPTCHA istiyor; parola DEĞİŞMEDİ (sıfırlamayı kullanıcı yapmalı)")
+            obs.event("account.password_reset_captcha", host=host)
+            self.registry.record(url, email, "reset_needs_person")
             return False
         print("      -> parola sıfırlandı (kayıtlı parola); yeniden giriş yapılıyor")
         obs.event("account.password_reset_done", host=host)
@@ -3589,6 +3642,18 @@ class AccountFlowManager:
         login = find_clickable(self.page, self.LOGIN_PATTERNS)
         if login is None and not self._registration_form_visible():
             login = find_clickable(self.page, self.PASSWORD_STEP_SUBMIT, prefer_bottom=True)
+        # THE FORM'S OWN BUTTON, NOT THE MENU'S LINK. i4m's menu says "Login" and
+        # its form "Login and apply": the link threw the typed sign-in away.
+        try:
+            if login is not None and login.evaluate(
+                    "e => !!e.closest('a[href]') && !(e.closest('form') && e.closest('form').querySelector('input[type=password]'))"):
+                own = self.page.locator(
+                    'form:has(input[type="password"]:visible) button[type="submit"]:visible, '
+                    'form:has(input[type="password"]:visible) input[type="submit"]:visible')
+                if own.count() == 1:
+                    login = own.first
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_login_with_stored.own_submit")
         password_box = None
         submitted_at = time.time()
         if login is None:
@@ -3670,7 +3735,9 @@ class AccountFlowManager:
             self.page.wait_for_timeout(500)
         post = self._text()
         _query = urlsplit(str(self.page.url or "")).query
+        # OTYS answers a wrong password with "Acces denied." over the same form.
         if self._auth_failed(post) or (
+                re.search(r"(?i)\bacces+ denied\b", post) and self._login_form_visible()) or (
                 str(self.page.url or "") != before_url and re.search(r"(?i)(?:^|&)(?:error|login_?error|failed)=(?!0\b)\w", _query)
                 and self._login_form_visible()):
             self._last_login_rejected = True
@@ -3926,7 +3993,9 @@ class AccountFlowManager:
             # The sentence beside the form first: SuccessFactors' header "Log in"
             # opens another tab, "Already a registered user? Please sign in"
             # the login window over this form (Alstom, 2026-12-12).
-            link = find_clickable(self.page, (
+            # The form's own "I have registered before" names this very job; a
+            # menu's "Login" may sit in a closed submenu (i4m).
+            link = find_clickable(self.page, self.RETURNING_APPLICANT) or find_clickable(self.page, (
                 r"^\s*please sign in", r"^\s*please log ?in", r"^\s*sign in here", r"^\s*log ?in here",
             )) or find_clickable(self.page, (
                 r"please sign in", r"please log ?in", r"sign in here", r"log ?in here",
@@ -3955,7 +4024,14 @@ class AccountFlowManager:
             except Exception:  # noqa: BLE001
                 label = ""
             print(f"      [ACCOUNT] giriş bağlantısı: {label or '?'}")
-            safe_click(link, timeout=5_000)
+            try:
+                safe_click(link, timeout=5_000)
+            except Exception as _obs_exc:  # noqa: BLE001
+                # A cookie layer or the sticky header takes the click (i4m);
+                # a plain link has its address.
+                obs.swallowed(_obs_exc, "sign_in_via_page_link.click")
+                if not self._follow_link_target(link):
+                    return False
             # Only a page that IS a login form gets the password: typed into
             # the registration form still on screen, it would set a new one.
             for _ in range(20):
@@ -4141,9 +4217,25 @@ class AccountFlowManager:
         Only where the page itself asks for a NEW password (a registration
         form, alone or inside the application) and offers a sign-in link.
         """
-        if not self.registry.known(str(self.page.url or "")):
+        here = str(self.page.url or "")
+        # THE FORM'S OWN "I HAVE REGISTERED BEFORE" (OTYS: In4Matic; user,
+        # 2026-12-27: "it should login first"). The first application there
+        # makes the account, so the site is remembered and signed into from
+        # the next one on; a refused sign-in comes back to the form.
+        returning = find_clickable(self.page, self.RETURNING_APPLICANT)
+        if not self.registry.known(here):
+            if returning is not None and not self.registry.cannot_register(here) and self.registry.unseen(here):
+                self.registry.record(here, str(self._credentials().get("email") or ""), "returning_form")
             return False
         if self._person_passed_captcha_here():
+            return False
+        if returning is not None and not self._login_form_visible():
+            if self.sign_in_via_page_link("bu sitede daha önce kayıt olundu"):
+                return True
+            if str(self.page.url or "") != here:
+                print("      [ACCOUNT] giriş olmadı; başvuru formuna dönülüyor")
+                self.page.goto(here, wait_until="domcontentloaded", timeout=45_000)
+                self.page.wait_for_timeout(1_500)
             return False
         shape = self._form_shape()
         # ...or where the form itself offers the member's way in: GetHired

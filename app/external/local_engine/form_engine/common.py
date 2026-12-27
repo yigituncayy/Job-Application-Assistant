@@ -535,6 +535,11 @@ def _format_history_date_for_field(value: str, field) -> str:
     # got "2023" and the widget refused it.
     raw = " ".join(str(getattr(field, name, "") or "") for name in ("label", "placeholder", "error"))
     named = render_date_mask(raw, f"{year:04d}", f"{month or 1:02d}", f"{day or 1:02d}")
+    # A shadow box carries its placeholder in the context only: Turner's row
+    # dates got "2025" and stood red (SuccessFactors, 2026-12-27).
+    if not named and not re.search(r"(?i)yyyy|jjjj|aaaa", raw):
+        named = render_date_mask(str(getattr(field, "context_text", "") or "")[:400],
+                                 f"{year:04d}", f"{month or 1:02d}", f"{day or 1:02d}")
     if named:
         return named
     hint = normalize_text(" ".join(

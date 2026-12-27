@@ -1036,6 +1036,18 @@ class FieldExtractionMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_extract_shadow_fields")
             triage = []
 
+        # EACH BOX IS FOUND ONCE. nth(i) searched the whole composed tree again
+        # for every question about every box: on a 7,300-element UI5 page 20
+        # fields took 4.8 s, twice per answer (Turner, 2026-12-27).
+        handles: list[Any] = []
+        if any(item is not None for item in triage[:count]):
+            try:
+                handles = list(controls.element_handles())
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_extract_shadow_fields.handles")
+            if len(handles) < min(len(triage), count):
+                handles = []  # the page moved between the two reads
+
         seen_prints: dict[str, int] = {}
         # Keys seen or handed out in THIS pass; see "one key, one control".
         claimed_keys: set[str] = set()
@@ -1060,7 +1072,7 @@ class FieldExtractionMixin(FormEngineConstants):
                 existing = ""
             if existing:
                 claimed_keys.add(existing)
-            loc = controls.nth(index)
+            loc = handles[index] if handles else controls.nth(index)
             info = self._shadow_control_info(loc)
             hint = str(info.get("hint") or "").strip()
             # `own` is every identifying attribute joined together. It is

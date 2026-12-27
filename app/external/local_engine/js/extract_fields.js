@@ -4544,6 +4544,9 @@
                   }
                 } else {
                   value = clean(node.value || node.innerText);
+                  // OTYS writes its hint into the value: "E-mail" stood as the
+                  // answer of the E-mail box and i4m's was left empty.
+                  if (value && value === clean(node.getAttribute('data-placeholder'))) value = '';
                   if (!value) value = committedChipsFor(node) || singleValueBeside(node);
                   // CKEditor keeps HTML in its textarea; the answer is the text.
                   const editor = node.tagName === 'TEXTAREA' && node.id && window.CKEDITOR?.instances?.[node.id];

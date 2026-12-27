@@ -2323,6 +2323,15 @@ class FileUploadMixin(FormEngineConstants):
                       const el=document.getElementById(id);
                       if(el) bits.push(clean(el.innerText||el.textContent));
                     });
+                  // OTYS paints the slot's name INSIDE a text box beside the
+                  // input (data-placeholder "CV upload"): unread, i4m's only
+                  // slot got the cover letter and no CV (2026-12-27).
+                  for(let n=node.parentElement, d=0; n && d<3; n=n.parentElement, d++){
+                    if(n.querySelectorAll('input[type="file"]').length>1) break;
+                    const face=[...n.querySelectorAll('input[data-placeholder]:not([type="file"])')];
+                    if(face.length>1) break;
+                    if(face.length){ bits.push(clean(face[0].getAttribute('data-placeholder'))); break; }
+                  }
                   // Still nameless: the CARD it sits in, and only while that
                   // card is small enough to be one control's own heading. The
                   // section text around several dropzones is excluded on

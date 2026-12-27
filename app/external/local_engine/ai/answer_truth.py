@@ -779,6 +779,11 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
                      r"\b(?:bereits|schon (?:einmal)?|fruher) (?:bei|fur) (?:uns|\w+) (?:gearbeitet|tatig|beschaftigt)\b", q)
     ):
         return "no", "never worked for this employer"
+    # "To help us understand your preferences related to personal data ..., are you
+    # an existing HP employee?" read as a consent and went Yes (2026-12-27).
+    if re.search(r"\bare you (?:currently |already )?(?:an? |our )?(?:existing|current|active|internal) (?:[\w&.'-]+ ){0,4}?"
+                 r"(?:employee|colleague|associate|staff member|team member)\b", q) and not negated:
+        return "no", "not employed by this employer"
     if re.search(r"\b(?:relative|related to|family member)\b.{0,40}\b(?:employ\w*|work\w*)\b", q) and not negated:
         if personal.get("related_to_employee") is False:
             return "no", "no relatives at the employer"
