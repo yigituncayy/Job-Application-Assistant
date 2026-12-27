@@ -308,6 +308,13 @@ def asks_age_bracket(question: str) -> bool:
     return bool(_AGE_BRACKET_RX.search(str(question or "")))
 
 
+_CERTIFIES_ANSWERS_RX = re.compile(
+    r"\bcertify (?:that )?(?:the|all|my|any)\b.{0,60}?\b(?:answers?|information|statements?|facts)\b", re.I | re.S)
+_NAMES_WORK_STATUS_RX = re.compile(
+    r"\b(?:visas?|sponsor\w*|citizens?\w*|passport|immigration|work permits?|residence permits?|permanent resident|"
+    r"work(?:ing)? (?:authori[sz]ation|rights?|eligibility)|right to work|(?:authori[sz]ed|eligible|permitted|entitled|allowed) to (?:work|be employed|live))\b", re.I)
+
+
 def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     """What this question asks about the applicant's standing, or None.
 
@@ -317,6 +324,21 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     (5 letters) borrowed a page-wide context holding "Arbeitserlaubnis (Visa)"
     and the address was refused as a permit claim.
     """
+    # "I CERTIFY THAT MY ANSWERS ARE TRUE" IS NOT A STATUS QUESTION. A bank's
+    # acknowledgement ran through state law ("may not require ... as permitted
+    # by") and read as "need + permit", so "I acknowledge" was refused and the
+    # application stopped (2026-12-27). One that names the status stays read.
+    if _CERTIFIES_ANSWERS_RX.search(question or ""):
+        if not _NAMES_WORK_STATUS_RX.search(question or ""):
+            return None
+        # "...is true and that I am authorized to work in the US" hides the
+        # claim behind the certification; its own clause is read alone.
+        for clause in re.split(r"(?i)[.;,]\s+|\s+and\s+(?:that\s+)?(?=i\s)", str(question))[1:]:
+            if re.match(r"(?i)\s*(?:that\s+)?i\s+(?:am|have|hold|do|possess|will)\b", clause) and _NAMES_WORK_STATUS_RX.search(clause):
+                claim = read_legal_claim(clause)
+                if claim is not None:
+                    return claim
+
     # THE FORM'S "REQUIRED" MARKER IS NOT A NEED. Teamtailor's label reads
     # "Work permit* Required Do you currently have a valid work permit ...
     # in Sweden?"; "required ... work permit" was read as PERMIT_NEEDED and

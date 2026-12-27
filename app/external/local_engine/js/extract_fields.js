@@ -1830,6 +1830,32 @@
                 // for a Munich role (2026-11-22). A wrapper holding only this
                 // control, preceded by a control-free question text, is the
                 // structure saying which text names it.
+                // HEADING, THEN ITS HELP TEXT, THEN THE BOX: the heading asks.
+                // Breezy names no control: <h3>question</h3><p>help</p><input>
+                // took the help ("We use this only for legal and tax purposes")
+                // and the money box took "US Dollar ($)", so the salary went
+                // out as a guess (2026-12-27).
+                const headed = (() => {
+                  if (!node.matches?.('input,textarea,select') || !node.parentElement) return '';
+                  const between = [];
+                  for (let prev = node.previousElementSibling, i = 0; prev && i < 4; prev = prev.previousElementSibling, i += 1) {
+                    if (prev.matches('label') || prev.matches(controlSelector) || prev.querySelector('label,' + controlSelector)) return '';
+                    if (!visible(prev)) continue;
+                    const said = clean(prev.innerText || '');
+                    if (!/^H[1-6]$/.test(prev.tagName)) { if (said) between.unshift(said); continue; }
+                    if (!between.length) return '';
+                    const head = said.replace(/\s*\*\s*$/, '');
+                    const paint = clean(node.getAttribute('placeholder'));
+                    if (!head || (paint && norm(paint) !== norm(head))) return '';
+                    const rest = between.join(' ');
+                    const adds = /\?/.test(rest) || rest.length <= 25;
+                    return adds && head.length + rest.length < 380 ? `${head} ${rest}` : head;
+                  }
+                  return '';
+                })();
+                const headedName = usableLabelText(headed, true);
+                if (headedName && agreesWithOwn(headedName)) return headedName;
+
                 const tightQuestion = (() => {
                   const controlSel = 'input:not([type="hidden"]), textarea, select, button[aria-haspopup], [role="combobox"], [role="radio"], [role="checkbox"]';
                   let cur = node;

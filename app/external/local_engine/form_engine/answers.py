@@ -1904,6 +1904,14 @@ class AnswerSelectionMixin(FormEngineConstants):
             value = str(personal.get(f"{network}_url") or personal.get(network) or "").strip()
             return value or None
         value = str(values.get(semantic) or "").strip()
+        # One box that names city, country and postal code wants all three
+        # (Breezy got the postal code alone, 2026-12-27).
+        if semantic in {"city", "country", "state", "postal_code"} and field.kind in {"text", "textarea"} and not field.options:
+            asked = normalize_text(str(field.label or ""))
+            if all(re.search(rx, asked) for rx in (
+                    r"\b(?:city|town)\b", r"\bcountry\b", r"\b(?:zip|postal|post) ?code\b")):
+                parts = (city, applicant.country(country).english or country, values["postal_code"])
+                return ", ".join(str(p).strip() for p in parts if str(p or "").strip())
         if (
             semantic == "website" and value and not field.required
             and not str(personal.get("website") or personal.get("portfolio") or "").strip()

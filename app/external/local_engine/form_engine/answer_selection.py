@@ -536,8 +536,14 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
         profile_data=dict(engine.profile_data or {}), context=context,
     )
     if claim is not None and truth is not None:
-        affirmative = is_affirmative_answer(answer)
+        # "I agree" under a statement signs the statement (2026-12-27).
+        affirmative = is_affirmative_answer(answer) or bool(
+            re.match(r"(?i)\s*i (?:agree|acknowledge|accept|certify|confirm|attest)\b", str(answer or "")))
         if claim.topic == PERMIT_NEEDED:
+            if truth and affirmative and re.search(
+                    r"(?i)\bi (?:do not|don['\u2019]t|will not|won['\u2019]t) (?:currently |now )?(?:require|need)\b"
+                    r"(?![^?]*\?)", label):
+                return "signs that no sponsorship is needed"
             if truth and not answer_states_permit_need(answer):
                 return "no permit needed, when sponsorship is required"
             # NEEDING IT LATER IS NOT HOLDING IT NOW. FLSmidth: "I am
@@ -1864,7 +1870,11 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
     # title" waited three times for a rate-limited model (2026-10-29).
     if chosen is None and field.kind in {"text", "textarea"} and re.search(
             r"(?i)\b(?:current\s*/\s*last|last|most recent|latest|previous)\s+(?:position|job|role)?\s*(?:title|position)\b",
-            str(field.label or "")) and not re.search(r"(?i)\b(company|employer|salary|why|reason)\b", str(field.label or "")):
+            str(field.label or "")) and not re.search(
+            # "What did a typical day look like in your most recent position"
+            # asks for a story, not for the title (2026-12-27).
+            r"(?i)\b(company|employer|salary|why|reason|did|like|aspects?|enjoy\w*|hours?|dut(?:y|ies)|responsibilit\w+|describe|"
+            r"leav\w+|left|long|dates?|when|where|supervisor|manager|team|achiev\w+|accomplish\w+)\b", str(field.label or "")):
         records = list((dict(engine.profile_data or {})).get("work_experience") or [])
         title = str((records[0] if records and isinstance(records[0], dict) else {}).get("job_title") or "").strip()
         if title:

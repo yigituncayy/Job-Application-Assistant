@@ -2104,6 +2104,13 @@ class FieldExtractionMixin(FormEngineConstants):
                     if value in {"Postal Code", "Province / State", "City", "Address"} and re.search(
                             r"\bstreet\b", padded) and re.search(r"\b(?:zip|postal|post) ?code\b", padded) and re.search(r"\bcity\b", padded):
                         continue
+                    # "...your current city, region/state/province, and country
+                    # including zip code" is one box for all of them; renamed
+                    # Postal Code it got the number alone (Breezy, 2026-12-27).
+                    if value in {"Postal Code", "Province / State", "City", "Country"} and re.search(
+                            r"\b(?:zip|postal|post) ?code\b", padded) and re.search(
+                            r"\bcity\b", padded) and re.search(r"\bcountry\b", padded):
+                        continue
                     if value == "Country" and any(x in base for x in ("phone", "dial", "calling", "prefix")):
                         continue
                     # "Your current location (city and country)" asks for both;
