@@ -315,6 +315,11 @@ _NAMES_WORK_STATUS_RX = re.compile(
     r"work(?:ing)? (?:authori[sz]ation|rights?|eligibility)|right to work|(?:authori[sz]ed|eligible|permitted|entitled|allowed) to (?:work|be employed|live))\b", re.I)
 
 
+def certifies_answers_only(question: str) -> bool:
+    """"I certify that my answers are true", with no work status named in it."""
+    return bool(_CERTIFIES_ANSWERS_RX.search(question or "")) and not _NAMES_WORK_STATUS_RX.search(question or "")
+
+
 def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     """What this question asks about the applicant's standing, or None.
 

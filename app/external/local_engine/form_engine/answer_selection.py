@@ -445,6 +445,17 @@ _SPONSORED_YES_RX = re.compile(
     r"(?:with|if|(?:i\s+)?(?:will |would )?(?:need|require)\w*)\b.{0,40}\bsponsor")
 
 
+def _certification_row(field: DetectedField) -> str:
+    """The "I acknowledge" row of a statement that only certifies the answers."""
+    from ..ai.legal_claim import certifies_answers_only
+    if field.kind not in {"select", "combobox", "radio"} or not certifies_answers_only(str(field.label or "")):
+        return ""
+    options = [str(o) for o in (field.options or []) if str(o).strip()]
+    rows = [o for o in options if re.match(
+        r"(?i)\s*(?:yes,? )?i (?:acknowledge|agree|accept|certify|confirm|attest)\b", o) and not re.search(r"(?i)\bnot\b", o)]
+    return rows[0] if len(rows) == 1 and len(options) <= 4 else ""
+
+
 def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) -> str:
     """Name the untrue statement this answer would make, or "".
 
@@ -3420,6 +3431,16 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
             chosen = (field, ack)
             chosen_meta = {"source": "ACKNOWLEDGEMENT", "intent": "ACKNOWLEDGEMENT"}
             print(f"      [ACK] {str(field.label or '')[:80]}: onay (belge istenebilir) -> {ack[:60]}")
+            policy_plan = None
+            policy_action_name = ""
+        # "I CERTIFY THAT MY ANSWERS ARE TRUE" + "I acknowledge" is signed by
+        # that row. KeyBank's long text (criminal penalties, compensation) read
+        # as a sensitive record and the application stopped (2026-12-27).
+        signs = _certification_row(field)
+        if signs:
+            chosen = (field, signs)
+            chosen_meta = {"source": "ACKNOWLEDGEMENT", "intent": "ACKNOWLEDGEMENT"}
+            print(f"      [ACK] {str(field.label or '')[:80]}: doğruluk beyanı -> {signs[:60]}")
             policy_plan = None
             policy_action_name = ""
         if policy_action_name == "manual_required":

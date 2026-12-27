@@ -4670,7 +4670,15 @@ class LocalFallbackProcessor:
                               const said = e => String(e.innerText || e.value || '').replace(/[\s✓✔]+/g, ' ').trim();
                               const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
                               const els = [...document.querySelectorAll('button,a,[role=button],span,div,input[type=button],input[type=submit]')].filter(shown);
-                              const done = els.some(e => /^(applied|already applied|application submitted|view (?:my |your |submitted )?application|you(?:'ve| have) applied)$/i.test(said(e)) && e.children.length <= 2);
+                              // A list's filter or tab called "Applied" is no badge: hackajob's
+                              // "Not applied / Applied" boxes closed a job never sent (2026-12-27).
+                              const names = e => {
+                                if (e.closest('label,nav,aside,[role=tab],[role=tablist],[role=navigation],[role=menu]')) return true;
+                                for (let up = e, d = 0; up && up !== document.body && d < 3; up = up.parentElement, d += 1)
+                                  if (up.querySelector('input[type=checkbox],input[type=radio],[role=checkbox],[role=radio]')) return true;
+                                return false;
+                              };
+                              const done = els.some(e => /^(applied|already applied|application submitted|view (?:my |your |submitted )?application|you(?:'ve| have) applied)$/i.test(said(e)) && e.children.length <= 2 && !names(e));
                               const apply = els.some(e => (e.matches('button,a,[role=button],input') && /^(apply|apply now|apply for this job)$/i.test(said(e))));
                               // THE SITE SAYS SO IN A SENTENCE. Workday: "You applied for this
                               // job on October 16, 2026." -- LinkedIn lists one requisition under
