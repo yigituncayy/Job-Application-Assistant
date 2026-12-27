@@ -638,9 +638,13 @@
                   if (!inSurface(node) || node.matches?.('body,html')) break;
                   if (node.querySelector?.('input[type="password"]') || signsIn(node)) break;
                   if (node.querySelectorAll(controlSelector).length > 600) break;
-                  const missed = [...node.querySelectorAll(controlSelector)].filter(c =>
+                  // Workday's select is a BUTTON that says "Select One Required":
+                  // a start-date box won and its five neighbours were never
+                  // read (NCR, 2026-12-27).
+                  const missed = [...node.querySelectorAll(controlSelector + ',button[aria-haspopup="listbox"]')].filter(c =>
                     !applicationRoot.contains(c) && !(wider && wider.contains(c)) && rawVisible(c)
-                    && (c.required || c.getAttribute('aria-required') === 'true')
+                    && (c.required || c.getAttribute('aria-required') === 'true'
+                      || (c.tagName === 'BUTTON' && /\brequired\b/i.test(c.getAttribute('aria-label') || '')))
                     && !c.closest('header,nav,footer,aside,[role="banner"],[role="navigation"],[role="contentinfo"],[role="search"],[role="complementary"]')
                     && !(c.closest('form') && !c.closest('form').contains(applicationRoot)));
                   if (missed.length) wider = node;

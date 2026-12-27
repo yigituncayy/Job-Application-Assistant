@@ -176,6 +176,9 @@ _SCAN_JS = (
         const typedSubmit = type === 'submit' || type === 'image'
           || (tag === 'button' && !type && inForm);
         if (!text && !typedSubmit) continue;
+        // The button that OPENS the picker (Workday: "Calendar") is the date
+        // box's own: pressed three times as Next (NCR, 2026-12-27).
+        if (/^\s*(?:(?:open|show|choose|select|pick|toggle|view) )?(?:the )?(?:calendar|date ?picker|date|kalender|calendrier|calendario|takvim)\s*$/i.test(text)) continue;
         if (E.fileCardButton(el)) continue;
         const rect = el.getBoundingClientRect();
         const bar = positioned(el);

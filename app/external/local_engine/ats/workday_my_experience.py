@@ -174,6 +174,21 @@ SECTION_TITLES = {
     ),
 }
 
+#: THE TENANT NAMES ITS SECTIONS AS IT LIKES: "Where have you worked?",
+#: "Schools Attended", "Fluent Languages" (NCR), "Work History" (Salesforce),
+#: "Job History/Work Experience" (OCLC) all went out empty (2026-12-27). Read by
+#: meaning when no listed title fits.
+_SECTION_NOT = r"certif|licen[cs]e|skill|competen|website|\burl|social|referen|volunt|award|project|attachment|resume|\bcv\b|cover"
+SECTION_MEANING = {
+    "work experience": (
+        r"where have you worked|\b(?:previous|prior|past) employment\b|\b(?:work|working|job|jobs|employment|professional|career|previous|prior|past|relevant)\b.*\b(?:experiences?|history|background|employers?|positions?|jobs?|roles?)\b"
+        r"|^(?:experiences?|employment|employers?)\b|^exp[eé]riences?\b|exp[eé]riences? (?:de travail|professionnelles?)|ant[eé]c[eé]dents professionnels|parcours professionnel"
+        r"|esperienz\w* (?:di lavoro|profession\w*|lavorativ\w*|precedent\w*)|^esperienze?\b|experiencia (?:laboral|profesional)|do[sś]wiadczenie|werkervaring|berufs(?:erfahrung|praxis)|werdegang"),
+    "education": (
+        r"schools? attended|^(?:schools?|academic|studies|university|universities|degrees?|major)\b|\beducation\w*\b|[eé]tudes|scolarit|\bstudi\b|titol\w* di studio|\bstudium\b|utbildning|uddannelse"),
+    "languages": r"\blanguages?\b(?! (?:test|cert))",
+}
+
 #: The applicant's field, and what a list that lacks it most likely calls the
 #: nearest one. Searched in this order; the first row that answers is chosen.
 _FIELD_ALTERNATIVES = {
@@ -236,7 +251,7 @@ _SECTION_ROWS_JS = """(prefix) => {
   return seen;
 }"""
 
-_ADD_BUTTON_JS = """(titles) => {
+_ADD_BUTTON_JS = """([titles, meaning, never]) => {
   const clean = v => String(v || '').replace(/\\s+/g, ' ').trim().toLowerCase();
   const want = (Array.isArray(titles) ? titles : [titles]).map(clean).filter(Boolean);
   const buttons = [...document.querySelectorAll('[data-automation-id="add-button"]')];
@@ -264,6 +279,12 @@ _ADD_BUTTON_JS = """(titles) => {
   for (let i = 0; i < buttons.length; i++) {
     const found = titleOf(buttons[i]);
     if (want.some(w => found.startsWith(w))) { buttons[i].setAttribute('data-eaa-add', '1'); return i; }
+  }
+  if (!meaning) return -1;
+  const says = new RegExp(meaning, 'i'), not = new RegExp(never, 'i');
+  for (let i = 0; i < buttons.length; i++) {
+    const found = titleOf(buttons[i]).slice(0, 80);
+    if (says.test(found) && !not.test(found)) { buttons[i].setAttribute('data-eaa-add', '1'); return i; }
   }
   return -1;
 }"""
@@ -832,7 +853,14 @@ def _ensure_rows(page: Page, prefix: str, heading: str, wanted: int) -> list[str
         guard += 1
         try:
             titles = list(SECTION_TITLES.get(heading, (heading,)))
-            if int(page.evaluate(_ADD_BUTTON_JS, titles)) < 0:
+            if int(page.evaluate(_ADD_BUTTON_JS, [titles, SECTION_MEANING.get(heading, ""), _SECTION_NOT])) < 0:
+                if not rows:
+                    # Named for the next reading of the log: a section the
+                    # words above do not know stays empty in silence.
+                    obs.event("workday.section_missing", section=heading, headings=page.evaluate(
+                        "() => [...document.querySelectorAll('[data-automation-id=\"add-button\"]')].slice(0, 12).map(b => {"
+                        " const g = b.closest('[role=group][aria-labelledby]'); const n = g && document.getElementById(g.getAttribute('aria-labelledby'));"
+                        " return (n ? n.innerText : g ? g.getAttribute('aria-labelledby') : b.innerText || '').trim().slice(0, 60); })"))
                 break
             button = page.locator('[data-eaa-add="1"]').first
             if not button.count():
@@ -846,7 +874,12 @@ def _ensure_rows(page: Page, prefix: str, heading: str, wanted: int) -> list[str
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "workday_my_experience.add_row")
             break
-        rows = _rows(page, prefix)
+        before, rows = len(rows), _rows(page, prefix)
+        if len(rows) <= before:
+            page.wait_for_timeout(1_200)
+            rows = _rows(page, prefix)
+            if len(rows) <= before:
+                break  # That button opens another section's row.
     # A ROW THE RECORD DOES NOT HAVE IS DELETED, NOT LEFT BLANK. A draft or an
     # earlier pass left Jabil with "Education 2" empty; its required Degree
     # stopped the step. Surplus rows go from the end, by their own Delete.
