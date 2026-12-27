@@ -518,7 +518,7 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     # or any known affiliation or relationship with..." stopped a run).
     # "To the best of your knowledge are you aware of any other actual or
     # potential conflict of interest ..." (Blip) opens with its preface.
-    if re.search(r"\b(?:are|have|do|is) (?:you|there)\b", q) and re.search(
+    if re.search(r"\b(?:are|have|do|is) (?:you|there)\b|\bindicate (?:whether|if) any (?:of these )?appl(?:y|ies) to you\b", q) and re.search(
             r"\b(?:junket|politically exposed|conflict(?:s)? of interest|affiliation|close personal relationship"
             r"|representative of|government official|public official|shareholding|financial interest)\b", q) \
             and not re.search(r"\b(?:willing|able|prepared|happy|agree|consent)\b", q):
