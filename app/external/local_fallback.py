@@ -540,6 +540,9 @@ class LocalFallbackProcessor:
         # talentglade: "Position not found / This role may have closed or moved."
         r"|^\s*(?:position|job|role|vacancy|posting)\s+not\s+found\s*\.?\s*$"
         r"|\b(?:role|position|job|posting)\s+may\s+have\s+(?:closed|expired|been\s+filled)\b"
+        # Lever's 404: "The job posting you're looking for might have closed, or
+        # it has been removed." (2026-12-27: 38 seconds of looking for Apply).
+        r"|\b(?:job\s+posting|job|position|posting)\s+you\s*(?:re|are)\s+looking\s+for\s+(?:might|may)\s+have\s+(?:been\s+)?(?:closed|removed|expired|filled)\b"
         # A dead Greenhouse short link (grnh.se, HTTP 404): "Sorry, but we
         # can't find that page." -- two Coherent jobs looked for Apply on it.
         r"|^\s*sorry,?\s+but\s+we\s+(?:can\s?t|cannot)\s+find\s+that\s+page\s*\.?\s*$"
