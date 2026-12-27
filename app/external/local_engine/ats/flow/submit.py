@@ -832,7 +832,9 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         # A BOT CHECK OPENED BY THE SUBMIT IS THE PERSON'S STEP. Schwarz (UI5)
         # shows Friendly Captcha "I am human" in a dialog after Apply; filed
         # UNCONFIRMED, its tab was closed (2026-12-21).
-        if not evidence.confirmed and _captcha_widget_on_page(adapter.page) and not _captcha_solution_present(adapter.page):
+        # An invisible reCAPTCHA is not one (Microsoft, 2026-12-27).
+        if not evidence.confirmed and _captcha_widget_on_page(adapter.page) and not _captcha_solution_present(adapter.page) \
+                and not _only_invisible_recaptcha(adapter.page):
             obs.event("apply.captcha_after_submit", frame="widget")
             raise ManualCheckpoint(
                 "Gönderimden sonra CAPTCHA açıldı; çözüp gönder.",

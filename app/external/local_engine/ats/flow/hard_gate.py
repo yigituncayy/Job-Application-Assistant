@@ -70,6 +70,68 @@ def digits_only_box(box: Any, job_id: str = "", label: str = "") -> bool:
     return True
 
 
+#: Marks the lists that hold an answer under their own "Select a value" error.
+_REFUSED_CHOICES_JS = r"""() => {
+  const out = [];
+  document.querySelectorAll('[data-eaa-reselect]').forEach(e => e.removeAttribute('data-eaa-reselect'));
+  for (const el of document.querySelectorAll('input[role=combobox][aria-invalid=true][aria-describedby]')) {
+    const said = el.getAttribute('aria-describedby').split(/\s+/)
+      .map(id => (document.getElementById(id) || {}).innerText || '').join(' ');
+    if (!String(el.value || '').trim() || !/\b(?:select|choose) an? (?:value|option|answer)\b/i.test(said)) continue;
+    el.setAttribute('data-eaa-reselect', String(out.length));
+    out.push(el.value.trim());
+  }
+  return out;
+}"""
+
+
+def _reselect_refused_choices(adapter: Any) -> None:
+    """A list that shows "No" under "Error: Select a value" is answered afresh.
+
+    Microsoft (Eightfold) held the answer, yet kept the error and refused the
+    submit; picking the same row again changed nothing, another row and then the
+    right one cleared it (2026-12-27). The box must end on its own answer.
+    """
+    page = adapter.page
+    try:
+        held = list(page.evaluate(_REFUSED_CHOICES_JS) or [])[:4]
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "hard_gate.refused_choices")
+        return
+    for index, answer in enumerate(held):
+        box = page.locator(f'[data-eaa-reselect="{index}"]').first
+
+        def pick(right: bool) -> None:
+            box.click(timeout=3_000)
+            page.wait_for_timeout(350)
+            rows = page.locator(f'[id="{box.get_attribute("aria-controls") or ""}"] [role=option]')
+            if not rows.count():
+                rows = page.locator("[role=option]:visible")
+            texts = [" ".join(t.split()) for t in rows.all_inner_texts()]
+            at = next(i for i, t in enumerate(texts) if t and (t == answer) is right)
+            rows.nth(at).click(timeout=3_000)
+            page.wait_for_timeout(350)
+
+        try:
+            pick(False)
+            pick(True)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "hard_gate.reselect")
+        try:
+            now = box.input_value(timeout=1_500).strip()
+            if now != answer:
+                pick(True)
+                now = box.input_value(timeout=1_500).strip()
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "hard_gate.reselect_check")
+            now = ""
+        obs.event("hard_gate.choice_reselected", answer=answer[:60], now=now[:60])
+        if now != answer:
+            raise ManualCheckpoint(
+                f"Liste cevabı geri yazılamadı: {answer[:60]}", code="choice_left_on_wrong_row", recoverable=False)
+        print(f"      [HARD-GATE] hata altında kalan liste yeniden seçildi: {answer[:60]}")
+
+
 def _digits_where_refused(adapter: Any) -> None:
     """A refused "41500 EUR" goes back in as "41500".
 
@@ -173,6 +235,7 @@ def execute(run: Any) -> PhaseResult:
             adapter.page.wait_for_timeout(400)
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "hard_gate.revalidate_filled")
+    _reselect_refused_choices(adapter)
     hard_issues = adapter.form.hard_required_dom_issues()
     hard_issues.extend(adapter.form.application_coverage_issues())
     hard_issues = list(dict.fromkeys(x for x in hard_issues if x))
