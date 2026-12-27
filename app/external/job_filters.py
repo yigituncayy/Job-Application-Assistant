@@ -276,3 +276,15 @@ def off_field_advert(title: str, advert: str) -> str:
     if len(other) - len(ours) < 2:
         return ""
     return "off-field advert: " + ", ".join(sorted(other)[:5])
+
+
+#: US federal job sites, and the identity services they hand over to.
+_FEDERAL_HOST_RX = re.compile(r"(?i)^(?:https?://)?(?:[\w-]+\.)*(?:(?:usajobs|usastaffing|login)\.gov|id\.me)(?:[:/?#]|$)")
+
+
+def federal_site(url: str) -> bool:
+    """A US federal job (citizens only) or a government identity service.
+
+    The Apply link of an Army advert jumped to login.gov before the host was
+    judged, and an identity account was opened there (2026-12-27)."""
+    return bool(_FEDERAL_HOST_RX.match(str(url or "").strip()))

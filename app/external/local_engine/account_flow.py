@@ -4278,6 +4278,12 @@ class AccountFlowManager:
 
     def handle_if_needed(self, click_and_wait: Callable | None = None) -> bool:
         self.registry.observe(str(self.page.url or ""))
+        # No account is ever opened, or signed into, at a government identity
+        # service: that is the person's own identity, not an employer's portal.
+        from ..job_filters import federal_site
+        if federal_site(str(self.page.url or "")):
+            from .exceptions import ManualCheckpoint
+            raise ManualCheckpoint("ABD devlet kimlik sitesi; hesap açılmaz", code="vendor_site", recoverable=False)
         if not self._looks_like_account_gate():
             return False
         # A PAGE THAT SENDS THE APPLICATION IS NOT AN ACCOUNT WALL. BNP's

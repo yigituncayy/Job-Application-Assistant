@@ -269,7 +269,8 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     # A US FEDERAL JOB IS FOR US CITIZENS, and its questionnaire is signed
     # under penalty of law. The run filled one for the Army Corps in
     # Wiesbaden (2026-12-12), "I did not use a large language model" included.
-    if re.fullmatch(r"(?:[\w-]+\.)*(?:usajobs|usastaffing)\.gov", host):
+    from ....job_filters import federal_site
+    if federal_site(host):
         from ...exceptions import ManualCheckpoint
         raise ManualCheckpoint(f"ABD federal ilanı ({host}); yalnız ABD vatandaşına açık", code="vendor_site", recoverable=False)
     # SUCCESSFACTORS' DEEP APPLY LINK CAN LAND ON ITS ERROR PAGE ("An error

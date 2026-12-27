@@ -3854,6 +3854,17 @@ class LocalFallbackProcessor:
             page.wait_for_timeout(250)
             job.external_url = page.url
 
+            # A US FEDERAL JOB IS LEFT BEFORE APPLY IS PRESSED: its button goes
+            # straight to login.gov (2026-12-27).
+            from .job_filters import federal_site
+            if federal_site(final_url) or federal_site(str(page.url or "")):
+                note = "ABD federal ilanı; yalnız ABD vatandaşına açık"
+                self.tracking_db.set_status(str(job_id), LOCATION_BLOCK_STATUS, note)
+                memory_db.set_job_status(job_id, LOCATION_BLOCK_STATUS, note)
+                print(f"[SKIP] {note}")
+                obs.event("job.federal_site", url=str(page.url)[:200])
+                return False
+
             # THE SITE IS DOWN FOR MAINTENANCE, NOT WITHOUT A FORM. Workday's
             # weekend window sends every tenant to
             # community.workday.com/maintenance-page; four jobs were recorded

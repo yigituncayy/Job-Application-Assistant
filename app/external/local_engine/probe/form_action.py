@@ -255,7 +255,7 @@ _AUXILIARY = re.compile(
 #: Signing IN is the account flow's job; a registration form's own button
 #: ("Register", "Sign up", "Create account") is this form's way forward.
 _LOGIN_ONLY = re.compile(
-    r"^(?:sign ?in|log ?in|einloggen|login|already have an account.*|forgot.*password.*)$", re.I
+    r"^(?:sign ?in|log ?in|einloggen|login|(?:i |i've |we )?already (?:have an account|registered|a member).*|(?:i )?have an account.*|forgot.*password.*)$", re.I
 )
 _LEGAL = re.compile(
     r"datenschutz|privacy|gdpr|dsgvo|impressum|imprint|gizlilik|kvkk|cookie|terms|nutzungsbedingungen",
