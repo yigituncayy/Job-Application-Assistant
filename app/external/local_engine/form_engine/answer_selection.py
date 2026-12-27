@@ -2163,6 +2163,15 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
                 engine._mark_deliberate_blank(field)
                 return None
 
+    # "IF YES, LIST EACH CRIME ... IF NO, ENTER N/A" under a truthful No
+    # (Husco's ADP form, 2026-12-27): nothing to list, so nothing sensitive.
+    if field.kind in {"text", "textarea"} and re.match(
+        r"(?i)\s*(?:\d*\s*[a-z]?\s*[).:-]\s*)*if (?:yes|so|you (?:have )?answered yes|applicable)\b", label_text,
+    ) and re.search(r"(?i)\b(?:crimes?|convict\w*|criminal|felon\w*|misdemeanou?rs?|offen[sc]es?|charges?)\b.{0,200}\b(?:court|convict\w*|charge|occurred|date|explain|details?|describe)\b", label_text):
+        record = (getattr(engine, "profile_data", None) or {}).get("personal") or {}
+        if str(record.get("criminal_record") or "").strip().casefold() in {"no", "false", "none"}:
+            return AnswerDecision(field, "N/A", {"source": "PROFILE_RECORD", "intent": "NO_CRIMINAL_RECORD"}, False)
+
     # ...AND HOLDING ONE IS THE SAME RECORD. Altia's "Do you have any current
     # certificate related to the position?" went to the model, which answered
     # "Yes, I hold a B.Sc. ..." -- a degree is not a certificate, and the

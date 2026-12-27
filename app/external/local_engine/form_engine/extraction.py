@@ -2184,6 +2184,13 @@ class FieldExtractionMixin(FormEngineConstants):
         # control beats the words in its attributes.
         if kind in {"checkbox", "radio", "checkbox_group"} and raw:
             hinted = ""
+        # A SENTENCE IS NOT A NAME FOR A PROFILE BOX. ADP's "1b) If YES, list
+        # each crime, ... and the city and state where the court is located. If
+        # NO, enter N/A" became "City": the applicant's city was sent as a
+        # conviction, twice on one form (2026-12-27).
+        if hinted and len(raw_n.split()) > 8 and (kind == "textarea" or re.search(
+                r"\bif (?:yes|no|so|not|applicable|you answered)\b|\benter n/?\s?a\b", raw_n)):
+            hinted = ""
 
         # The visible location label owns the field. In the live Avature form,
         # Country/Region was included in semantic_hint and the earlier "region"

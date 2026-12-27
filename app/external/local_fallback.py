@@ -184,7 +184,22 @@ _GATEWAY_ERROR = re.compile(
     # A CLOUDFLARE FIREWALL BLOCK IS THE BROWSER'S, NOT THE JOB'S. MTA:
     # "Sorry, you have been blocked ... Cloudflare Ray ID" read as "no Apply
     # button" (2026-11-18). Rested and retried like a server error.
-    r"|sorry, you have been blocked|you are unable to access [\w.-]+\.\w+", re.I)
+    r"|sorry, you have been blocked|you are unable to access [\w.-]+\.\w+|why have i been blocked\?", re.I)
+
+
+def _rest_reason(page, url: str) -> tuple[str, int]:
+    """(note, hours) for a page that is down -- or that refuses us.
+
+    symplr (Bryan Health) and Carvana answered "you have been blocked"; it was
+    called maintenance and asked again every 3 hours (2026-12-27). A refusal is
+    left alone for a week."""
+    try:
+        text = str(page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 3000)") or "")
+    except Exception:  # noqa: BLE001
+        text = ""
+    if re.search(r"(?i)you have been blocked|why have i been blocked", text):
+        return f"site bizi engelliyor (güvenlik duvarı), 1 hafta bırakıldı: {url[:120]}", 168
+    return f"site bakımda, 3 saat sonra tekrar: {url[:120]}", 3
 
 
 def _is_applicant_address(address: str) -> bool:
@@ -2246,8 +2261,8 @@ class LocalFallbackProcessor:
                 _MAINTENANCE_URL.search(page_url)
                 or (status not in {"CAPTCHA_PENDING", "LOCAL_UNCONFIRMED"} and _page_in_maintenance(self._current_page))
             ):
-                message = f"site bakımda, 3 saat sonra tekrar: {page_url[:120]}"
-                self.tracking_db.maintenance_rest(job_id, message, hours=3)
+                message, rest_hours = _rest_reason(self._current_page, page_url)
+                self.tracking_db.maintenance_rest(job_id, message, hours=rest_hours)
                 status = "LOCAL_SKIPPED"
                 obs.event("job.site_maintenance", url=page_url[:200])
             guard.job_finished(status, message, debug_path=self._last_capture_path, page_url=page_url)
@@ -3844,8 +3859,8 @@ class LocalFallbackProcessor:
             # community.workday.com/maintenance-page; four jobs were recorded
             # NO_APPLY_BUTTON and rested for 7 days (2026-10-17). A few hours.
             if _page_in_maintenance(page):
-                note = f"site bakımda, 3 saat sonra tekrar: {str(page.url)[:120]}"
-                self.tracking_db.maintenance_rest(str(job_id), note, hours=3)
+                note, rest_hours = _rest_reason(page, str(page.url))
+                self.tracking_db.maintenance_rest(str(job_id), note, hours=rest_hours)
                 memory_db.set_job_status(job_id, "LOCAL_SKIPPED", note)
                 print(f"[SKIP] {note}")
                 obs.event("job.site_maintenance", url=str(page.url)[:200])
