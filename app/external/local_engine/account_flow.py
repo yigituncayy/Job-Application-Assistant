@@ -1993,7 +1993,10 @@ class AccountFlowManager:
                 const b=yes.getBoundingClientRect(), hit=__EAA.hitAt(b.left+b.width/2,b.top+b.height/2);
                 let on=false; for(let n=hit;n;n=up(n)) if(n===yes||yes.contains(n)){on=true;break;}
                 if(!on) continue;
-                let box=yes; while(box&&!(box.contains(no)&&/privacy (?:policy|notice|statement)|datenschutz/i.test(box.textContent||''))) box=up(box);
+                // Aptiv: both buttons in the window's shadow root, the title outside it;
+                // contains() stops at that border (2026-12-27).
+                const owners=new Set(); for(let n=no;n;n=up(n)) owners.add(n);
+                let box=yes; while(box&&!(owners.has(box)&&/privacy (?:policy|notice|statement)|datenschutz/i.test(box.textContent||''))) box=up(box);
                 if(!box||box===document.body||box===document.documentElement) continue;
                 // Some keep Agree dead until the text is read to its end.
                 for(const n of [box,...__EAA.deepQueryWithin(box,'*')]) if(n.scrollHeight>n.clientHeight+40) n.scrollTop=n.scrollHeight;

@@ -131,7 +131,11 @@ _REPEAT_ROWS_JS = r"""
           .sort().join('|');
         const cells = peers.length >= 2 && nameSig(peers[0]).replace(/\|/g, '')
           && peers.some(p => nameSig(p) !== nameSig(peers[0]));
-        if (peers.length >= 2 && !cells) {
+        // One row beside its section's hidden blank copy is row 1 of 1 (Avature:
+        // the only degree was "past the record" and stayed blank, 2026-12-27).
+        const templated = [...parent.children].some(c => c !== node && c.tagName === node.tagName
+          && c.matches('[hidden][aria-hidden="true"], [class*="row--sample"]'));
+        if ((peers.length >= 2 || templated) && !cells) {
           if (!parent.hasAttribute('data-eaa-repeat-group')) {
             groupSeq += 1;
             parent.setAttribute('data-eaa-repeat-group', String(groupSeq));
@@ -690,6 +694,11 @@ class RepeatRowsMixin(FormEngineConstants):
         if re.search(r"\bskills?\b", label) or re.match(
             r"(?:start |begin )?(?:type|typing|click|press|tap|select|choose|search|enter|drag|drop|upload)\b.*\bto\b", label,
         ):
+            return ""
+        # "CURRENT LOCATION" IS WHERE THE APPLICANT LIVES, not the row's "still
+        # here" tick: a 249-row country list was answered "No" (2026-12-27).
+        if re.fullmatch(r"(?:your )?(?:current|present) (?:location|city|country|address|residence|state|province|region)"
+                        r"(?: (?:of|and|or) .{2,30})?", label.strip()):
             return ""
         # THE APPLICANT'S OWN IDENTITY IS NOT A ROW. CoreWeave's "Preferred Last
         # Name (if different from legal last name)" read "from" as the start
@@ -1555,7 +1564,10 @@ class RepeatRowsMixin(FormEngineConstants):
                     except Exception as _obs_exc:  # noqa: BLE001
                         obs.swallowed(_obs_exc, "_repeat_row_answer.language_options_wait")
                 choice = self._pick_language_option(language, options) if options else None
-                if choice is None and len(options) >= 395 and field.kind in {"combobox", "text"} and not observe_only:
+                # ...and a server sends its list a page at a time: exactly 100 rows is
+                # its first page, "Turkish" on the next (Bloomberg, 2026-12-27).
+                if choice is None and (len(options) >= 395 or len(options) in {50, 51, 100, 101, 200, 201}) \
+                        and field.kind in {"combobox", "text"} and not observe_only:
                     # OUR READER STOPS AT 400 ROWS. Oracle lists ~600 locales;
                     # "Turkish" sits past the cut, was called "not offered" and
                     # the required row looped (Chartwell, 2026-12-20).

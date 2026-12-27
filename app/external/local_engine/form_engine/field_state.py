@@ -313,7 +313,7 @@ class FieldStateMixin(FormEngineConstants):
             return target.evaluate(
                 r"""
                 (node, kind) => {
-                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const clean=v=>String(v||'').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g,' ').trim();
                   const tag=String(node.tagName||'').toLowerCase();
                   const type=String(node.type||'').toLowerCase();
                   const role=String(node.getAttribute?.('role')||'').toLowerCase();

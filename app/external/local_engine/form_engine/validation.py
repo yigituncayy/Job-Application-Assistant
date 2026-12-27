@@ -417,7 +417,7 @@ class ValidationMixin(FormEngineConstants):
         self._check_cancelled()
         script = r"""
             () => {
-              const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+              const clean=v=>String(v||'').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g,' ').trim();
               const visible=el=>{
                 if(!el) return false;
                 const r=el.getBoundingClientRect(), st=getComputedStyle(el);
@@ -434,7 +434,7 @@ class ValidationMixin(FormEngineConstants):
                 return !owner || !!owner.closest?.('[data-eaa-application-root="1"]');
               };
               const req=/(missing entry for required field|this (?:info|field) is required|field is required|required field|please select|please choose|please enter|must be selected|must be accepted|cannot be blank|is mandatory|erforderlich|pflichtfeld|obligatoire|requerido|obbligatorio|verplicht|(?:pole|jest) wymagane|wymagane pole)/i;
-              const instruction=/^please enter (?:your )?(?:contact information|details about your (?:work|education)|work and education history)\b|^please (?:enter|complete|provide|fill in) .{0,80}\b(?:fields?|section|boxes) below\b|^please (?:select|choose) (?:at least|a minimum of) \d+ (?:and |, )?(?:up to|a maximum|at most|no more than)\b/i;
+              const instruction=/^please enter (?:your )?(?:contact information|details about your (?:work|education)|work and education history)\b|^please (?:enter|complete|provide|fill in) .{0,80}\b(?:fields?|section|boxes) below\b|^please (?:select|choose) (?:at least|a minimum of) \d+ (?:and |, )?(?:up to|a maximum|at most|no more than)\b|^please (?:select|choose|enter|pick) .{1,40}\bif (?:you|your|it|the)\b.{0,60}\b(?:cannot|can.?t|do not|don.?t|not|isn.?t|unable)\b/i;
               const ownsRequiredControl=el=>{
                 const id=clean(el.id||'');
                 if(id){
@@ -607,7 +607,7 @@ class ValidationMixin(FormEngineConstants):
         self._check_cancelled()
         script = r"""
             () => {
-              const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+              const clean=v=>String(v||'').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g,' ').trim();
               const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
               const visible=el=>{
                 if(!el) return false;
@@ -704,7 +704,7 @@ class ValidationMixin(FormEngineConstants):
                 found = scope.evaluate(
                     r"""
                     () => {
-                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                      const clean=v=>String(v||'').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g,' ').trim();
                       const norm=v=>clean(v).normalize('NFKD')
                         .replace(/[\u0300-\u036f]/g,'').toLowerCase();
                       const visible=el=>{
@@ -748,7 +748,7 @@ class ValidationMixin(FormEngineConstants):
                       };
                       const placeholder=/^[-–—_: ]*(please )?(select|select one|choose one|choose|pick|enter manually|select an option|choose an option)[-–—_: ]*$/i;
                       const reqText=/(this field is required|longer than \d+ characters|maximum of \d+ characters|too long|exceeds? (?:the )?maximum|fields? to fix|field is required|required field|missing entry for required field|please select|required selection|must be selected|must be accepted|please choose|please enter|cannot be blank|is mandatory|pflichtfeld|erforderlich|obligatoire|requerido|obligatorio|verplicht|(?:pole|jest) wymagane|wymagane pole|obligatorisk)/i;
-                      const instructionRx=/^please enter (?:your )?(?:contact information|details about your (?:work|education)|work and education history)\b|^please (?:enter|complete|provide|fill in) .{0,80}\b(?:fields?|section|boxes) below\b|^please (?:select|choose) (?:at least|a minimum of) \d+ (?:and |, )?(?:up to|a maximum|at most|no more than)\b/i;
+                      const instructionRx=/^please enter (?:your )?(?:contact information|details about your (?:work|education)|work and education history)\b|^please (?:enter|complete|provide|fill in) .{0,80}\b(?:fields?|section|boxes) below\b|^please (?:select|choose) (?:at least|a minimum of) \d+ (?:and |, )?(?:up to|a maximum|at most|no more than)\b|^please (?:select|choose|enter|pick) .{1,40}\bif (?:you|your|it|the)\b.{0,60}\b(?:cannot|can.?t|do not|don.?t|not|isn.?t|unable)\b/i;
                       const strongLegalRx=/(i\s+(?:have\s+)?(?:read|understand|agree|accept|consent)|i\s+confirm|i\s+acknowledge|agree\s+to\s+(?:the\s+)?(?:privacy|terms)|accept\s+(?:the\s+)?(?:privacy|terms)|consent\s+to\s+(?:the\s+)?processing|process(?:ing)?\s+of\s+my\s+personal\s+data|privacy policy|terms and conditions|terms of use|candidate privacy|recruitment privacy|ik\s+ga\s+akkoord|ik\s+heb.*(?:gelezen|begrepen)|akkoord\s+met.*privacy|privacy\s*beleid|algemene\s+voorwaarden|toestemming.*persoonsgegevens|verwerking.*persoonsgegevens)/i;
                       const marketingRx=/(newsletter|marketing|promotional|advertis|offers|job alerts|job notifications|email updates|receive emails|send me emails|email me|sms updates|text messages)/i;
                       const futureRx=/(talent pool|talent community|future positions|future job opportunities|other suitable positions|future roles|retain my cv|retain my resume)/i;
@@ -1015,7 +1015,9 @@ class ValidationMixin(FormEngineConstants):
                           // "English"); it has no .value to read.
                           if((!value || placeholder.test(value)) && !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)){
                             const own=clean(el.innerText||el.textContent||'');
-                            if(own && own.length<=120) value=own;
+                            // Ohio Cat's race row runs to 133 characters: only a box that
+                            // holds its own option rows must not be read whole.
+                            if(own && (own.length<=120 || (own.length<=400 && !el.querySelector('[role="option"],option,li')))) value=own;
                           }
                           if(!value || placeholder.test(value)){
                             const ids=clean(`${el.getAttribute?.('aria-controls')||''} ${el.getAttribute?.('aria-owns')||''}`)

@@ -2,7 +2,8 @@
               // ICON-FONT GLYPHS ARE NOT WORDS. Poolar labels its boxes with
               // Font Awesome characters (U+F007 user, U+F0E0 envelope): "\uf0e0 Mail"
               // was no e-mail field and the name boxes had no name at all.
-              const clean = value => String(value || '').replace(/[\uE000-\uF8FF]/g, ' ').replace(/\s+/g, ' ').trim();
+              // MUI paints an EMPTY list as one zero-width space (Ohio Cat, 2026-12-27).
+              const clean = value => String(value || '').replace(/[\uE000-\uF8FF]/g, ' ').replace(/[\u200b\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim();
               const norm = value => clean(value).toLowerCase();
               // YES / NO DRAWN AS TWO CLICKABLE DIVS (Paycor "gnewton": 2026-12-25).
               // No input, no role, no state but a class: Continue was pressed three

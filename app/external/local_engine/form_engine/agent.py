@@ -693,6 +693,25 @@ class FieldAgentMixin(FormEngineConstants):
             return "year"
         return ""
 
+    _SIGNED_TODAY_RX = re.compile(
+        r"(?i)\btoday['\u2019`]?s? date\b|\bcurrent date\b|\bdate of (?:signature|signing)\b"
+        r"|\bsignature date\b|\bdate signed\b|\bdate of (?:this )?application\b")
+
+    #: What stands written over a group of two or three date-part controls.
+    _DATE_PARTS_HEADING_JS = r"""el => {
+      const controls = 'select,input:not([type=hidden]),textarea,[role=combobox]';
+      for (let box = el.parentElement, up = 0; box && up < 9; up++, box = box.parentElement) {
+        const held = box.querySelectorAll(controls).length;
+        if (held > 6) return '';
+        if (held < 2) continue;
+        const copy = box.cloneNode(true);
+        copy.querySelectorAll('select,option,script,style,[role=combobox],[role=listbox]').forEach(n => n.remove());
+        const said = (copy.textContent || '').replace(/[\u200b\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+        if (/[a-z]/i.test(said.replace(/year|month|day/gi, ''))) return said.slice(0, 200);
+      }
+      return '';
+    }"""
+
     def _start_date_part_plan(self, field: DetectedField, options: list[str]) -> dict[str, Any] | None:
         """Day / Month / Year boxes under "when would you be available to start?".
 
@@ -714,6 +733,23 @@ class FieldAgentMixin(FormEngineConstants):
             ) or "")
         except Exception as exc:  # noqa: BLE001 - the label alone still decides
             obs.swallowed(exc, "start_date_part.question")
+        # THE PARTS NAME ONLY THEMSELVES. Talemetry writes "Today's Date *" over
+        # three lists called Year / Month / Day: the model signed 1 June 2025
+        # (Ohio Cat, 2026-12-27). The heading of the smallest box holding just
+        # these parts is their question.
+        if re.fullmatch(r"(?i)\W*(?:month|day|year)\W*", str(field.label or "")):
+            try:
+                question += " " + str(self.field_locator(field.key).evaluate(self._DATE_PARTS_HEADING_JS) or "")
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "start_date_part.heading")
+        if self._SIGNED_TODAY_RX.search(question):
+            return {
+                "status": "planned", "intent": "SIGNATURE_DATE",
+                "action": "select_option" if options else "fill_text",
+                "value": _date_for_part(replace(field, options=list(options or [])), date.today().isoformat()),
+                "confidence": 0.99, "grounding_keys": [],
+                "short_reason": "one part of today's date",
+            }
         if not re.search(r"(?i)\bavailable to (?:start|begin|commence)\b|\b(?:can|could|would) you (?:be able to )?(?:start|begin)\b"
                          r"|\b(?:available|desired|earliest|preferred|possible) start date\b|\bdate available\b", question):
             return None

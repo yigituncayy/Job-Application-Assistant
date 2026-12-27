@@ -260,7 +260,7 @@ class WriteRecoveryMixin(FormEngineConstants):
         try:
             return int(self._scope.evaluate(r"""
                 () => {
-                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const clean=v=>String(v||'').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
                   const visible=el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>1&&r.height>1&&s.display!=='none'&&s.visibility!=='hidden';};
                   const controlCount=root=>root?.querySelectorAll
@@ -895,7 +895,7 @@ class WriteRecoveryMixin(FormEngineConstants):
         try:
             live = target.evaluate(
                 r"""el=>{
-                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const clean=v=>String(v||'').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g,' ').trim();
                   let labelled='';
                   if(el.id){
                     const l=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`);

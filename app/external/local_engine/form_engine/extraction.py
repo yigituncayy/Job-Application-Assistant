@@ -217,7 +217,7 @@ class FieldExtractionMixin(FormEngineConstants):
             return dict(locator.evaluate(deep_script(
                 r"""
                 el => {
-                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const clean=v=>String(v||'').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g,' ').trim();
                   const root=el.getRootNode?.() || document;
                   const own=[el.getAttribute('type'),el.getAttribute('autocomplete'),
                     el.getAttribute('name'),el.id,el.getAttribute('placeholder'),
@@ -564,7 +564,7 @@ class FieldExtractionMixin(FormEngineConstants):
                 r"""
                 (keys) => {
                   const NS=window.__EAA;
-                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const clean=v=>String(v||'').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g,' ').trim();
                   return keys.map(key => {
                     const nodes=NS.deepQueryAll(`[data-eaa-field="${(window.__eaaEsc||CSS.escape)(key)}"]`);
                     // A key the page now carries twice names no single control.
@@ -656,7 +656,7 @@ class FieldExtractionMixin(FormEngineConstants):
     _SHADOW_RADIO_GROUPS = r"""
         () => {
           const NS = window.__EAA;
-          const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+          const clean = v => String(v || '').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g, ' ').trim();
           const seen = visible => {
             const r = visible.getBoundingClientRect();
             return r.width > 1 && r.height > 1
@@ -1083,7 +1083,7 @@ class FieldExtractionMixin(FormEngineConstants):
                 meta = dict(loc.evaluate(
                     r"""
                     el => {
-                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                      const clean=v=>String(v||'').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g,' ').trim();
                       const tag=String(el.tagName||'').toLowerCase();
                       const type=String(el.getAttribute?.('type')||'').toLowerCase();
                       const role=String(el.getAttribute?.('role')||'').toLowerCase();

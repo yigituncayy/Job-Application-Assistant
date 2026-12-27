@@ -46,7 +46,7 @@ from .constants import FormEngineConstants
 MULTI_SELECT_JS = r"""
 node => {
   if (!node) return false;
-  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+  const clean = v => String(v || '').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g, ' ').trim();
   if (node.tagName === 'SELECT') return Boolean(node.multiple);
   if (node.getAttribute('aria-multiselectable') === 'true') return true;
   if (/\bmulti-?select\b/i.test(node.getAttribute('aria-label') || '')) return true;
@@ -74,7 +74,7 @@ node => {
 # another control, so a neighbour's chip is never read as this answer.
 _CHIPS_JS = r"""
 node => {
-  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+  const clean = v => String(v || '').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g, ' ').trim();
   if (node.tagName === 'SELECT') {
     return [...(node.selectedOptions || [])].map(o => clean(o.text)).filter(Boolean);
   }
@@ -632,7 +632,7 @@ class MultiSelectMixin(FormEngineConstants):
         try:
             spl = str(target.evaluate(
                 r"""(node, text) => {
-                  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+                  const clean = v => String(v || '').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g, ' ').trim();
                   let host = null;
                   for (let n = node, i = 0; n && i < 12; i++) {
                     if (/^spl-multiselect/i.test(String(n.tagName || ''))) { host = n; break; }
@@ -673,7 +673,7 @@ class MultiSelectMixin(FormEngineConstants):
         try:
             marked = bool(target.evaluate(
                 r"""(node, text) => {
-                  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+                  const clean = v => String(v || '').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g, ' ').trim();
                   const REMOVE = 'button,[role="button"],[aria-label*="remove" i],[aria-label*="delete" i],[class*="remove" i],[class*="delete" i]';
                   document.querySelectorAll('[data-eaa-chip-remove]').forEach(x => x.removeAttribute('data-eaa-chip-remove'));
                   let owner = node.parentElement;

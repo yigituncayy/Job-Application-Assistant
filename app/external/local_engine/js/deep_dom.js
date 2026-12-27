@@ -44,6 +44,7 @@
   const SLOTTED = new WeakSet();
 
   const clean = (value) => String(value == null ? '' : value)
+    .replace(/[\u200b\u2060\ufeff]/g, '')
     .replace(/ /g, ' ').replace(/[\uE000-\uF8FF]/g, ' ').replace(/\s+/g, ' ').trim();
   NS.clean = clean;
 

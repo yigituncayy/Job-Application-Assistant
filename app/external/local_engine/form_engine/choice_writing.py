@@ -423,7 +423,7 @@ class ChoiceWriterMixin(FormEngineConstants):
             result = self._scope.evaluate(
                 r"""
                 async ({key, want}) => {
-                  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+                  const clean = v => String(v || '').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g, ' ').trim();
                   const norm = v => clean(v).toLowerCase()
                     .normalize('NFKD').replace(/[̀-ͯ]/g, '');
                   const YES = ['yes','evet','ja','oui','si','sim','true','on','tak','ano','da'];
@@ -568,7 +568,7 @@ class ChoiceWriterMixin(FormEngineConstants):
     #: Radix twin) for a trusted click; report whether it is already checked.
     _RADIO_PICK_JS = r"""
     ({key, wanted}) => {
-      const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+      const clean = value => String(value || '').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g, ' ').trim();
       const norm = value => clean(value).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
       const NS = window.__EAA;
       NS.deepQueryAll('[data-eaa-radio-pick]').forEach(el => el.removeAttribute('data-eaa-radio-pick'));
@@ -629,7 +629,7 @@ class ChoiceWriterMixin(FormEngineConstants):
             self._scope,
             r"""
             ({key, wanted}) => {
-              const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+              const clean = value => String(value || '').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g, ' ').trim();
               const norm = value => clean(value).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
               const boolValue = value => {
                 const x = norm(value);
@@ -828,7 +828,7 @@ class ChoiceWriterMixin(FormEngineConstants):
         result = self._scope.evaluate(
             r"""
             async ({key, wanted}) => {
-              const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+              const clean = value => String(value || '').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g, ' ').trim();
               const norm = value => clean(value).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
               const wantedSet = new Set(wanted.map(norm));
               const stamped = [...document.querySelectorAll(`[data-eaa-checkbox-group="${(window.__eaaEsc||CSS.escape)(key)}"]`)];
@@ -1516,7 +1516,7 @@ class ChoiceWriterMixin(FormEngineConstants):
             result = target.evaluate(
                 r"""
                 (node, wanted) => {
-                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const clean=v=>String(v||'').replace(/[\u200b\u2060\ufeff]/g,'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
                   const w=norm(wanted);
                   const text=el=>{

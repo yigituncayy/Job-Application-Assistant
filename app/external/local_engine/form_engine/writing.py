@@ -441,7 +441,8 @@ class FieldWriterMixin(FormEngineConstants):
         if not limit and re.search(r"(?i)max\w* length (?:was |is )?exceeded|\b(?:text|value|answer) is too long",
                                    str(getattr(field, "error", "") or "")):
             held = len(str(field.value or ""))
-            limit = 250 if held > 255 else max(held // 2, 40) if held else 0
+            # The words stay on screen until the next press: one cut per box.
+            limit = int(memory.get(name, 0) or 0) or (250 if held > 255 else max(held // 2, 40) if held else 0)
         if not limit:
             # THE PAGE'S ERROR LIST NAMES THE BOX. Taleo: 'The value in the
             # field "Job Title" exceeds the maximum length allowed (25).'
