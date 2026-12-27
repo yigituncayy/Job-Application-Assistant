@@ -193,7 +193,12 @@ _CLEARANCE = re.compile(
     # SAIC's own header line and a requirement that is nothing but its name.
     r"|\b(?:eligible|able|ability) to (?:obtain|get|receive|hold|maintain)\b[^.;\n]{0,40}\b(?:u\.?s\.?|united states|dod|secret)\b[^.;\n]{0,20}\bclearance\b"
     r"|\bclearance required:?\s+(?:top[- ]secret|ts/sci|secret)\b"
+    # "Active TS clearance with SCI eligibility", "Active TS/SCI required" (2026-12-27).
+    r"|\b(?:active|current|existing)\b[^.;\n]{0,25}(?-i:\b(?:TS/SCI\b|TS\b(?=[^.;\n]{0,30}\b(?:[Cc]learance|SCI|[Pp]oly\w*)\b)))"
     r"|(?<![^\n])[^\w\n]*(?:dod |u\.?s\.? )?(?:top[- ]secret|ts/sci|secret) (?:security )?clearance[^\w\n]*(?![^\n])", re.I)
+#: The advert's own header, "CLEARANCE: Top Secret/SCI". Only the FIRST one
+#: speaks for this job: the "similar roles" below carry their own.
+_CLEARANCE_HEADER = re.compile(r"(?i)\bclearance(?: level| required)?\s*:\s*([^\n]{0,40})")
 _OPTIONAL_LINE = re.compile(
     r"\b(?:a plus|preferred|desired|desirable|an asset|nice to have|beneficial|advantage\w*|not (?:required|necessary|mandatory)|"
     r"no\b[^.;\n]{0,30}\bclearance|ideally|bonus)\b", re.I)
@@ -232,6 +237,10 @@ def citizens_only(advert: str) -> str:
     inside = _CLASSIFIED_WORK.search(text) or next(
         (m for m in _CLEARANCE.finditer(text) if not _OPTIONAL_LINE.search(
             text[text.rfind("\n", 0, m.start()) + 1:(text.find("\n", m.end()) + 1 or len(text))])), None)
+    if inside is None:
+        header = _CLEARANCE_HEADER.search(text)
+        if header and re.match(r"(?i)(?:active |dod )?(?:top[- ]secret|ts/sci|ts\b|secret)", header.group(1)):
+            inside = header
     if inside and own and not any(re.search(rf"(?i)\b{re.escape(key)}\b", text) for key in own):
         return " ".join(text[max(0, inside.start() - 40):inside.end() + 40].split())[:140]
     return ""

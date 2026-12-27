@@ -162,6 +162,9 @@ def _page_in_maintenance(page) -> bool:
         return False
     if _workday_down_behind_not_found(page, text):
         return True
+    # The site's name is gone from DNS (iCIMS tenants, 2026-12-27).
+    if str(getattr(page, "url", "") or "").startswith("chrome-error://") and re.search(r"ERR_NAME_NOT_RESOLVED|DNS_PROBE_|DNS address could not be found", text):
+        return True
     # A GATEWAY ERROR IS A SERVER HICCUP, NOT A MISSING FORM. SuccessFactors
     # career sites (Hiab, Swiss Re) answered "504 Gateway Time-out / The server
     # didn't respond in time"; the job ended as application_entry_not_found

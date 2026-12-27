@@ -33,12 +33,14 @@ application any more, and the observation, which is what the phases then read.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
 from ..... import obs
 from ... import trace
+from ...exceptions import ManualCheckpoint
 from ...probe.lazy_regions import load_deferred_regions
 from . import (
     account_gate,
@@ -157,6 +159,26 @@ def _run_step(run: Any, timeline: list[tuple[str, float]]) -> Any:
     # has no form and no button; every phase looked for one and the job spun
     # (Sogeti sign-in link -> chrome-error). Step back to where we were.
     if str(getattr(run.adapter.page, "url", "") or "").startswith("chrome-error://"):
+        # AN ADDRESS THAT DOES NOT EXIST IS THE SITE'S OUTAGE. iCIMS lost the
+        # names of its tenants: Apply led to the same dead page four times in
+        # 100 s (2026-12-27). The second time the job is left to rest.
+        try:
+            dead = bool(re.search(r"ERR_NAME_NOT_RESOLVED|DNS_PROBE_|DNS address could not be found",
+                                  str(run.adapter.page.evaluate("() => document.documentElement.innerText || ''") or "")))
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "sequencer.chrome_error_text")
+            dead = False
+        if dead:
+            # Kept on the tab: every recovery builds a new adapter.
+            tab, job = run.adapter.page, str(getattr(getattr(run.adapter, "account_flow", None), "job_url", "") or "")
+            seen_job, times = getattr(tab, "_eaa_dead_address", ("", 0))
+            times = times + 1 if seen_job == job else 1
+            tab._eaa_dead_address = (job, times)
+            if times >= 2:
+                raise ManualCheckpoint(
+                    "Başvuru sitesinin adresi şu an yok (DNS); site ayağa kalkınca denenecek.",
+                    code="site_unreachable", recoverable=False,
+                )
         print("      [PAGE-ERROR] tarayıcı hata sayfası; geri dönülüyor")
         try:
             run.adapter.page.go_back(timeout=15_000)
