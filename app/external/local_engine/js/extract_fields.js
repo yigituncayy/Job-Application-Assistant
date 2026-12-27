@@ -2697,6 +2697,10 @@
                 if (editor && !explicitLabelRequired && !clean(errorText)) {
                   return false;
                 }
+                // select2 draws a span; the <select> it stands for, just before
+                // it, says the answer is required (Yello, 2026-12-27).
+                const drawn = node?.closest?.('.select2-container')?.previousElementSibling;
+                if (drawn?.tagName === 'SELECT' && (drawn.required || drawn.getAttribute('aria-required') === 'true')) return true;
                 if (node?.required || node?.getAttribute?.('aria-required') === 'true' || explicitLabelRequired) {
                   return true;
                 }

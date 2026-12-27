@@ -2568,7 +2568,8 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
                 option for option in list(field.options or [])
                 if not engine._DROPDOWN_PLACEHOLDER_RX.search(normalize_text(str(option)))
             ]
-            if len(real_rows) < len(list(field.options or [])) and protected_semantic in {"city", "state"}:
+            # Forty states under a "Searching…" row are the list itself (Yello).
+            if len(real_rows) < min(40, len(list(field.options or []))) and protected_semantic in {"city", "state"}:
                 # A list that still asks for typing shows only the last search
                 # (Noesis: a stale "Kadikoy, Saricam, Adana" over the prompt).
                 real_rows = []
@@ -4146,6 +4147,11 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
             # permit, permanent residency): no second pass can answer it.
             rows = [str(o) for o in (selected_field.options or []) if len(str(o).split()) > 1]
             print(f"      [TRUTH-GUARD] satırlar: {' | '.join(r[:60] for r in rows[:12])}")
+            # ...and so does a required clearance list whose rows are all "Active",
+            # "Inactive" or "Eligible" (Analytica: 173 s, 2026-12-27).
+            if selected_field.required and len(rows) >= 2 and re.search(r"(?i)\bclearance\b", str(selected_field.label or "")) \
+                    and all(re.match(r"(?i)\s*(?:active|inactive|current|interim|expired|eligible)\b", r) for r in rows):
+                raise LocationBlocked(f"Güvenlik izni listesinde doğru satır yok: {', '.join(r[:30] for r in rows[:4])}")
             hopeless = len(rows) >= 2 and all(_false_legal_claim(engine, selected_field, r) for r in rows)
             raise ManualCheckpoint(
                 "Dogru cevap secilemedi, yanlis beyan engellendi: "
