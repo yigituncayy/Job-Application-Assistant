@@ -381,6 +381,18 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 "Gönderim tutuldu; yanlış ya da yersiz cevap düzeltilemedi: " + ", ".join(untrue)[:300],
                 code="truth_sweep_blocked", recoverable=False,
             )
+    else:
+        # A WIZARD'S EARLIER PAGE IS NEVER SEEN AGAIN. AIG's saved draft kept a
+        # wrong Yes on page 3; it counted as answered and only the last page was
+        # re-read (2026-12-27). Corrected here, never a reason to stop.
+        try:
+            from ...form_engine.answer_selection import pre_submit_truth_sweep
+
+            pre_submit_truth_sweep(adapter.form)
+        except ManualCheckpoint:
+            raise
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "next.truth_sweep")
     submit_before = adapter._snapshot() if run.submit_like else None
     questions_before = _question_keys(adapter) if run.submit_like else None
     if run.submit_like and _page_changed_under_the_fill(adapter, questions_before):

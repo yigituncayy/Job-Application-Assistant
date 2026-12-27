@@ -835,6 +835,11 @@ def _date_for_part(field: DetectedField, answer: str) -> str:
                 return option
             if part != "month" and text.isdigit() and int(text) == int(wanted):
                 return option
+    # A TYPED MONTH IS A NUMBER; only a list spells it out. Workday's CC-305
+    # spin box was already dated today when "December" was typed over the 12:
+    # the month went empty and AIG stopped after five minutes (2026-12-27).
+    if part == "month" and str(field.kind or "") not in {"select", "combobox"}:
+        return f"{month:02d}"
     return wanted
 
 
@@ -2843,6 +2848,16 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
         row_answer = engine._repeat_row_answer(field)
         if row_answer is not None:
             verdict, row_value = row_answer
+            # "Please list a professional reference, including their relationship"
+            # over a required writing box takes the usual true sentence; left
+            # empty, a finished form was given up (Euronet, 2026-12-27).
+            if (verdict == "reference" and field.required and field.kind == "textarea"
+                    and not str(field.label or "").startswith("Referee ")
+                    and re.search(r"(?i)\breferences?\b", str(field.label or ""))):
+                chosen = (field, "References available on request.")
+                chosen_meta = {"source": "POLICY", "intent": "OTHER_PARTY_CONTACT"}
+                verdict = "written"
+                print(f"      [ROW] {field.label[:60]}: References available on request.")
             if verdict == "reference":
                 # A referee is a record the profile does not hold: never invented,
                 # required or not (the gate hands a required one to the person).
@@ -2963,6 +2978,17 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
             chosen = (field, row)
             chosen_meta = {"source": "TRUTH_RECORD", "intent": "WORK_AUTHORIZATION"}
             print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: {row}")
+
+    # A SHIFT'S OWN TICK BOX ("Days:", "Nights:", "Saturdays:"): the declared
+    # stance answers it. Five boxes cost Belden 45 s of model calls, and "Days"
+    # was answered "Monday||Tuesday..." and stayed unticked (2026-12-27).
+    if chosen is None and field.kind == "checkbox" and not field.options and re.fullmatch(
+        r"(?i)\W*(?:days?|mornings?|afternoons?|evenings?|nights?|overnights?|swing|weekdays?|weekends?|holidays|"
+        r"(?:mon|tues|wednes|thurs|fri|satur|sun)days?)(?: shifts?)?\W*", str(field.label or ""),
+    ):
+        chosen = (field, "Yes")
+        chosen_meta = {"source": "POLICY", "intent": "SHIFT_AVAILABILITY"}
+        print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: Yes (work stance: willing)")
 
     # "DEGREE OF DISABILITY" (Grad der Behinderung) IS A PERCENTAGE. rexx
     # refused "No, I do not have a disability" in its number box (2026-12-25).

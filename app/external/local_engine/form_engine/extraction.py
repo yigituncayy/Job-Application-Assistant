@@ -247,6 +247,17 @@ class FieldExtractionMixin(FormEngineConstants):
                       const lab=item && item.querySelector('[slot="labelContent"]');
                       if(lab && item.querySelectorAll('[ui5-input],[ui5-select],[ui5-combobox],[ui5-date-picker],[ui5-textarea]').length===1) said=clean(lab.textContent);
                     }
+                    // A PICKER WRAPS A SECOND UI5 CONTROL: the box in the inner
+                    // one read "Open Picker" (its calendar icon) while the
+                    // question sat on the outer host, and Belden's required
+                    // start date was sent empty (SuccessFactors, 2026-12-27).
+                    for(let up=host; !said || /^open picker$/i.test(said);){
+                      up=up.getRootNode?.().host;
+                      if(!up || !/^UI5-/.test(up.tagName)){ if(/^open picker$/i.test(said)) said=''; break; }
+                      said=clean(up.getAttribute('accessible-name')||up.getAttribute('title')||'');
+                    }
+                    // "... to start work. Required": the marker, not a complaint.
+                    said=said.replace(/([.?!:])\s*Required$/,'$1 *');
                     if(said.length>=2) labels.unshift(said);
                   }
                   // A DRAWN SELECT'S OWN TEXT IS ITS VALUE, NOT ITS NAME. Red
@@ -1065,6 +1076,7 @@ class FieldExtractionMixin(FormEngineConstants):
             # Submit. Take the first candidate that actually says something.
             label = ""
             fallback = ""
+            starred = False
             for candidate in (
                 info.get("label"), info.get("declared"), info.get("nearText"),
                 info.get("context"), info.get("own"),
@@ -1072,12 +1084,16 @@ class FieldExtractionMixin(FormEngineConstants):
                 cleaned = self._clean_label(str(candidate or "").strip()[:500])
                 if not cleaned or not re.search(r"[^\W_]", cleaned, re.UNICODE):
                     continue
-                if _looks_like_validation_text(cleaned):
+                # "Please provide your best estimate of ... *": a starred
+                # sentence is the question; complaints carry no star.
+                starred = len(cleaned) > 30 and str(candidate or "").rstrip().endswith("*")
+                if _looks_like_validation_text(cleaned) and not starred:
                     # The site telling us the box is empty is not the question.
                     fallback = fallback or cleaned
                     continue
                 label = cleaned
                 break
+            starred = starred and bool(label)
             label = label or fallback
             try:
                 meta = dict(loc.evaluate(
@@ -1243,7 +1259,7 @@ class FieldExtractionMixin(FormEngineConstants):
                 own_marker += " " + _strip_required_legend(str(info.get("section") or ""))
             required = bool(meta.get("required")) or (
                 not bool(meta.get("required_denied"))
-                and bool(re.search(r"\*|\brequired\b", own_marker, re.I))
+                and bool(starred or re.search(r"\*|\brequired\b", own_marker, re.I))
             )
             kind = str(meta.get("kind") or "text")
             if not label:

@@ -373,6 +373,22 @@ def language_rating(label: str, options: list[str], profile_data: Any) -> str | 
     return str(max(min(numbers), int(rung * max(numbers) / 6)))
 
 
+def _months_out_of_work(profile: dict) -> int:
+    """Whole months since the last job on record ended; 0 while one is current."""
+    from datetime import date
+
+    ends = []
+    for job in list(profile.get("work_experience") or []):
+        if job.get("is_current") is True:
+            return 0
+        said = re.search(r"([A-Za-z]{3})[a-z]*\W+(\d{4})", str(job.get("end_date") or ""))
+        month = "janfebmaraprmayjunjulaugsepoctnovdec".find(said.group(1).casefold()) if said else -1
+        if month >= 0:
+            ends.append(int(said.group(2)) * 12 + month // 3)
+    today = date.today()
+    return max(0, today.year * 12 + today.month - 1 - max(ends)) if ends else 0
+
+
 def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     """("yes"|"no", reason) where the record decides a closed question, else None."""
     # "HOW MANY" AND "RATE YOURSELF" ARE NOT YES/NO. The owner's "Yes, I have
@@ -385,6 +401,13 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     personal = dict(profile.get("personal") or {})
     prefs = dict(profile.get("preferences") or {})
     facts = dict(profile.get("facts") or {})
+    # "ARE YOU A CAREER RETURNER? (a break of 12 months plus)": read as a
+    # talent-pool consent it went out Yes seven months after the last job
+    # (AIG, 2026-12-27).
+    if re.search(r"(?i)\bcareer returner\b|\breturn(?:ing|er)\b.{0,40}\bcareer break\b"
+                 r"|\bcareer break\b.{0,40}\b(?:12|twelve)\W{0,3}months?\b", str(label or "")):
+        out = _months_out_of_work(profile)
+        return ("yes" if out >= 12 else "no"), f"{out} months since the last job"
     q = _asked(label)
     if not q:
         return None

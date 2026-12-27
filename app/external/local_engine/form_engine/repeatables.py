@@ -1350,7 +1350,12 @@ class RepeatableSectionMixin(FormEngineConstants):
                 # looped 30 steps. An editor's Save has no final action beside it.
                 try:
                     form_save = bool(btn.evaluate(
-                        "el => { const p = el.parentElement && el.parentElement.parentElement || el.parentElement;"
+                        # The whole button bar: Belden wraps each button in two
+                        # spans, "Apply" was three levels up, its draft Save was
+                        # pressed and the site dropped the application (2026-12-27).
+                        "el => { let p = el.parentElement;"
+                        " for (let n = p, d = 0; n && d < 7; d++, n = n.parentElement) {"
+                        "  if (d > 1 && n.querySelector('input:not([type=hidden]):not([type=submit]):not([type=button]),select,textarea')) break; p = n; }"
                         " const t = [...(p ? p.querySelectorAll('button,input[type=submit],a,[role=button]') : [])]"
                         "   .map(b => (b.innerText || b.value || '').trim().toLowerCase());"
                         " return t.some(x => /^(apply|submit|submit application|send|next|continue)$/.test(x)); }"

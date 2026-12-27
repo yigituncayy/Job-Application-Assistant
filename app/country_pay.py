@@ -951,6 +951,12 @@ def currency_in_question(text: str, *, local_currency: str = "") -> str:
     probe = _normalize(text)
     raw = str(text or "").casefold()
     best_code, best_marker = "", ""
+    # EXAMPLES ARE NOT A REQUEST. AIG (Charlotte): "Include relevant currency
+    # (e.g. USD, EUR. JPY)" turned the dollar figure into 73,000 EUR (2026-12-27).
+    listed = {t for t in re.findall(r"\b[A-Z]{3}\b", str(text or "")) if t in _CURRENCY_MARKERS or t in EUR_RATES}
+    if len(listed) >= 2 and ((local_currency or "").upper() in listed or re.search(
+        r"(?i)\be\.?\s?g\b|\bfor example\b|\bsuch as\b|\bz\.\s?b\.|\betc\b|\b(?:relevant|local|which|specify|include|state|indicate)\b.{0,20}\bcurrency\b", str(text or ""))):
+        return ""
     for code, markers in _CURRENCY_MARKERS.items():
         for marker in markers:
             # A marker carrying a symbol survives no normalisation, so it is

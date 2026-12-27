@@ -4986,6 +4986,17 @@ class LocalFallbackProcessor:
                             f"{checkpoint_code}; DOM yeniden taranıyor."
                         )
                         page.wait_for_timeout(700)
+                        # THE SITE'S CV READER HANGS after its own error: the
+                        # "Uploading your Resume" window never ends and has no
+                        # way on (Turner, SuccessFactors, 2026-12-27).
+                        try:
+                            if page.get_by_text(re.compile(
+                                    r"please wait while we upload|uploading your (?:resume|cv)", re.I)).first.is_visible():
+                                print("[RELOAD] CV yükleme penceresi takıldı; sayfa yenileniyor")
+                                page.reload(wait_until="domcontentloaded", timeout=30_000)
+                                page.wait_for_timeout(4_000)
+                        except Exception as _obs_exc:  # noqa: BLE001
+                            obs.swallowed(_obs_exc, "navigation_recovery.stuck_upload")
                         continue
 
                     ai_recoverable_codes = {
