@@ -217,6 +217,14 @@ def _skip_non_english_form(adapter: Any) -> None:
         at = " ".join(text.split()).find(closed[:60])
         obs.event("job.citizens_only", text=closed, before=" ".join(text.split())[max(0, at - 240):at] if at >= 0 else "")
         raise LocationBlocked(f"İlan yalnız o ülkenin vatandaşlarına açık: {closed[:100]}")
+    # The employer's page says what the LinkedIn copy left out: "no sponsorship is
+    # currently available" (Motion Recruitment, 2026-12-27). A form's own question
+    # or answer row ("I will not require sponsorship") is not the advert speaking.
+    from ....job_filters import refuses_sponsorship
+    refused = refuses_sponsorship(_without_form_words(adapter, text))
+    if refused and not re.search(r"(?i)\?|\b(?:I|you|your|my)\b", refused):
+        obs.event("job.no_sponsorship", text=refused, url=str(adapter.page.url or "")[:200])
+        raise SkipCurrentJob(f"İşveren vize desteği vermiyor: {refused[:100]}")
     language = non_english(text)
     # THE SITE'S HOME PAGE IS NOT THE ADVERT. Lufthansa Systems' English advert
     # was dropped because its Apply link led to the Hungarian start page, which
