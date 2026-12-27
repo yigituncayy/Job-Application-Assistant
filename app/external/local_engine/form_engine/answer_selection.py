@@ -363,7 +363,8 @@ def _held_languages_only(engine: FormEngine, field: DetectedField, answer: str) 
     label_text = str(field.label or "")
     asks = label_text if not re.search(r"(?i)\?|\b(?:which|what|speak|do you)\b", str(field.context_text or "")[:200]) or "?" in label_text \
         else f"{label_text} {str(field.context_text or '')[:200]}"
-    fluent_only = bool(re.search(r"(?i)\bfluent|fluently|proficient|native\b", asks))
+    # "Language Fluency" ticked German A2 (2026-12-27).
+    fluent_only = bool(re.search(r"(?i)\bfluen(?:t|cy)|fluently|proficient|native\b", asks))
     held = set()
     for name in _LANGUAGE_NAMES:
         level = normalize_text(str(prefs.get(f"{name}_level") or ""))

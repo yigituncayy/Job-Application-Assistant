@@ -700,6 +700,10 @@ class RepeatRowsMixin(FormEngineConstants):
         if re.fullmatch(r"(?:your )?(?:current|present) (?:location|city|country|address|residence|state|province|region)"
                         r"(?: (?:of|and|or) .{2,30})?", label.strip()):
             return ""
+        # WHEN HE CAN START HERE IS NOT WHEN A PAST JOB STARTED. "Earliest
+        # availability to start" took the last job's "April 2025" (2026-12-27).
+        if re.search(r"\b(?:availability|available|notice period|start (?:here|with us|working (?:here|for us|at))|when (?:can|could) you (?:start|begin|join))\b", label):
+            return ""
         # THE APPLICANT'S OWN IDENTITY IS NOT A ROW. CoreWeave's "Preferred Last
         # Name (if different from legal last name)" read "from" as the start
         # date and got "April 2025" (2026-11-11).
