@@ -1087,7 +1087,8 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
     shown: dict[str, str] = {}
     for row in rows:
         try:
-            shown[row] = _norm(page.locator(f"#{row}--language").first.inner_text(timeout=800))
+            # "Turkish / Türkçe": the name, then the same name in its own language.
+            shown[row] = _norm(page.locator(f"#{row}--language").first.inner_text(timeout=800)).split(" / ")[0]
         except Exception:  # noqa: BLE001
             shown[row] = ""
     pending = list(languages)
@@ -1103,7 +1104,7 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
     order = [(row, paired[row]) for row in rows if row in paired]
     done = 0
     for row, (name, rung, fluent) in order:
-        if not widgets.select_listbox_button(page, f"#{row}--language", name):
+        if not widgets.select_listbox_button(page, f"#{row}--language", name, containing=(f"{name} /",)):
             # A LANGUAGE THE TENANT DOES NOT LIST HAS NO ROW. Astreya offers no
             # Turkish: the empty row blocked Next, was deleted, re-added and
             # blocked again until the job budget ran out (5 runs, 3 jobs).

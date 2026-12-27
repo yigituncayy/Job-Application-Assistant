@@ -2268,6 +2268,9 @@ class FileUploadMixin(FormEngineConstants):
         tail = " ".join(urlsplit(url).path.split("/")[-2:])
         tail = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", tail)
         tail = re.sub(r"[_\-.+]+", " ", tail)
+        # ".../application" is the address of the form, not an application
+        # LETTER: Apex's "Upload Your Resume" got the cover letter (2026-12-27).
+        tail = re.sub(r"(?i)\b(?:job )?(?:applications?|bewerbung(?:en)?|candidatures?)\b(?!\s*(?:letter|note|sschreiben|schreiben))", " ", tail)
         slot = self._document_slot_in(tail)
         if slot:
             return slot
