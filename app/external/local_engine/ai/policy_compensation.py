@@ -63,6 +63,15 @@ def resolve(
             return {"status": "planned", "intent": intent, "action": "fill_text", "value": str(paid),
                     "confidence": 0.99, "grounding_keys": ["last_salary_annual"],
                     "short_reason": "recorded last salary"}
+        # A writing box takes an honest refusal; no figure is made up for it
+        # (Holland & Knight's whole form stopped there, 2026-12-27).
+        shape = str(kind or "").casefold()
+        if required and not options and shape in {"textarea", "text"}:
+            return {"status": "planned", "intent": intent, "action": "fill_text",
+                    "value": ("I would prefer not to disclose my previous salary, and I am happy to discuss the pay range for this role."
+                              if shape == "textarea" else "Prefer not to disclose"),
+                    "confidence": 0.99, "grounding_keys": [],
+                    "short_reason": "the last salary is not on record; declined"}
         if required:
             return {"status": "manual_required", "intent": intent, "action": "manual_required", "value": "",
                     "confidence": 1.0, "grounding_keys": [],
