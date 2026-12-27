@@ -477,6 +477,12 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
         return ""
     label = str(field.label or "")
     context = str(field.context_text or "")
+    # "SELECT THE TYPE OF SPONSORSHIP YOU REQUIRE, OR OTHER" already says one is
+    # needed: "Other" denies nothing. The named rows (H1-B Transfer, OPT, H4)
+    # are statuses he does not hold and stay refused (Arch, 2026-12-27).
+    if normalize_text(str(answer or "")) in {"other", "others", "other visa", "other not listed"} and re.search(
+            r"(?i)\b(?:type|kind|form) of (?:visa |work |employment |immigration )?(?:sponsorship|visa)\b.{0,20}\b(?:require|need)", label):
+        return ""
     # TICKING "I HAVE READ" CLAIMS ONLY THE READING. Saab's privacy notice
     # above it mentioned citizenship; the box was refused three times and
     # the application stopped.
