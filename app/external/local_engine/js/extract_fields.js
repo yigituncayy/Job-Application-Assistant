@@ -1804,6 +1804,17 @@
                   if (named.length === 1) return named[0];
                 }
 
+                // A WRITING BOX ALONE IN ITS FIELDSET IS NAMED BY THE LEGEND,
+                // ALL OF IT. Geometry took the legend's nearest line: three
+                // Workday reference boxes were called "Disclaimer" (2026-12-27).
+                if (node.matches('textarea,input[type="text"],input:not([type])') && !clean(node.getAttribute('aria-label'))) {
+                  const set = node.closest('fieldset');
+                  const legend = set?.querySelector(':scope > legend');
+                  const said = legend && !legend.contains(node) ? clean(legend.innerText || '').slice(0, 1200) : '';
+                  if (usableLabelText(said, true)
+                      && [...set.querySelectorAll(controlSelector)].filter(visible).every(c => c === node)) return said;
+                }
+
                 // A NAME THE CONTROL CARRIES ITSELF OUTRANKS A GUESS ABOUT
                 // THE LAYOUT.
                 //
