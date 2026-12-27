@@ -144,8 +144,18 @@ def _behind_bot_check(page) -> bool:
         text = str(page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 3000)") or "")
         if len(text) > 1500 or page.locator("input:not([type=hidden]):visible, textarea:visible").count():
             return False
+        # Imperva draws the notice in a frame over an empty page; the job was
+        # filed "form tamam" on a login page never seen (2026-12-27).
+        if len(text.strip()) < 200:
+            from .local_engine.probe.vendor_frames import app_frames
+            for frame in app_frames(page):
+                if frame is not page.main_frame:
+                    try:
+                        text += "\n" + str(frame.evaluate("() => (document.body && document.body.innerText || '').slice(0, 3000)") or "")
+                    except Exception:  # noqa: BLE001 - a frame that is gone says nothing
+                        continue
         return bool(re.search(
-            r"(?i)performing security verification|verify(?:ing)? (?:that )?you are (?:not a bot|human)|"
+            r"(?i)additional security check is required|verify that an actual human|performing security verification|verify(?:ing)? (?:that )?you are (?:not a bot|human)|"
             r"checking (?:if the site connection is secure|your browser)", text))
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "_behind_bot_check")

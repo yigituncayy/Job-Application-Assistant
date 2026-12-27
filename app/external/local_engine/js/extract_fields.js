@@ -5,6 +5,17 @@
               // MUI paints an EMPTY list as one zero-width space (Ohio Cat, 2026-12-27).
               const clean = value => String(value || '').replace(/[\uE000-\uF8FF]/g, ' ').replace(/[\u200b\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim();
               const norm = value => clean(value).toLowerCase();
+              // AN INPUT THAT CALLS ITSELF A LISTBOX IS A COMBOBOX. Vuetify 3
+              // draws its autocomplete as <input role="listbox" aria-controls>;
+              // read as "the search box inside a list" the question was never
+              // seen and Lonza's country stayed Germany (2026-12-27).
+              for (const box of document.querySelectorAll('input[role="listbox"][aria-controls],input[role="listbox"][aria-expanded]')) {
+                box.setAttribute('role', 'combobox');
+              }
+              // Its frame says listbox too: it OWNS the list, it is not the list.
+              for (const frame of document.querySelectorAll('div[role="listbox"][aria-owns],div[role="listbox"][aria-expanded]')) {
+                if (frame.querySelector('input[role="combobox"]') && !frame.querySelector('[role="option"]')) frame.setAttribute('role', 'combobox');
+              }
               // YES / NO DRAWN AS TWO CLICKABLE DIVS (Paycor "gnewton": 2026-12-25).
               // No input, no role, no state but a class: Continue was pressed three
               // times over two questions nobody had seen. The pair is given the
@@ -261,7 +272,7 @@
                 // hear") were never read and Submit stood blocked.
                 const transparentCombo = style.opacity === '0'
                   && node.getAttribute?.('role') === 'combobox'
-                  && (!!node.closest?.('.ant-select,[class*="select__control" i],[class*="select-selector" i]')
+                  && (!!node.closest?.('.ant-select,[class*="select__control" i],[class*="select-selector" i],.v-autocomplete,.v-select,.v-combobox')
                     // react-select with isSearchable=false and hashed classes
                     // (EPAM: "css-1hac4vs-dummyInput"): English level was never
                     // a field and Next stood blocked (2026-12-11).
@@ -4228,7 +4239,9 @@
                   node.getAttribute('data-qa'),
                   node.getAttribute('data-field'),
                   node.getAttribute('data-automation-id')
-                ].filter(Boolean).join(' '));
+                // "input-signup-with-email-first-name" names the way in, not
+                // the box: all of Lonza's boxes became e-mail (2026-12-27).
+                ].filter(Boolean).join(' ')).replace(/\b(?:sign[-_ ]?(?:up|in)|log[-_ ]?in|regist(?:er|ration)|continue)[-_ ]?with[-_ ]?e-?mail(?=[-_ ]\w)/g, ' ');
 
                 // intl-tel-input/vue-tel-input style components frequently keep
                 // a hidden 200-country native SELECT next to the real TEL input.

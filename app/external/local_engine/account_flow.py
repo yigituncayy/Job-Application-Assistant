@@ -233,6 +233,8 @@ class AccountFlowManager:
         r"^\s*create\b.{0,24}\baccount\s*$", r"^\s*register\s*$", r"^\s*create\s*$",
         # Compugen (Salesforce fRecruit): "Register/Registre" (2026-11-18).
         r"^\s*register\s*/\s*\w+\s*$",
+        # "REGISTER NOW" (Lonza, 2026-12-27).
+        r"^\s*(?:register|sign ?up|create (?:an |my )?account)(?: me)? now\s*$", r"^\s*jetzt (?:registrieren|konto erstellen)\s*$",
         # Welcome to the Jungle: "Agree and create profile".
         r"^\s*(?:agree (?:and|&) )?create (?:my |your )?(?:profile|account)\s*$",
         r"^\s*sign ?up\s*$", r"^\s*submit\b.{0,24}\bregistration\s*$",
@@ -1677,7 +1679,9 @@ class AccountFlowManager:
             # confirmation mismatch on a form whose two addresses agreed.
             textual={"", "text", "email"}
             for row in vals:
-                hint=normalize_text(str(row.get("hint") or ""))
+                # "signup-with-email-first-name" is not an e-mail box (Lonza).
+                hint=re.sub(r"\b(?:sign[-_ ]?up|sign[-_ ]?in|log[-_ ]?in|register|registration|continue)[-_ ]with[-_ ]e-?mail[-_ ](?=\w)", "",
+                            normalize_text(str(row.get("hint") or "")))
                 typ=str(row.get("type") or "")
                 val=str(row.get("value") or "")
                 if typ in textual and (
