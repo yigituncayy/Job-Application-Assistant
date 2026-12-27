@@ -287,6 +287,11 @@ _AGE_BRACKET_RX = re.compile(
 )
 
 
+_MINIMUM_AGE_RX = re.compile(
+    r"\s*(?:are|will) you (?:currently |now |be )?(?:at least |over |above |over the age of )?(?:the age of )?(?:1[4-9]|2[01]|eighteen)\b"
+    r"(?=[^?;]{0,30}\b(?:years?|age|old(?:er)?|over)\b|\s*\()", re.I)
+
+
 def asks_third_state_national(question: str) -> bool:
     """Does it ask whether the applicant is a citizen of a country OUTSIDE the EU/EEA?
 
@@ -304,8 +309,20 @@ def asks_third_state_national(question: str) -> bool:
 
 
 def asks_age_bracket(question: str) -> bool:
-    """ "...can you specify if you are under 30 years or above 30 years old?" """
-    return bool(_AGE_BRACKET_RX.search(str(question or "")))
+    """ "...can you specify if you are under 30 years or above 30 years old?"
+
+    "Are you at least 18 years of age or are you able to submit a work
+    authorization permit?" asks the age too: the minor's permit is the other
+    way to say Yes. The true Yes was corrected to No and KeyBank was told the
+    applicant is a minor (2026-12-27). "...at least 18 AND authorized to work
+    in the US" stays a status question.
+    """
+    said = str(question or "")
+    if _AGE_BRACKET_RX.search(said):
+        return True
+    return bool(_MINIMUM_AGE_RX.match(said)) and not re.search(
+        r"(?i)\b(?:and|with)\b[^?.;(]{0,60}\b(?:authori[sz]ed|eligible|legally|right to work|permitted|able to work|"
+        r"work authori[sz]ation|(?:work )?permit|visa|citizen)", said)
 
 
 _CERTIFIES_ANSWERS_RX = re.compile(
