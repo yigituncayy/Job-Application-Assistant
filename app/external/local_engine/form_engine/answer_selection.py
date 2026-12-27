@@ -2064,7 +2064,9 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
     ) and not re.match(
         # "13) Could any restrictions from a former employer ... requiring a
         # certification ...?" (Leidos, 4 jobs) is a question, not a cert list.
-        r"\s*(?:\d+\s*[).:-]\s*)?(?:do|does|are|is|have|has|did|will|can|could|would|may|should)\b", label_text, re.I,
+        # "8. I understand that <employer> requires an American Heart Association
+        # certification for all positions that ..." is a statement (2026-12-27).
+        r"\s*(?:\d+\s*[).:-]\s*)?(?:do|does|are|is|have|has|did|will|can|could|would|may|should|i (?:understand|acknowledge|agree|am aware))\b", label_text, re.I,
     ) and "?" not in label_text and len(label_text) <= 160 and not re.search(
         # A privacy notice that mentions certificates in passing is a consent
         # (Plexus: "Data Protection Information for Job Applicants ..." x2).

@@ -1571,6 +1571,13 @@ def _salary_range_option(options: list[str], amount: int) -> str | None:
     if not rows:
         return None
     containing = [row for row in rows if row[0] <= amount <= row[1]]
+    # THE ROW THAT ENDS AT THE FIGURE ASKS FOR LESS. 60,000 went out as
+    # "$50,001 - $60,000" with "$60,001 - $70,000" below it (JBS, 2026-12-27).
+    if containing and all(row[1] == amount and row[0] < amount for row in containing):
+        above = [row for row in rows if amount < row[0] <= amount * 1.01]
+        containing = above or containing
+    elif len(containing) > 1:
+        containing = [row for row in containing if row[1] > amount] or containing
     if containing:
         return sorted(containing, key=lambda row: (row[0], row[1]))[0][2]
     return min(rows, key=lambda row: (abs(row[0] - amount), row[0]))[2]
