@@ -241,6 +241,11 @@ def refuse_reason(text: str, href: str = "", page_url: str = "") -> str:
         and re.search(r"[?&](?:redirect\w*|return\w*|next|continue\w*|target"
                       r"|folderid|jobid|job_id|reqid|requisitionid|jobseqno|postingid|vacancyid)=", href, re.I)
         and not re.search(r"/logout|/signout|/sign-out|/log-out|logout=|signout=", href, re.I)
+    ) or bool(
+        # iCIMS names the posting in the path: /jobs/19804/<title>/job/login is
+        # its ordinary Apply; refused, a job-alert box was filled (2026-12-27).
+        href and is_apply_entry(text)
+        and re.search(r"/jobs?/\d{3,}/(?:[^?#]*/)?(?:log-?in|sign-?in)(?:[/?#]|$)", href, re.I)
     )
     if href and _BAD_HREF.search(href) and not login_gate:
         return "leaves_application"
