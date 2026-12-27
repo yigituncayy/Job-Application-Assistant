@@ -564,6 +564,29 @@ class ExternalDatabase:
         ).fetchone()
         if int(blocked or 0) >= self.REGION_CLOSED_MIN and not int(sent or 0):
             return str(one), "REGION_CLOSED"
+        # ...OR CLOSED SINCE THE LAST ONE IT TOOK. TCS accepted two in autumn, then
+        # its firewall refused every page: eight views in two days (2026-12-27).
+        if int(blocked or 0) >= self.REGION_CLOSED_MIN and int(sent or 0):
+            since_sent = self.conn.execute(
+                "SELECT COUNT(*) FROM external_jobs WHERE company=? COLLATE NOCASE AND linkedin_job_id<>? "
+                "AND status='LOCAL_LOCATION_BLOCKED' AND updated_at > (SELECT MAX(COALESCE(applied_at, updated_at)) FROM external_jobs "
+                "WHERE company=? COLLATE NOCASE AND status IN ('LOCAL_SUBMITTED','CAPTCHA_PENDING','LOCAL_UNCONFIRMED'))",
+                (str(company).strip(), str(linkedin_job_id), str(company).strip()),
+            ).fetchone()[0]
+            if int(since_sent or 0) >= self.REGION_CLOSED_MIN:
+                return str(one), "REGION_CLOSED"
+        # THE SITE'S OWN APPLICATION LIMIT still runs: Google takes three in
+        # thirty days, and each of its cards cost a view to say so again.
+        capped = self.conn.execute(
+            "SELECT linkedin_job_id, last_error, updated_at FROM external_jobs WHERE company=? COLLATE NOCASE "
+            "AND linkedin_job_id<>? AND last_error LIKE 'site başvuru sınırında:%' ORDER BY updated_at DESC LIMIT 1",
+            (str(company).strip(), str(linkedin_job_id)),
+        ).fetchone()
+        hours = re.search(r"\(~(\d+) sa", str(capped["last_error"])) if capped else None
+        if hours:
+            until = datetime.fromisoformat(str(capped["updated_at"])) + timedelta(hours=int(hours.group(1)))
+            if until > datetime.now(timezone.utc):
+                return str(capped["linkedin_job_id"]), "SITE_CAPPED"
         # ITS COUNTRY LIST HAS NO ROW FOR HIM: the form is the company's, so one
         # such answer settles every advert (Colt twice in ten minutes, 2026-12-26).
         if not int(sent or 0):

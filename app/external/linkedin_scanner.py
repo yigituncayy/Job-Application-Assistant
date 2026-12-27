@@ -2491,6 +2491,8 @@ class ExternalLinkedInScanner:
                         self.db.set_status(job_id,"LOCAL_SKIPPED",f"Aynı ilan {twin}: işveren bu ülkeden kayıt almıyor")
                     elif twin_status == "LEFT_TO_PERSON":
                         self.db.set_status(job_id,"LOCAL_SKIPPED",f"Aynı ilan {twin}: sorusu kişiye bırakıldı")
+                    elif twin_status == "SITE_CAPPED":
+                        self.db.set_status(job_id,"LOCAL_SKIPPED","işverenin başvuru sınırı sürüyor; ilan açılmadı")
                     elif twin_status == "REGION_CLOSED":
                         self.db.set_status(job_id,"LOCAL_SKIPPED","location blocked (history): yayıncı bu bölgeyi hep reddetti")
                     else:

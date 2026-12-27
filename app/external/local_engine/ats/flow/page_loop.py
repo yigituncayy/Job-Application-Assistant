@@ -109,6 +109,14 @@ def page_state(adapter: Any) -> str:
         raw += f"\nanswered={len(dict(getattr(getattr(adapter, 'form', None), '_completed_operations', {}) or {}))}"
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "page_loop.answered")
+    # A SAVED HISTORY ROW IS PROGRESS. UltiPro closes the editor after each job:
+    # same address, same boxes, and opening a row clears its receipts, so the
+    # third saved employer read as "same page 4 times" (2026-12-27).
+    try:
+        rows = dict(getattr(getattr(adapter, "form", None), "_repeatable_expand_attempts", {}) or {})
+        raw += f"\nrows={sorted((str(k), str(v)) for k, v in rows.items())}"
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "page_loop.rows")
     return hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()[:16]
 
 

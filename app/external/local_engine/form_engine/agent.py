@@ -370,6 +370,13 @@ class FieldAgentMixin(FormEngineConstants):
                     if len(again) <= len(options):
                         break
                     options = again
+                # ADP'S LIST ARRIVES A SECOND LATE, inside its own shadow root.
+                # "Candidate Source" read as empty, "LinkedIn" was typed at it
+                # three times and the page agent took over: 90 s (Aptiv,
+                # 2026-12-27). Only the source question waits here; ADP pages
+                # its long lists, and half a country list is worse than none.
+                if not options and re.search(r"(?i)\bsource\b|\bjob boards?\b|\bhear(?:d)? (?:about|of)\b", str(field.label or "")):
+                    options = self._late_shadow_rows(target)
                 # THE ARROW, WHEN THE BOX DOES NOT OPEN. SuccessFactors' UI5
                 # value-help input opens its list only from the arrow button
                 # beside it; clicking the box read nothing, the policy wrote
@@ -714,6 +721,28 @@ class FieldAgentMixin(FormEngineConstants):
       }
       return '';
     }"""
+
+    def _late_shadow_rows(self, target) -> list[str]:
+        """The rows of a shadow-root select (sdf-select-simple), waited for."""
+        import time as _time
+
+        try:
+            if not target.evaluate("el => el.hasAttribute('data-eaa-shadow-select')"):
+                return []
+            if self._popup_expanded_state(target) != "true":
+                target.click(timeout=1_500)
+            deadline, seen = _time.monotonic() + 3.0, []
+            while _time.monotonic() < deadline:
+                self.page.wait_for_timeout(200)
+                rows = target.evaluate(r"""el => [...el.getRootNode().querySelectorAll('[role="option"]')]
+                  .filter(o => o.getBoundingClientRect().height > 0)
+                  .map(o => (o.innerText || '').replace(/\s+/g, ' ').trim()).filter(t => /[\p{L}\p{N}]/u.test(t))""") or []
+                if rows and rows == seen:
+                    return [str(r) for r in rows]
+                seen = rows
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_discover_live_options.late_shadow_rows")
+        return []
 
     def _start_date_part_plan(self, field: DetectedField, options: list[str]) -> dict[str, Any] | None:
         """Day / Month / Year boxes under "when would you be available to start?".

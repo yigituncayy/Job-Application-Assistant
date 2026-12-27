@@ -284,6 +284,11 @@ BOT_QUESTION = re.compile(
     # were answered by a model (2026-12-23 and 12-26).
     r"|.*\b(?:first|second|third|fourth|fifth|last) (?:word|letter) (?:in|of|from) (?:the|this)\b.{0,30}\b(?:sentence|phrase|word|text)\b"
     r"|.*\b(?:you.?re|you are|i am|i.?m) (?:not an? (?:\w+ )?(?:ro)?bot|(?:an? )?human)\b"
+    # "In order to ensure we are interacting with a person please write the
+    # word Tree" and "...which of the following is a made up word" (UltiPro):
+    # the page agent answered both (2026-12-27).
+    r"|.*\b(?:interacting|dealing|speaking|talking|communicating) with an? (?:real |actual |live )?(?:person|human)\b"
+    r"|.*\b(?:prove|verify|confirm|ensure|show)\b.{0,30}\b(?:real person|(?:are|is|am) (?:an? )?(?:human|person)|human being)\b"
     r"|\W*(?:what is|what.?s|solve:?|calculate:?)\s*\d+\s*(?:[+*x-]|plus|minus|times)\s*\d+\s*(?:[?=]|$)", re.I)
 
 
