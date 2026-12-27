@@ -79,8 +79,15 @@ def list_answer(question: str) -> str:
         return str(applicant.personal("certifications_statement") or "")
     # "Recent Job Title" / "Most recent employer": the newest history row. The
     # model wrote "... Specialist at NORTHWIND" into the title (CareerPlug).
-    latest = re.fullmatch(r"(?i)\W*(?:most recent|recent|latest|last)\s+(?:(job\s+title|title|position|role|job)"
-                          r"|(employer|company)(?:\s+name)?)\W*", raw)
+    # "Who is your current or most recent employer?" was no known question and
+    # the model named the company being applied to (2026-12-27).
+    newest = r"(?:(?:current|present)\s*(?:\(?\s*(?:or|and|/|,)|\()\s*)?(?:most recent|recent|latest|last)(?:\s*(?:or|and|/)\s*(?:current|present))?\)?"
+    latest = re.fullmatch(r"(?i)\W*(?:(?:who|what)\s+(?:is|was)\s+)?(?:the\s+)?(?:name\s+of\s+)?(?:(?:your|the)\s+)?" + newest
+                          + r"\s+(?:(job\s+title|title|position|role|job)"
+                          r"|(employer|company)(?:'s)?(?:\s+name)?)\W*", raw)
+    if not latest:
+        latest = re.fullmatch(r"(?i)\W*(?:your\s+)?(job\s+title|title|position|role)\s+(?:at|with)\s+(?:your\s+|the\s+)?" + newest
+                              + r"\s+(?:employer|company)\W*", raw)
     if latest:
         rows = applicant.profile().get("work_experience") or []
         first = rows[0] if rows and isinstance(rows[0], dict) else {}
