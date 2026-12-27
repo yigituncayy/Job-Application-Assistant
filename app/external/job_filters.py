@@ -198,7 +198,7 @@ _CLEARANCE = re.compile(
     r"|(?<![^\n])[^\w\n]*(?:dod |u\.?s\.? )?(?:top[- ]secret|ts/sci|secret) (?:security )?clearance[^\w\n]*(?![^\n])", re.I)
 #: The advert's own header, "CLEARANCE: Top Secret/SCI". Only the FIRST one
 #: speaks for this job: the "similar roles" below carry their own.
-_CLEARANCE_HEADER = re.compile(r"(?i)\bclearance(?: level| required)?\s*:\s*([^\n]{0,40})")
+_CLEARANCE_HEADER = re.compile(r"(?i)\bclearance\b[^:.;\n]{0,40}:\s*([^\n]{0,40})")
 _OPTIONAL_LINE = re.compile(
     r"\b(?:a plus|preferred|desired|desirable|an asset|nice to have|beneficial|advantage\w*|not (?:required|necessary|mandatory)|"
     r"no\b[^.;\n]{0,30}\bclearance|ideally|bonus)\b", re.I)
