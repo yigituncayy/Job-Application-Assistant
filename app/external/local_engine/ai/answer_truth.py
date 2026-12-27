@@ -594,9 +594,12 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         return "no", f"never worked for {employer}"
     # Cigna: "If you become employed by The Cigna Group, will you be engaged or
     # involved in any other business or employment ...?" went Yes.
-    # "visa sponsorship or any OTHER WORK authorization" is a legal question.
+    # "visa sponsorship or any OTHER WORK authorization" is a legal question,
+    # and "your information will be available for other employment" asks for
+    # consent: Quanex got "Do Not Consent" (2026-12-27).
     if not re.search(r"\b(?:visa|sponsor\w*|authori[sz]ation|permit)\b", q) \
-            and re.search(r"\b(?:any )?(?:other|outside|secondary|side|additional) (?:business\w*|employment|jobs?|work|occupation|activit\w*)\b", q) \
+            and re.search(r"\b(?:do|are|will|would|have|did) you\b", q) and "consent" not in q \
+            and re.search(r"\b(?:any )?(?:other|outside|secondary|side|additional) (?:business\w*|employment|jobs?|work|occupation|activit\w*)\b(?! opportunit)", q) \
             and re.search(r"\b(?:engaged|involved|hold|have|own|run|plan|intend|continue|perform|employed)\b", q) \
             and not re.search(r"\b(?:willing|able|open|prepared|happy|interested|consider)\b", q):
         return "no", "no other business or employment"

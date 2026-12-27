@@ -90,6 +90,11 @@ class MailboxWatch:
         self._stop.set()
 
 
+#: "input-signup-with-email-first-name": the way in, not the box (Lonza).
+_WITH_EMAIL_PREFIX_RX = re.compile(
+    r"\b(?:sign[-_ ]?up|sign[-_ ]?in|log[-_ ]?in|register|registration|continue)[-_ ]with[-_ ]e-?mail[-_ ](?=\w)")
+
+
 class AccountFlowManager:
     """Navigate mandatory login/account gates without blocking the whole run.
 
@@ -673,7 +678,7 @@ class AccountFlowManager:
 
     #: A password box that is NOT the account password. SuccessFactors asks for
     #: the mailed one-time code in <input type="password" name="passcode">, and
-    #: the stored password went into it ("xxxxxxxxxx", cut at maxlength=10):
+    #: the stored password went into it (cut at maxlength=10):
     #: the code was never read and the run stopped for a human.
     #: THE E-MAIL BOX, WHATEVER THE PAGE CALLS IT. Workday writes it as
     #: `<input type="text" data-automation-id="email" autocomplete="email">`:
@@ -962,7 +967,7 @@ class AccountFlowManager:
         name*=email, etc.), so Workday-style data-automation/label controls were
         invisible even though the main FormEngine could understand them.
         """
-        text = normalize_text(hint)
+        text = _WITH_EMAIL_PREFIX_RX.sub("", normalize_text(hint))
         # A username that may hold only letters and digits is not the e-mail
         # (NEOGOV, 2026-12-25); any other username box keeps taking it.
         if re.match(r"\W*user ?names?\b", text) and re.search(r"special character|alphanumeric", text):
@@ -1680,8 +1685,7 @@ class AccountFlowManager:
             textual={"", "text", "email"}
             for row in vals:
                 # "signup-with-email-first-name" is not an e-mail box (Lonza).
-                hint=re.sub(r"\b(?:sign[-_ ]?up|sign[-_ ]?in|log[-_ ]?in|register|registration|continue)[-_ ]with[-_ ]e-?mail[-_ ](?=\w)", "",
-                            normalize_text(str(row.get("hint") or "")))
+                hint=_WITH_EMAIL_PREFIX_RX.sub("", normalize_text(str(row.get("hint") or "")))
                 typ=str(row.get("type") or "")
                 val=str(row.get("value") or "")
                 if typ in textual and (
