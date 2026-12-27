@@ -17,6 +17,7 @@ from ..ai.form_agent_v2 import (
 )
 from ..ai.legal_claim import (
     PERMIT_NEEDED,
+    RIGHT_TO_WORK,
     answer_asserts_standing,
     answer_states_permit_need,
     names_required_permit,
@@ -437,6 +438,13 @@ _STATUS_NOUN_RX = re.compile(
     r"|work authori[sz]ation)\b")
 
 
+#: "Yes, with company sponsorship" (Invesco, beside "Yes, without restrictions"
+#: and "No"): the row that says exactly what is true abroad.
+_SPONSORED_YES_RX = re.compile(
+    r"(?i)^\s*yes\b(?!.{0,60}\b(?:without|not|no|don.?t)\b)[\s,:;–-]*(?:but\s+|only\s+)?"
+    r"(?:with|if|(?:i\s+)?(?:will |would )?(?:need|require)\w*)\b.{0,40}\bsponsor")
+
+
 def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) -> str:
     """Name the untrue statement this answer would make, or "".
 
@@ -453,6 +461,8 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
     whose honest answer IS Yes -- and the Yes landed on a citizenship claim.
     A classifier fix alone would leave the next wording of it unguarded.
     """
+    if _SPONSORED_YES_RX.match(str(answer or "")):
+        return ""
     label = str(field.label or "")
     context = str(field.context_text or "")
     # TICKING "I HAVE READ" CLAIMS ONLY THE READING. Saab's privacy notice
@@ -2163,6 +2173,15 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
                 engine._mark_deliberate_blank(field)
                 return None
 
+    sponsored = [str(o) for o in (field.options or []) if _SPONSORED_YES_RX.match(str(o))]
+    if len(sponsored) == 1:
+        claim, truth = legal_truth_from_profile(
+            field.label, profile=engine.answer_engine.profile, job=engine.job,
+            profile_data=dict(engine.profile_data or {}), context=str(getattr(field, "context_text", "") or ""),
+        )
+        if claim is not None and claim.topic == RIGHT_TO_WORK and truth is False:
+            return AnswerDecision(field, sponsored[0], {"source": "PROFILE_RECORD", "intent": "WORK_AUTHORIZATION"}, False)
+
     # "IF YES, LIST EACH CRIME ... IF NO, ENTER N/A" under a truthful No
     # (Husco's ADP form, 2026-12-27): nothing to list, so nothing sensitive.
     if field.kind in {"text", "textarea"} and re.match(
@@ -3655,7 +3674,7 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
     # (legal_claim) decides, the box gets the sentence. The Lottery Corporation
     # "Please describe your working rights in Australia?" waited for a model.
     if chosen is None and field.kind in {"textarea", "text"} and not list(field.options or []):
-        from ..ai.legal_claim import RIGHT_TO_WORK, claim_country, legal_truth
+        from ..ai.legal_claim import claim_country, legal_truth
 
         claim = read_legal_claim(str(field.label or ""))
         if claim is not None and claim.topic == RIGHT_TO_WORK:

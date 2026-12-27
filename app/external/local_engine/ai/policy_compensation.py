@@ -298,7 +298,7 @@ def resolve(
         # "(FIGURE ONLY)" MEANS THE FIGURE. q.beyond's "Desired salary (fix)
         # p.a. EUR (figure only)" refused "23500 EUR gross per year" three
         # times and the job looped (2026-11-20).
-        if re.search(r"\bnumeric (?:amount|value|figure)\b|\b(?:figures?|numbers?|digits?|numeric|zahl\w*|ziffern?|chiffres?)\s+only\b|\bonly\s+(?:figures?|numbers?|digits?)\b"
+        if re.search(r"\bnumeric(?:al)? (?:amount|value|figure|answer|format)\b|\b(?:figures?|numbers?|digits?|numeric|zahl\w*|ziffern?|chiffres?)\s+only\b|\bonly\s+(?:figures?|numbers?|digits?)\b"
                      r"|\bnur (?:zahlen|ziffern)\b|\bwithout (?:currency|text)\b", q):
             currency_requested = False
             formatted = str(amount)

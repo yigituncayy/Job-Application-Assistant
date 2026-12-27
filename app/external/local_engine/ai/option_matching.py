@@ -340,6 +340,14 @@ def language_level_option(
     if rung not in order:
         return None
     start = order.index(rung)
+    # LOW / MEDIUM / HIGH ARE THIRDS OF THE SCALE (basic, independent,
+    # proficient user), with or without "Native" above them. Only "Medium" was
+    # known as a word, so C1 English and A2 German both got it (Invesco).
+    thirds = {"low": 0, "medium": 1, "moderate": 1, "high": 2}
+    worded = {thirds[normalize_text(o)]: o for o in options if normalize_text(o) in thirds}
+    if len(worded) == 3 and rung != "none" and not (rung == "native" and any(
+            re.search(r"\b(?:native|mother tongue|bilingual)\b", normalize_text(o)) for o in options)):
+        return worded[{"basic": 0, "intermediate": 1, "advanced": 1}.get(rung, 2)]
     # A BARE NUMBER SCALE IS PLACED BY HEIGHT, NEVER UP. "How fluent are you in
     # English? 1-5", "English Level 0-10", "0-3" all got "1" for a C1 speaker
     # (Shine, SDG, Clinisys, 2026-11).

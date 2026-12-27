@@ -758,6 +758,13 @@ def _scale_choice(rows, wanted_level: int) -> str:
     applicant, and a blank is the honest outcome.
     """
     ranked = [(level, row) for row in rows if (level := _scale_level(row))]
+    # LOW / MEDIUM / HIGH, WITH OR WITHOUT "NATIVE" ABOVE (Avon, Citi, Invesco):
+    # thirds of the scale. Invesco's "Native / Bilingual" was the only row with
+    # a known level, so English and German fitted nowhere.
+    worded = {"low": 1, "moderate": 2, "medium": 2, "high": 3}
+    rungs = {worded[_norm(row)]: row for row in rows if _norm(row) in worded}
+    if len(rungs) == 3 and not (wanted_level >= 6 and ranked):
+        return rungs[{1: 1, 2: 1, 3: 2}.get(wanted_level, 3)]
     if not ranked:
         # A NUMBERED SCALE IS A POSITION. Deutsche Bank draws "1 - Low /
         # 2 - Moderate / 3 - High" for Read/Speak/Write; no word was known and
@@ -769,14 +776,6 @@ def _scale_choice(rows, wanted_level: int) -> str:
             top = max(n for n, _ in numbered)
             rung = max(1, (wanted_level * top) // 6)
             hit = [row for n, row in numbered if n == rung]
-            return hit[0] if hit else ""
-        # The same scale without numbers (Avon, Citi: "High / Low /
-        # Moderate", 2026-11-11): Turkish never got its row and the step held.
-        worded = {"low": 1, "moderate": 2, "medium": 2, "high": 3}
-        rungs = [(worded[_norm(row)], row) for row in rows if _norm(row) in worded]
-        if len({n for n, _ in rungs}) >= 3:
-            rung = max(1, (wanted_level * 3) // 6)
-            hit = [row for n, row in rungs if n == rung]
             return hit[0] if hit else ""
     fitting = [item for item in ranked if item[0] <= wanted_level]
     if not fitting:

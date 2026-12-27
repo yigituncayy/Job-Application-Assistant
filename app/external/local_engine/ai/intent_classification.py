@@ -1589,6 +1589,8 @@ def _classify_intent(
         # back as a paragraph in Turkish Lira.
         "rate of pay", "desired rate", "expected rate", "wage", "wages", "minimum pay",
         "remuneration", "how much do you expect", "how much would you like to earn",
+        # Invesco: "What would you expect to earn per year" got a model's 50000.
+        "expect to earn", "like to earn", "hope to earn", "wish to earn",
         "gehaltsvorstellung", "gehaltswunsch", "wunschgehalt",
     )) and _salary_owns_label(own):
         return "SALARY_EXPECTATION"

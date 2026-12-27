@@ -978,6 +978,8 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         # back as a paragraph in Turkish Lira.
         "rate of pay", "desired rate", "expected rate", "wage", "wages", "minimum pay",
         "remuneration", "how much do you expect", "how much would you like to earn",
+        # Invesco: "What would you expect to earn per year" got a model's 50000.
+        "expect to earn", "like to earn", "hope to earn", "wish to earn",
         "gehaltsvorstellung", "gehaltswunsch", "wunschgehalt",
         # q.beyond: "Desired monthly gross (number only)" went to a model (3500).
         "desired monthly gross", "desired annual gross", "desired yearly gross", "desired gross",
