@@ -1812,8 +1812,20 @@ class RepeatRowsMixin(FormEngineConstants):
                 if choice and words and not observe_only and field.kind == "combobox" and len(field.options) >= 50 \
                         and re.search(r"(?i)\s(?:in|of)\s.*\s(?:in|of)\s|engineering", choice) \
                         and not words & set(normalize_text(choice).split()):
-                    named = [row for row in self._typed_rows(field, major) if words & set(normalize_text(row).split())]
-                    choice = degree_option(named, {"education": [record]}, {}) or choice
+                    # The whole name may find nothing ("... Network Engineering &
+                    # Security" went out again): its telling word is asked next,
+                    # then the plain level, before any neighbour's degree.
+                    own = ""
+                    for query in dict.fromkeys((major, *(w for w in major.split() if normalize_text(w) in words))):
+                        named = [row for row in self._typed_rows(field, query) if words & set(normalize_text(row).split())]
+                        own = degree_option(named, {"education": [record]}, {})
+                        if own:
+                            break
+                    if not own and re.match(r"(?i)\s*b", value):
+                        plain = [row for row in [*field.options, *self._typed_rows(field, "Bachelor of Science")]
+                                 if re.fullmatch(r"(?i)\s*bachelor(?:'?s)?(?: of science| degree)?(?: degree)?(?:\s*\([^)]*\))?\s*", str(row))]
+                        own = degree_option(plain, {"education": [record]}, {})
+                    choice = own or choice
             return ("answer", choice) if choice else None
         # THE BOX HOLDS THE RECORD IN PLAIN LATIN LETTERS. Eurobank refuses
         # "A.Ş." and "&"; the writer folded them, and the record's own spelling

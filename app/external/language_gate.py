@@ -152,6 +152,22 @@ _TABLE_ROW_RX = re.compile(
     r"(?:full professional|professional working|native|fluent|business fluent|[bc][12]\b|c1/c2)[^\n]*", re.I)
 
 
+#: A filled language card read back: "German / Reading / Beginner / Speaking / Beginner".
+_OWN_CARD_RX = re.compile(
+    r"\b[^\W\d_]+(?:[ \t]*\([^)\n]*\))?\s+(?:(?:comprehension|overall|reading|speaking|writing|proficiency|listening)\s*:?\s+"
+    r"(?:\d\s*-\s*)?(?:beginner|elementary|basic|intermediate|advanced|fluent|native|proficient)\b\s*){2,}", re.I)
+
+
+def without_own_languages(text: str) -> str:
+    """The page's text less the applicant's own language cards.
+
+    A review page's "Writing Fluent / Language / German / Reading Beginner" lost
+    its labels and read "Fluent German": a finished form was dropped one press
+    before Submit, twice (SouthState Bank, 2026-12-27). So this runs BEFORE any
+    label is taken away."""
+    return _OWN_CARD_RX.sub("\n;\n", str(text or ""))
+
+
 def required_language(text: str) -> str:
     """A language the advert REQUIRES that the applicant does not speak, '' otherwise.
 

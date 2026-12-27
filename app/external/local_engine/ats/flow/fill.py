@@ -248,6 +248,8 @@ def _without_form_words(adapter: Any, text: str) -> str:
     advert's demand: an English-only job was dropped on its second step
     (2026-12-26).
     """
+    from ....language_gate import without_own_languages
+    text = without_own_languages(text)
     try:
         words = adapter.page.evaluate("""() => [...document.querySelectorAll(
             'form label, form legend, form option, form [role=option], form th, select option, label[for]')]

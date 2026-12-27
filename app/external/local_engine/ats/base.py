@@ -783,6 +783,9 @@ class ATSAdapter(ABC):
                 r"^accept all(?: cookies)?$", r"^allow all(?: cookies)?$", r"^accept(?: cookies)?$",
                 # CCM19 (EOS, softgarden): SAVE / DECLINE / ACCEPT EVERYTHING.
                 r"^accept everything$", r"^allow everything$", r"^alles akzeptieren$",
+                # Texas Instruments: MANAGE PREFERENCES / AGREE AND PROCEED lay
+                # over Apply Now, which was pressed three times (2026-12-27).
+                r"^agree (?:and|&) proceed$", r"^accept (?:and|&) (?:proceed|close)$",
                 r"^allow(?: cookies)?$", r"^agree to all(?: cookies)?$", r"^i accept$", r"^i agree$", r"^agree$", r"^got it$",
                 r"^alle akzeptieren$", r"^akzeptieren$", r"^zustimmen$",
                 r"^alle cookies (?:akzeptieren|zulassen|erlauben)$", r"^tout accepter$", r"^accepter$",
