@@ -549,6 +549,14 @@ class PageAgentMixin:
                 # No profile fact fills an apartment number or a third address line:
                 # "to stop skip loop" the agent invented one (2026-12-26).
                 if name == "fill":
+                    from .intent_history import asks_current_pay
+
+                    if asks_current_pay(target.split(" (in:")[0]):
+                        history.append({"step": str(step), "did": f"fill {target}"[:160],
+                                        "result": "refused: a past or current salary is a record only the engine writes; answer manual_required if it blocks"})
+                        obs.event("ai.page_agent_past_salary_refused", target=target[:80])
+                        previous = None
+                        continue
                     from .intent_profile import _own_profile_intent
 
                     if _own_profile_intent(target.split(" (in:")[0]) == "ADDRESS_EXTRA_LINE":

@@ -12,6 +12,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 from .... import obs
 from ..ai.form_agent_v2 import STRUCTURED_KINDS, classify_intent, semantic_compatible
+from ..ai.intent_history import asks_current_pay
 from ..exceptions import ManualCheckpoint
 from ..utils import find_option, normalize_text
 from .common import _FieldUnrecoverable
@@ -174,6 +175,13 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                     _decline_sms_consent(engine.page)
                 except Exception as _obs_exc:  # noqa: BLE001
                     obs.swallowed(_obs_exc, "answer_writing.sms_consent")
+                # A BOX THAT TAKES ONLY DIGITS REFUSED THE HONEST "PREFER NOT TO
+                # DISCLOSE": no 0 is typed in its place (Workday, 2026-12-27).
+                if error_text and str(answer) == "Prefer not to disclose" and asks_current_pay(str(field.label or "")):
+                    raise ManualCheckpoint(
+                        f"Son maaş rakam istiyor ve kayıtta yok: {str(field.label or '')[:80]}",
+                        code="sensitive_fact_manual", recoverable=False,
+                    )
                 if error_text and not answer_rejected:
                     print(
                         f"      [FORM-AGENT-REPAIR] {field.label[:80]}: yazım tutmadı, "
