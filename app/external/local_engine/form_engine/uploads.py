@@ -1820,7 +1820,13 @@ class FileUploadMixin(FormEngineConstants):
                     .flatMap(node=>clean(node.getAttribute('aria-labelledby')).split(' ').filter(Boolean))
                     .map(id=>document.getElementById(id)?.innerText||'').join(' '));
                   document.querySelectorAll('[data-eaa-v62-resume-button]').forEach(el=>el.removeAttribute('data-eaa-v62-resume-button'));
-                  const candidates=[...document.querySelectorAll('button,[role="button"],label,[tabindex]')].filter(visible);
+                  // A CERTIFYING SENTENCE IS NOT AN UPLOAD SLOT. "I certify that all
+                  // information ... or any attached document such as my resume, is true"
+                  // named a CV and an attachment; every list and Back beside it was
+                  // clicked and the site asked to discard the form (2026-12-27).
+                  const said=t=>t.replace(/[^.?!*]*\b(?:certify|declare|acknowledge|understand|true and (?:correct|complete)|misrepresentation|false statement)\b[^.?!*]*/gi,' ');
+                  const candidates=[...document.querySelectorAll('button,[role="button"],label,[tabindex]')].filter(visible)
+                    .filter(el=>el.getAttribute('aria-haspopup')!=='listbox');
                   const out=[]; let seq=0;
                   for(const el of candidates){
                     // A STEP OF THE WIZARD IS NOT AN UPLOADER. PeopleSoft's sidebar
@@ -1839,7 +1845,7 @@ class FileUploadMixin(FormEngineConstants):
                     let context=clean(own+' '+name), cur=name ? null : el.parentElement;
                     for(let d=0;cur && d<4;d++,cur=cur.parentElement){
                       if(cur.querySelectorAll('input[type="file"]').length>1) break;
-                      const t=clean(cur.innerText||cur.textContent||'');
+                      const t=said(clean(cur.innerText||cur.textContent||''));
                       if(t && t.length<900){ context += ' ' + t; if(resumeRx.test(t)) break; }
                     }
                     if(blockedRx.test(context)) continue;
@@ -3465,6 +3471,11 @@ class FileUploadMixin(FormEngineConstants):
                       };
                       // The step names of that bar are no evidence for a control beside
                       // it: on a short page every button had "Attach Your Resume" above it.
+                      // A CERTIFYING SENTENCE IS NOT AN UPLOAD SLOT. "I certify that all
+                      // information ... or any attached document such as my resume, is true"
+                      // named a CV and an attachment; every list and Back beside it was
+                      // clicked and the site asked to discard the form (2026-12-27).
+                      const said=t=>t.replace(/[^.?!*]*\b(?:certify|declare|acknowledge|understand|true and (?:correct|complete)|misrepresentation|false statement)\b[^.?!*]*/gi,' ');
                       const stepNames=[...document.querySelectorAll('a[title],a[aria-label],button[title],button[aria-label]')]
                         .filter(a=>stepRx.test(`${a.title||''} ${a.getAttribute('aria-label')||''}`))
                         .map(a=>clean(a.innerText)).filter(Boolean);
@@ -3477,12 +3488,12 @@ class FileUploadMixin(FormEngineConstants):
                       const scored=[];
                       for(const el of nodes){
                         const own=ownText(el);
-                        if(leavesPage(el) || legalRx.test(own)) continue;
+                        if(leavesPage(el) || legalRx.test(own) || el.getAttribute('aria-haspopup')==='listbox') continue;
                         let semanticRoot=null;
                         let semanticText='';
                         let cur=el;
                         for(let depth=0; cur && depth<6; depth++, cur=cur.parentElement){
-                          const t=withoutSteps(clean(cur.innerText || cur.textContent || ''));
+                          const t=said(withoutSteps(clean(cur.innerText || cur.textContent || '')));
                           if(!t || t.length>=1000 || !resumeRx.test(t)) continue;
                           // The nearest bounded ancestor carrying Resume/CV is
                           // the only admissible semantic slot. If it also names

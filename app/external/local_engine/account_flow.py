@@ -2207,6 +2207,10 @@ class AccountFlowManager:
                     submit = owner_frame.locator('[data-eaa-code-submit="1"]').first
             except Exception as exc:  # noqa: BLE001
                 obs.swallowed(exc, "verification.submit_near")
+        if submit is None and self._registration_form_visible():
+            # THE CODE IS ONE MORE BOX OF THE SIGN-UP FORM: Darwinbox draws OTP
+            # above the passwords and only "Sign Up" sends it (2026-12-27).
+            submit = find_clickable(self.page, self.SUBMIT_CREATE_PATTERNS, prefer_bottom=True)
         if submit is not None:
             safe_click(submit, timeout=5_000)
         for _ in range(15):
@@ -2341,7 +2345,12 @@ class AccountFlowManager:
         # for a link nobody had sent; the box is filled and the code asked
         # for first, then the code step below answers it.
         if not self._verification_step_visible() and self._request_code_step():
-            self.page.wait_for_timeout(1_500)
+            # The code box can take seconds to appear and the code lives one
+            # minute: 90 s spent on a link first let it expire (Darwinbox).
+            for _ in range(20):
+                self.page.wait_for_timeout(500)
+                if self._verification_step_visible():
+                    break
         is_code = self._verification_step_visible()
         since = self._verification_since()
         if is_code:
@@ -2508,6 +2517,42 @@ class AccountFlowManager:
         self.page.wait_for_timeout(1_500)
         return True
 
+    def _verify_link_in_email_box(self):
+        """The bare "Verify" drawn inside the e-mail box, when the page wants it.
+
+        Darwinbox signs up only after it: "Please verify your email ID." stood
+        under the filled box, nobody pressed Verify, and the mailbox was read
+        for five minutes for a code never sent (Sonata, 2026-12-27)."""
+        try:
+            # Composed tree: Darwinbox draws the box in a shadow root, the link beside it.
+            found = self.page.evaluate(deep_script(
+                r"""() => {
+                  const all = q => [...__EAA.deepQueryAll(q)];
+                  const vis = e => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
+                  const up = e => e.parentElement || (e.getRootNode() || {}).host || null;
+                  const under = (e, top) => { for (let c = e; c; c = up(c)) if (c === top) return true; return false; };
+                  all('[data-eaa-verify-email]').forEach(e => e.removeAttribute('data-eaa-verify-email'));
+                  const boxes = all('input').filter(vis);
+                  const links = all('button,a,span,div,[role=button]')
+                    .filter(e => vis(e) && !e.children.length && /^verify(?: e-?mail)?$/i.test((e.innerText || '').trim()));
+                  for (const link of links) {
+                    for (let cur = up(link), d = 0; cur && d < 5; d++, cur = up(cur)) {
+                      const inside = boxes.filter(b => under(b, cur));
+                      if (!inside.length) continue;
+                      if (inside.length === 1 && /^\S+@\S+\.\S+$/.test(inside[0].value || '')) {
+                        link.setAttribute('data-eaa-verify-email', '1'); return true;
+                      }
+                      break;
+                    }
+                  }
+                  return false;
+                }"""
+            ))
+            return self.page.locator('[data-eaa-verify-email="1"]').first if found else None
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "verification.verify_link")
+            return None
+
     def _request_code_step(self) -> bool:
         """Fill the applicant's e-mail and press "Get OTP", once per page."""
         url = str(self.page.url or "")
@@ -2522,6 +2567,10 @@ class AccountFlowManager:
         except Exception as exc:  # noqa: BLE001
             obs.swallowed(exc, "verification.send_code_scan")
             button = None
+        beside_address = None
+        if button is None:
+            # The link sits beside the filled address: no box to look for.
+            button = beside_address = self._verify_link_in_email_box()
         if button is None:
             return False
         box = None
@@ -2533,7 +2582,7 @@ class AccountFlowManager:
                     break
             except Exception as exc:  # noqa: BLE001
                 obs.swallowed(exc, "verification.email_box")
-        if box is None:
+        if box is None and beside_address is None:
             # THE ADDRESS WAS GIVEN ON THE PAGE BEFORE. iSolved's "Almost
             # There!" holds only "Send verification code"; nobody pressed it and
             # the mailbox was read for 4 minutes (2026-12-26). A page with a
@@ -4282,7 +4331,6 @@ class AccountFlowManager:
         # service: that is the person's own identity, not an employer's portal.
         from ..job_filters import federal_site
         if federal_site(str(self.page.url or "")):
-            from .exceptions import ManualCheckpoint
             raise ManualCheckpoint("ABD devlet kimlik sitesi; hesap açılmaz", code="vendor_site", recoverable=False)
         if not self._looks_like_account_gate():
             return False
@@ -4654,6 +4702,10 @@ class AccountFlowManager:
                     if self._login_form_visible() and self._login_with_stored(credentials):
                         return True
 
+            # REFUSED UNTIL THE ADDRESS IS VERIFIED: no account exists yet and no
+            # link was mailed; the form's own Verify asks for a code (Darwinbox).
+            if self._verify_link_in_email_box() is not None and self.resolve_email_verification():
+                return True
             if any(marker in post for marker in self.EMAIL_VERIFY_MARKERS):
                 # The account exists; the only thing missing is the click on
                 # the link it just mailed. Fetch it and open it here.

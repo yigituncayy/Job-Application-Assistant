@@ -199,6 +199,12 @@ _OPTIONAL_LINE = re.compile(
     r"no\b[^.;\n]{0,30}\bclearance|ideally|bonus)\b", re.I)
 
 
+#: "Positions on military installations require US citizenship": some jobs of
+#: the employer, not this one (a credit union's disclosures page, 2026-12-27).
+_SOME_JOBS_RX = re.compile(
+    r"(?i)(?<!all )(?<!these )(?<!our )\b(?:positions|roles|jobs|assignments|branches|locations|installations)\b(?:(?!\b(?:this|the) (?:role|position|job)\b|\b(?:you|applicants|candidates)\b)[^.;\n]){0,110}$")
+
+
 def citizens_only(advert: str) -> str:
     """The advert's own words when it hires only citizens of a country the applicant is not one of."""
     from app import applicant
@@ -216,6 +222,7 @@ def citizens_only(advert: str) -> str:
         if re.search(r"(?i)\bfor (?:u\.?s\.?|canadian|uk) (?:based )?(?:candidates|applicants|residents)\W+(?:\w+\W+){0,3}$", text[:found.start()]) \
                 or re.match(r"(?i)\W+(?:for|in|at) (?:all|some|certain|many) ", text[found.end():]) \
                 or re.search(r"(?i)\b(?:not|never|n't)\s+$", text[:found.start()]) \
+                or _SOME_JOBS_RX.search(text[max(0, found.start() - 160):found.start()]) \
                 or re.match(r"(?i)[^.;\n]{0,70}\bor\b[^.;\n]{0,50}\b(?:visa|work permit|(?:authori[sz]ed|eligible|able|right) to work)\b",
                             text[found.end():]):
             continue

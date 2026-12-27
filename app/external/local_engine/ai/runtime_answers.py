@@ -372,8 +372,6 @@ class FieldAnswerMixin:
                 # screenshots; as an event they are queryable per run, per job
                 # and per model.
                 try:
-                    from .... import obs
-
                     obs.event(
                         "ai.call",
                         role=role,

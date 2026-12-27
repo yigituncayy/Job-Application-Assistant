@@ -710,6 +710,13 @@ class FormFillMixin(FormEngineConstants):
                     len(listed) >= 10 and dial_choice is None
                     and not any(applicant.phone_country().is_row(o, o) for o in listed)
                 ):
+                    # Required, nobody with this number can finish the form
+                    # (Darwinbox, 88 codes): four minutes of retries and AI.
+                    if field.required and len(listed) >= 40:
+                        raise ManualCheckpoint(
+                            f"Form {applicant.dial_code()} ülke kodunu sunmuyor: {field.label[:60]}; bu işveren için hesap açılamaz.",
+                            code="account_value_not_offered", recoverable=False,
+                        )
                     print(f"      [PHONE-DIAL] listede {applicant.dial_code()} yok ({len(listed)} kod); numara kutusu {applicant.dial_code()} taşıyor, liste bırakıldı")
                     ignored_optional.add(field.fingerprint)
                     self._mark_deliberate_blank(field)
