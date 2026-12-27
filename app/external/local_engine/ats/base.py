@@ -380,6 +380,12 @@ class ATSAdapter(ABC):
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "click_application_starter_fast.menu")
             is_toggle = False
+        # A PRIVACY WINDOW OVER THE POSTING TAKES EVERY CLICK. Dayforce shows
+        # "I agree to the Privacy Statement / Save" on the advert itself: 45 s
+        # to two minutes went before the form opened (2026-12-27).
+        form = getattr(self, "form", None)
+        if form is not None and form.accept_ticked_privacy_dialog():
+            self.page.wait_for_timeout(300)
         # A COVERED STARTER HAS A TWIN. Schwarz draws "Apply Now" twice; the
         # first sits under the site header at the page top, which takes every
         # click -- 2 x 8 s before the start went on (2026-12-21). The same
