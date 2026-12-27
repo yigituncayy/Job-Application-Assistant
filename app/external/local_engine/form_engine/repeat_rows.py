@@ -808,6 +808,9 @@ class RepeatRowsMixin(FormEngineConstants):
         # is where it was held. It got "NORTHWIND IT and Software A.Ş." (2026-12-11).
         if kind == "work_experience" and re.match(r"(?:job )?(?:title|position|role)\b.*\b(?:at|with|for)\b", label):
             return "job_title"
+        # "College/University Name, Location" got only the city (2026-12-27).
+        if kind == "education" and re.search(r"\b(?:school|college|university|institution)\b.{0,4}\bname\b", label):
+            return "school"
         for role, words in specific.items():
             if contact_attribute and role in {"company", "school"}:
                 continue
@@ -1243,12 +1246,30 @@ class RepeatRowsMixin(FormEngineConstants):
         return not any(re.search(rx + r"|\blise", normalize_text(json.dumps(r, ensure_ascii=False, default=str)))
                        for r in self._history_records("education"))
 
+    @staticmethod
+    def _other_school_box(field: DetectedField) -> bool:
+        """A box whose OWN name says a school he never went to.
+
+        A county's table has a row per school: High School, College, Business /
+        Trade, Nursing, Graduate. The bachelor's degree went into four of them
+        (2026-12-27).
+        """
+        label = str(field.label or "")
+        return "?" not in label and field.kind in {"text", "textarea"} and bool(re.match(
+            r"(?i)\W*(?:high school|business,? (?:or |/ ?)?trade|trade (?:or|/) ?(?:technical|vocational)|technical school"
+            r"|vocational school|nursing|graduate ?/ ?military|graduate school)\b.{0,60}"
+            r"\b(?:name|location|diploma|degree|major|course|credits?)\b", label))
+
     def _repeat_row_answer(
         self, field: DetectedField, observe_only: bool = False,
     ) -> tuple[str, str] | None:
         """("answer", v), ("blank", "") when the record is silent, ("surplus", "") past the last record, or None."""
-        if self._high_school_box(field):
+        if self._high_school_box(field) or self._other_school_box(field):
             return ("surplus", "")
+        if field.kind in {"select", "combobox", "radio"} and re.search(
+                r"(?i)\bgraduate from (?:an? |the |this |your )?(?:business,? (?:or |/ ?)?trade|trade|technical|vocational|nursing|medical) ?/?\w* ?(?:or technical )?school\b",
+                str(field.label or "")):
+            return ("answer", "No")
         info = self._repeat_row_map().get(str(field.key or "")) or self._numbered_row_info(field)
         editor = False
         info = self._flat_row_info(field, info) or info

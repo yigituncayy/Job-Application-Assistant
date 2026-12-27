@@ -3109,7 +3109,7 @@ class AccountFlowManager:
       const E = window.__EAA;
       for (const el of E.deepQueryAll('[data-eaa-create-ctx]')) el.removeAttribute('data-eaa-create-ctx');
       const S = E.surface();
-      const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+      const clean = v => String(v || '').replace(/[\u2018\u2019\u02bc]/g, "'").replace(/\s+/g, ' ').trim();
       const asks = /(?:don'?t|do not|doesn'?t)\s+have\s+an?\s+(?:account|profile|login)|no\s+account|not\s+(?:yet\s+)?(?:a\s+)?(?:registered|member|user)|new\s+(?:here|user|candidate|applicant|to\s+\w+)|first\s+time\s+(?:here|applying|user)|noch\s+kein|pas\s+(?:encore\s+)?de\s+compte|no\s+tienes\s+(?:una\s+)?cuenta|hesab[iı]n[iı]z\s+yok/i;
       const login = /^(?:sign ?in|log ?in|login|anmelden|einloggen|se connecter|inloggen)\b/i;
       for (const el of E.deepQueryAll('a,button,[role="button"],[role="link"]')) {

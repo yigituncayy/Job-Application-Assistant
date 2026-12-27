@@ -2672,6 +2672,10 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
                         r"south australia|northern territory|australian capital territory"
                         # Oracle's province codes (SE Health: CA-AB, CA-BC ...).
                         r"|(?:ca|us|au)-[a-z]{2,3})\s*", str(r), re.I)]
+                    # Bare state codes: PA, AL, AK ... (a county's own form).
+                    codes = [r for r in real_rows if re.fullmatch(r"[A-Z]{2}", str(r).strip())]
+                    if protected_semantic == "state" and len(codes) >= 45 and {"PA", "TX", "CA", "NY"} <= set(codes):
+                        na_rows = codes
                     if len(na_rows) >= 2 or (protected_semantic != "state" and na_rows and len(real_rows) <= 4):
                         raise LocationBlocked(
                             f"Adres listesi yalnız ABD/Kanada kabul ediyor: {field.label[:60]} = {profile_answer}",

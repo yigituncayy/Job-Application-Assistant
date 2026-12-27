@@ -2689,6 +2689,13 @@
                   || /\badd skills?\b/.test(hint);
               };
 
+              const NS_forStar = node => {
+                try {
+                  return [...node.getRootNode().querySelectorAll(`span[for="${CSS.escape(node.id)}"]`)]
+                    .some(el => /^\s*\*\s*\w/.test(el.textContent || ''));
+                } catch (_e) { return false; }
+              };
+
               const requiredFor = (node, label, container, errorText='') => {
                 // "* Prerequisite: ..." is a FOOTNOTE, not the required mark
                 // (Schwarz talent-pool opt-in, 2026-12-20).
@@ -2704,6 +2711,8 @@
                 if (node?.required || node?.getAttribute?.('aria-required') === 'true' || explicitLabelRequired) {
                   return true;
                 }
+                // ASP.NET names a box from a <span for="id">*State</span> under it.
+                if (node?.id && NS_forStar(node)) return true;
                 // The mark can sit on the group itself (Cornerstone, Three
                 // Ireland: role=radiogroup aria-required=true, bare radios).
                 if (node?.type === 'radio'

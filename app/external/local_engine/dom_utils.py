@@ -204,6 +204,9 @@ def find_clickable(
             # no pattern anchored at the end (2026-12-24).
             variants = [re.sub(r"[\s\u2190-\u21ff\u25a0-\u25ff\u2794-\u27bf\u00bb\u203a]+$", "", str(v)) or str(v)
                         for v in (row.get("variants") or [])]
+            # "Don\u2019t have an account yet?" is typed with a curly apostrophe
+            # as often as a straight one (SAP/Gigya, 2026-12-27).
+            variants = [re.sub(r"[\u2018\u2019\u02bc]", "'", v) for v in variants]
             if not variants:
                 continue
             if any(pattern.search(value) for pattern in exclude_patterns for value in variants):
