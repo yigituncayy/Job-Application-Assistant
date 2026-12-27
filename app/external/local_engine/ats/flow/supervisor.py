@@ -88,6 +88,28 @@ def _posting_redirected_to_list(adapter: Any) -> None:
     raise ManualCheckpoint("ilan kaldırılmış: site iş listesine yönlendirdi", code="posting_removed", recoverable=False)
 
 
+def _error_page_names_the_account(adapter: Any) -> None:
+    """The portal's error page says the e-mail already has an account.
+
+    Avature (/careers/Error): "Can't create user. There is an existing account
+    with the email address you entered." The run pressed "Continue to positions
+    list" and filed the job as removed (2026-12-27). Sign in, reopen the
+    posting, and read the application again from there.
+    """
+    if not re.search(r"(?i)/error/?(?:[?#]|$)", str(adapter.page.url or "")):
+        return
+    from .submit import _sign_in_if_account_exists
+
+    if not _sign_in_if_account_exists(adapter):
+        return
+    posting = str(getattr(adapter.account_flow, "job_url", "") or "")
+    if posting:
+        adapter.page.goto(posting, wait_until="domcontentloaded", timeout=45_000)
+        adapter.page.wait_for_timeout(1_500)
+    from ...exceptions import ManualCheckpoint
+    raise ManualCheckpoint("hesap vardı; giriş yapıldı, ilan yeniden açıldı", code="account_signed_in_restart")
+
+
 def execute(run: Any) -> PhaseResult | SubmissionResult:
     adapter = run.adapter
     handoff = _owner_changed(adapter)
@@ -212,6 +234,7 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     # /jobs/182434/... to /jobs/all; the supervisor called the list an
     # application form and typed the answers into its search filter
     # (2026-11-26). The advert's own id missing from a listing URL ends it.
+    _error_page_names_the_account(adapter)
     _posting_redirected_to_list(adapter)
     # THE SITE SAYS THIS IS A REPEAT. Amazon answers Apply on a job already
     # applied to with .../summary?result=duplicate; the run then pressed

@@ -115,7 +115,11 @@ def find_clickable(
                   // shadow roots, so its nth() enumerates a different set than
                   // a light-DOM scan does, and on any web-component page the
                   // index returned here addressed the wrong control.
-                  const nodes = NS.deepQueryAll(selector);
+                  // An open calendar's arrows turn its month, never the form.
+                  const nodes = NS.deepQueryAll(selector).filter(el => {
+                    const cal = NS.closestDeep(el, '[class*="calendar" i],[class*="datepicker" i],[class*="date-picker" i]');
+                    return !cal || cal.querySelectorAll('input,select,textarea').length > 2;
+                  });
                   // Behind an open modal nothing is clickable: the overlay
                   // intercepts it, and a forced click lands on the backdrop
                   // and closes the dialog (js/deep_dom.js, surface()).

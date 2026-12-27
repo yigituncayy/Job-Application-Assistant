@@ -437,6 +437,9 @@ class FieldAgentMixin(FormEngineConstants):
             if raw and key and key not in seen and not self._is_stepper_pseudo_option(raw)                     and not self._PLACEHOLDER_RX.match(raw):
                 seen.add(key)
                 merged.append(raw)
+        # ONE ROW SAYING "Not found" IS AN EMPTY LIST, not a choice (2026-12-27).
+        if len(merged) == 1 and len(merged[0]) <= 60 and self._DROPDOWN_EMPTY_ROW_RX.search(merged[0]):
+            merged = []
         if merged and tag != "select":
             merged = self._reveal_applicant_country_rows(field, target, merged)
             merged = self._reveal_salutation_row(field, target, merged)

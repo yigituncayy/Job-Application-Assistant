@@ -574,7 +574,7 @@ class FormEngineConstants:
     _DROPDOWN_PLACEHOLDER_RX = re.compile(
         r"^(loading|searching|please wait|working|no results?|no options?|"
         r"no items?|no data|keine (?:eintrage|einträge|ergebnisse)|"
-        r"no matches?|nothing found|type to search|start typing|"
+        r"no matches?|nothing found|not found|type to search|start typing|"
         r"aranyor|aran[ıi]yor|y[uü]kleniyor|sonuc yok|sonuclar yok|"
         r"laden|suche|chargement|cargando|caricamento|"
         # select2's own prompt: "Please enter 3 or more characters".

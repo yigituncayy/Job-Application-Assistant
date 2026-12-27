@@ -1627,7 +1627,7 @@ def _classify_intent(
     # applicant would like, not an essay. Unclassified, each box got a
     # nine-sentence relocation paragraph.
     if _contains_any(own, (
-        "preferred location", "preferred office", "preferred work location",
+        "preferred location", "expected location", "preferred office", "preferred work location",
         "location request", "location preference", "desired location",
         "desired work location", "wunschstandort", "standortwunsch",
         "bevorzugter standort", "gewunschter standort", "gewünschter standort",

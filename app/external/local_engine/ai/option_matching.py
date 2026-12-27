@@ -739,7 +739,7 @@ def _is_job_location_preference(question: str) -> bool:
     if _contains_any(q, ("visa", "sponsor", "sponsorship", "work permit", "permit", "authoriz", "authoris", "right to work")):
         return False
     return _contains_any(q, (
-        "locations", "preferred location", "location preference", "preferred office",
+        "locations", "preferred location", "expected location", "location preference", "preferred office",
         "which location", "which office", "work location", "job location",
         "office location", "select your location", "desired location",
         "tercih ettiginiz lokasyon", "calismak istediginiz lokasyon",

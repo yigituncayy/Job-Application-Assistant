@@ -1008,7 +1008,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     # an LLM could trigger it.
     if options and _is_job_location_preference(own):
         return "JOB_LOCATION_PREFERENCE"
-    if has("preferred location", "preferred office", "preferred work location"):
+    if has("preferred location", "expected location", "preferred office", "preferred work location"):
         return "PREFERRED_LOCATION"
     if has("current location", "where are you based") and re.search(r"\b(?:country|land|pays|paese|pais|país|kraj|ülke|ulke)\b", own):
         return "RESIDENCE_COUNTRY"

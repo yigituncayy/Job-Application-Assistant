@@ -1462,6 +1462,12 @@ class FieldExtractionMixin(FormEngineConstants):
             if masked and kind == "text":
                 label, kind = label[:masked.start()].strip() or label, "date"
                 row = {**row, "kind": kind}
+            # A date box that writes "Start Date" / "End Date" in itself: Alibaba
+            # Cloud captions the pair "Period" once, the second box took the
+            # "Title" above it and got the job title (2026-12-27).
+            own_date = re.fullmatch(r"(?i)\W*(start|end) date\W*", str(row.get("placeholder", "") or ""))
+            if own_date and kind == "date" and not re.search(r"(?i)\b(?:date|start|end|from|to|birth)\b", label):
+                label = f"{own_date.group(1).capitalize()} Date"
             # "Company" / "Title" ARE THE PRESENT JOB'S when the id says so
             # (SuccessFactors "currentCompany" / "currentTitle"): Alstom got
             # "Alstom" and "Mr" (2026-12-12).

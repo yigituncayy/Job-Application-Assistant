@@ -1652,6 +1652,50 @@ class PhoneNumberMixin(FormEngineConstants):
                 obs.swallowed(_obs_exc, "_try_global_phone_country_selector")
         return False
 
+    _CODED_DIAL_JS = r"""(dial) => {
+      const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      document.querySelectorAll('[data-eaa-coded-dial]').forEach(e => e.removeAttribute('data-eaa-coded-dial'));
+      for (const box of document.querySelectorAll('input[type=tel],input[id*="phone" i],input[id*="mobile" i],input[name*="phone" i],input[name*="mobile" i]')) {
+        if (!shown(box) || box.closest('.iti,.intl-tel-input')) continue;
+        for (let up = box.parentElement, d = 0; up && d < 5; d++, up = up.parentElement) {
+          if (up.querySelectorAll('input:not([type=hidden]),select,textarea').length > 1) break;
+          const code = [...up.querySelectorAll('*')].filter(e => shown(e)
+            && /(?:^|[\s_-])(?:intl-?tel|phone|area|dial|tel|country)-?code(?:$|[\s_-])/i.test(' ' + (e.getAttribute('class') || '') + ' ')
+            && !e.querySelector('input,select,button')).pop();
+          if (!code) continue;
+          if ((code.innerText || '').replace(/\D/g, '') === dial) return 'already';
+          code.setAttribute('data-eaa-coded-dial', '1');
+          return 'open';
+        }
+      }
+      return '';
+    }"""
+
+    def _pick_coded_dial_row(self) -> str:
+        """A hand-drawn code box whose rows carry the code as data.
+
+        Alibaba Cloud draws an empty ``.intl-tel-code`` beside the number: no
+        control, no role, no name. Its panel opens at the end of the body with
+        ``li[data-code="90"]`` rows, and Submit answered "Please select the
+        area code" (2026-12-27). "picked" / "already" / "" (not this widget).
+        """
+        dial = applicant.dial()
+        try:
+            state = str(self.page.evaluate(self._CODED_DIAL_JS, dial) or "")
+            if state != "open":
+                return state
+            self.page.locator('[data-eaa-coded-dial="1"]').first.click(timeout=2_000)
+            row = self.page.locator(f'li[data-code="{dial}"]:visible, li[data-dial-code="{dial}"]:visible').first
+            row.wait_for(state="visible", timeout=1_500)
+            row.click(timeout=2_000)
+            self.page.wait_for_timeout(250)
+            if self.page.evaluate(self._CODED_DIAL_JS, dial) == "already":
+                print(f"      [PHONE-DIAL] çizilmiş kod kutusundan +{dial} seçildi")
+                return "picked"
+        except Exception as exc:  # noqa: BLE001 - not this widget
+            obs.swallowed(exc, "phone.coded_dial_row")
+        return ""
+
     def _ensure_phone_country_selector(self) -> bool:
         """Set a split phone-country widget to Türkiye/+90 without list crawling.
 
@@ -1670,6 +1714,10 @@ class PhoneNumberMixin(FormEngineConstants):
             self._phone_country_ready = False
 
         self._check_cancelled()
+        coded = self._pick_coded_dial_row()
+        if coded:
+            self._phone_country_ready = True
+            return coded == "picked"
         scopes = [self.page, *[
             frame for frame in app_frames(self.page)
             if frame is not self.page.main_frame

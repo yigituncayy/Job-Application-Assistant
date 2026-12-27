@@ -148,11 +148,28 @@ _SCAN_JS = (
         return false;
       };
       const rows = [];
-      for (const el of E.deepQueryAll(ACTIONS + ',input[type="image"]')) {
+      // A SUBMIT DRAWN AS A PLAIN BOX. Alibaba Cloud's is <div><img alt=submit>
+      // <span>Submit</span></div>: no button, no role. Only a box that shows the
+      // hand cursor and says exactly a sending/next word counts (2026-12-27).
+      const drawn = [];
+      const actions = E.deepQueryAll(ACTIONS + ',input[type="image"]');
+      if (!actions.some((el) => E.live(el, 12, 12, S) && /^\s*(?:submit|send|apply|next|continue)(?: (?:application|now))?\s*$/i.test(E.actionText(el) || ''))) {
+        for (const leaf of E.deepQueryAll('div,span')) {
+          if (leaf.children.length > 3 || !/^\s*(?:submit|submit application|send application|next|continue)\s*$/i.test(leaf.textContent || '')) continue;
+          if (!E.live(leaf, 12, 12, S) || E.closestDeep(leaf, 'a,button,[role="button"],label')) continue;
+          let box = leaf;
+          for (let up = leaf.parentElement; up && getComputedStyle(up).cursor === 'pointer' && (up.textContent || '').trim() === (leaf.textContent || '').trim(); up = up.parentElement) box = up;
+          if (getComputedStyle(leaf).cursor === 'pointer' && !drawn.includes(box)) drawn.push(box);
+        }
+      }
+      for (const el of [...actions, ...drawn]) {
         if (rows.length >= 60) break;
         if (!E.live(el, 12, 12, S) || !E.enabled(el)) continue;
         if (el.hasAttribute('data-eaa-field') || E.closestDeep(el, '[data-eaa-other-card]')) continue;
-        const text = E.actionText(el);
+        // An open calendar's arrows ("next-btn") turn its month, never the form.
+        const calendar = E.closestDeep(el, '[class*="calendar" i],[class*="datepicker" i],[class*="date-picker" i]');
+        if (calendar && !E.containsDeep(calendar, owner)) continue;
+        const text = E.actionText(el) || (drawn.includes(el) ? (el.textContent || '').trim() : '');
         const type = String(el.getAttribute('type') || '').toLowerCase();
         const tag = el.tagName.toLowerCase();
         const inForm = Boolean(E.closestDeep(el, 'form'));
