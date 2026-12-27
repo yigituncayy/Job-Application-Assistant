@@ -69,6 +69,8 @@ _OFF_PROFILE = "off-profile role (no IT/system/network word)"
 #: it says about support ("System Engineer - deployment and support").
 _SUPPORT_ROLE = re.compile(
     r"support(?!ing|ed|ive)\w*|help[ -]?desk\w*|service[ -]?desk\w*|desk[ -]?side|desktop (?:engineer|technician|analyst)|"
+    # "Dedicated Onsite IT Technician": users' machines on the spot (2026-12-27).
+    r"\b(?:it|ict|pc|computer|information technology)(?: field| onsite| on-site)? technician|"
     r"end[- ]?user (?:services?|technology|computing)|(?:1st|2nd|first|second)[ -](?:line|level)|"
     r"\bdestek\w*|\bsoporte\b|\bassistenza\b|\bl[äa]hituki\w*|yard[ıi]m masas[ıi]", re.I)
 _CORE_ROLE = re.compile(
