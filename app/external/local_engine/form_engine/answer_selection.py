@@ -1372,6 +1372,12 @@ def _bare_yes_as_sentence(label: str, answer: str) -> str:
     if re.search(r"(?i)\b(?:confirm|describe|explain|share|state|tell us)\b.{0,30}\b(?:situation|status|circumstances)\b", own) and (visa or move):
         return (f"I am {applicant.citizen_phrase()} and I am ready to relocate for this role. "
                 "I would need visa sponsorship / a work permit from the employer.")
+    # "Please provide more information about the type of sponsorship you
+    # require below" stopped a finished Workday form (2026-12-27).
+    if re.search(r"(?i)\b(?:type|kind|form|nature) of (?:visa |work |employment |immigration )?sponsorship\b"
+                 r"|\b(?:information|details?|describe|explain|specify)\b.{0,40}\bsponsorship\b", own):
+        return (f"I am {applicant.citizen_phrase()} and I do not currently hold a work visa or permit for this country, "
+                "so I would need a new employer-sponsored work visa, both now and in the future.")
     if re.search(r"(?i)\bsponsorship (?:requirements?|needs?|status|details?)\b", own):
         return (f"I am {applicant.citizen_phrase()}, so I require visa sponsorship / a work permit "
                 "from the employer, both now and in the future.")
