@@ -1534,7 +1534,8 @@ class FieldExtractionMixin(FormEngineConstants):
                     kind=str(row.get("kind", "text")),  # type: ignore[arg-type]
                     label="",
                     options=[str(item) for item in row.get("options", []) if str(item).strip()],
-                    required=required,
+                    # The site itself asked for it ("Please provide an answer to question 2").
+                    required=required or str(row.get("error", "")).casefold().startswith("please provide an answer"),
                     value=str(row.get("value", "")),
                     valid=bool(row.get("valid", True)),
                     error=str(row.get("error", "")),
@@ -1581,7 +1582,8 @@ class FieldExtractionMixin(FormEngineConstants):
                     kind=str(row.get("kind", "text")),  # type: ignore[arg-type]
                     label=label,
                     options=[str(item) for item in row.get("options", []) if str(item).strip()],
-                    required=required,
+                    # The site itself asked for it ("Please provide an answer to question 2").
+                    required=required or str(row.get("error", "")).casefold().startswith("please provide an answer"),
                     value=str(row.get("value", "")),
                     valid=bool(row.get("valid", True)),
                     error=str(row.get("error", "")),

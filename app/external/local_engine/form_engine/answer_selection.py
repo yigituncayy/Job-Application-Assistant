@@ -3776,6 +3776,18 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
             chosen_meta = {"source": "TRUTH_RECORD", "intent": "SECURITY_CLEARANCE_HELD"}
             print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: clearance yok (kayıt)")
 
+    # "Please select your clearance level" after "clearance? No": nothing on
+    # record. The list's own None row, or "Other" when the site insists.
+    if chosen is None and field.kind in {"checkbox_group", "radio", "select", "combobox"} and re.search(
+            r"(?i)\bclearance level\b|\blevel of (?:security )?clearance\b", str(field.label or "")):
+        rows = [str(o) for o in (field.options or [])]
+        row = next((o for o in rows if re.match(r"(?i)\W*(?:none|no clearance|not applicable|n/?a|i do not|never)\b", o)), "")
+        row = row or (next((o for o in rows if re.fullmatch(r"(?i)\W*other\W*", o)), "") if field.required or field.error else "")
+        if row:
+            chosen = (field, row)
+            chosen_meta = {"source": "TRUTH_RECORD", "intent": "SECURITY_CLEARANCE_HELD"}
+            print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: clearance yok -> {row[:40]}")
+
     # Form Agent v2 gets the whole ordered form but returns ONE action
     # for the current field only. Re-observation after the action reveals
     # any conditional follow-up before the next decision.

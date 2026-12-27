@@ -2178,8 +2178,30 @@
                 return clean([...headings, ...lead, text].join(' | '));
               };
 
+              // "Please provide an answer to question 2" in plain red text, no
+              // error class, no role, under a tick-box group: Apply was pressed
+              // five times on a "clean" form (Scalis, 2026-12-27). Only for a
+              // question with no answer yet, and only in a box it does not share.
+              const plainMissing = (node, container) => {
+                const own = 'input:not([type="hidden"]), textarea, select, [role="combobox"]';
+                const held = [...container.querySelectorAll(own)];
+                if (node ? held.length > 1 : (!held.length || held.some(c => !/^(checkbox|radio)$/.test(c.type)))) return '';
+                if (node ? clean(node.value) : held.some(c => c.checked)) return '';
+                if (!node && [...container.querySelectorAll('[aria-checked="true"],[data-state="checked"]')].length) return '';
+                let box = container;
+                for (let i = 0; box && i < 4; i++, box = box.parentElement) {
+                  if (box.querySelectorAll(own).length !== held.length) return '';
+                  const said = [...box.querySelectorAll('p,span,div,small')].find(e => !e.children.length && visible(e)
+                    && /^please (?:provide|give|enter) an? answer\b/i.test(clean(e.textContent)));
+                  if (said) return clean(said.textContent);
+                }
+                return '';
+              };
+
               const errorFor = (node, container) => {
                 if (!container) return '';
+                const missing = plainMissing(node, container);
+                if (missing) return missing;
 
                 // Prefer errors explicitly associated with THIS control.
                 // Some ATS layouts wrap several controls in one large .field
