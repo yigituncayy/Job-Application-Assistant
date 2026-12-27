@@ -422,7 +422,7 @@ def _education_history_intent(label: str, context: str = "") -> str:
 
 
 _PAID_RECORD_RX = re.compile(
-    r"\b(?:current|last|latest|previous|present|actual|existing|variable)\b"
+    r"\b(?:current|last|latest|(?:most )?recent|previous|present|actual|existing|variable)\b"
     r"[\w\s/()-]{0,25}\b(?:salary|remuneration|compensation|package|pay|wage|bonus|benefits?|allowances?|perks?)"
     # Sysco: "any current additional benefits you have on top of your base
     # salary" took the 44000 expectation (2026-11-21).

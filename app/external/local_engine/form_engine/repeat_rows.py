@@ -1224,6 +1224,10 @@ class RepeatRowsMixin(FormEngineConstants):
         Qualifications": the university, its years and an invented grade were
         written there (2026-12-26). Only the record can name a high school.
         """
+        # "Do you have a High School Diploma or equivalent?" is a question about
+        # him, not the school's own box: left blank, it looped (2026-12-27).
+        if "?" in str(field.label or ""):
+            return False
         if field.kind in {"checkbox", "radio", "file"} or not _has_word(
                 normalize_text(field.label), _words("school", "degree", "grade", "from", "to", "start", "end", "date", "year", "field", "major", "title")):
             return False

@@ -53,6 +53,23 @@ def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
 ):
+    # A LAST SALARY IS NOT ZERO. "What is your most recent salary?" is a record
+    # the profile may lack: neither the expectation nor 0 is true (2026-12-27).
+    if intent == "CURRENT_SALARY" and re.search(
+        r"\b(?:last|latest|recent|previous|prior)\b", normalize_text(question)
+    ):
+        paid = _fact(facts, applicant, "last_salary_annual")
+        if paid and not options:
+            return {"status": "planned", "intent": intent, "action": "fill_text", "value": str(paid),
+                    "confidence": 0.99, "grounding_keys": ["last_salary_annual"],
+                    "short_reason": "recorded last salary"}
+        if required:
+            return {"status": "manual_required", "intent": intent, "action": "manual_required", "value": "",
+                    "confidence": 1.0, "grounding_keys": [],
+                    "short_reason": "the last salary is not on record"}
+        return {"status": "planned", "intent": intent, "action": "skip_optional", "value": "",
+                "confidence": 0.99, "grounding_keys": [], "short_reason": "the last salary is not on record"}
+
     # NO CURRENT JOB, NO CURRENT SALARY. Sony's "What is your current
     # salary?" got 2900 from an old remembered answer; the profile holds no
     # is_current work record, so the true figure is 0.
