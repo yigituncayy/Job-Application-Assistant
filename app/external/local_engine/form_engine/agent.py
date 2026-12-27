@@ -783,7 +783,9 @@ class FieldAgentMixin(FormEngineConstants):
                 "short_reason": "one part of today's date",
             }
         if not re.search(r"(?i)\bavailable to (?:start|begin|commence)\b|\b(?:can|could|would) you (?:be able to )?(?:start|begin)\b"
-                         r"|\b(?:available|desired|earliest|preferred|possible) start date\b|\bdate available\b", question):
+                         r"|\b(?:available|desired|earliest|preferred|possible) start date\b|\bdate available\b"
+                         # Oracle: "Earliest Available Date Day" took the first row, 1 (2026-12-27).
+                         r"|\b(?:earliest |first |next )?available date\b|\bavailability date\b|\bearliest (?:possible )?(?:start|joining) date\b", question):
             return None
         profile = dict(self.profile_data or {})
         day = _availability_date(dict(profile.get("facts") or {}), dict(profile.get("personal") or {})) or date.today().isoformat()
