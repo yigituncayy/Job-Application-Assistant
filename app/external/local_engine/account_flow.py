@@ -707,7 +707,9 @@ class AccountFlowManager:
         'input[id$="login-name1" i]:not([type="password"])',
         'input[name$="login-name1" i]:not([type="password"])',
         'input[name*="email" i]',
-        'input[id*="email" i]',
+        # "signup-with-email-first-name" is not the e-mail box: Lonza's names
+        # were overwritten with the address after every fill (2026-12-27).
+        'input[id*="email" i]:not([type="password"]):not([id*="with-email-" i]:not([id$="email" i]))',
         'input[data-automation-id*="email" i]',
         'input[aria-label*="email" i]',
         'input[aria-label*="e-mail" i]',
@@ -846,6 +848,34 @@ class AccountFlowManager:
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "_fill_all")
         return total
+
+    def _foreign_painted_country(self) -> list[str]:
+        """A drawn "Country of residence" list preset to another country.
+
+        Lonza's sign-up opens with Germany chosen: nothing is empty, so nobody
+        was asked and the account would have claimed it (2026-12-27).
+        """
+        try:
+            return [str(x) for x in (self.page.evaluate(
+                deep_script("() => {" + home_country_js() + r"""
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').replace(/\s*\*\s*$/,'').trim();
+                  const out=[];
+                  for(const chosen of __EAA.deepQueryAll('.v-autocomplete__selection-text,.v-select__selection-text,[class*="singleValue" i],[class*="single-value" i]')){
+                    const box=chosen.closest('.v-input,[class*="select__control" i],[class*="-control" i]');
+                    const input=box?.querySelector('input');
+                    if(!box||!input||!box.getBoundingClientRect().width) continue;
+                    const by=clean(input.getAttribute('aria-labelledby')).split(' ').filter(Boolean)
+                      .map(id=>clean(document.getElementById(id)?.textContent)).filter(Boolean).join(' ');
+                    const label=by||clean(input.labels?.[0]?.textContent)||clean(input.getAttribute('aria-label'));
+                    if(!/^(?:country|land|pays|pa[ií]s|paese|residence|wohnsitz)\b/i.test(label)||/code|dial|phone/i.test(label)) continue;
+                    if(clean(chosen.textContent) && !isHomeCountry(clean(chosen.textContent),'')) out.push(label);
+                  }
+                  return out;
+                }
+                """)) or [])]
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_foreign_painted_country")
+            return []
 
     def _select_registration_countries(self) -> int:
         """Set registration country/dial/residence selects to Türkiye in one DOM pass."""
@@ -1666,6 +1696,8 @@ class AccountFlowManager:
         # particular SuccessFactors profile-visibility controls are not present
         # in the ordinary input/select inventory.
         issues.extend(self._registration_required_radio_issues())
+
+        issues.extend(self._foreign_painted_country())
 
         # Confirmation values must match, independent of native validity timing.
         try:
