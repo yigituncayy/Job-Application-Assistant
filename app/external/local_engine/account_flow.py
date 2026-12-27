@@ -1441,6 +1441,14 @@ class AccountFlowManager:
                     if(want===null&&/^createAccountCheckbox$/i.test(box.getAttribute?.('data-automation-id')||'')) want=true;
                     if(want===null||stateOf(box)===want) continue;
                     const before=stateOf(box);
+                    // Taleo Business hides the input and listens on the box it draws
+                    // around it; the hidden one ticked "passed" and Next refused.
+                    const drawn=box.matches?.('input')&&!visible(box)&&!visible(box.closest?.('label'))&&/checkbox|ckbx/i.test(box.parentElement?.className||'')&&visible(box.parentElement)?box.parentElement:null;
+                    if(drawn){
+                      try{drawn.click();}catch(_){}
+                      await new Promise(r=>setTimeout(r,60));
+                      if(stateOf(box)===want){changed++;continue;}
+                    }
                     try{box.click();}catch(_){}
                     await new Promise(r=>setTimeout(r,40));
                     if(stateOf(box)===want){changed++;continue;}

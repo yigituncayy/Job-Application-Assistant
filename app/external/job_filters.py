@@ -167,7 +167,7 @@ _NATION = (r"(?P<n{0}>u\.?s\.?|united states|american|canadian|australian|britis
 #: outright demands, 20 of them applied to for nothing (2026-12-26).
 _CITIZENS_ONLY = re.compile(
     r"\b(?:must|required to|needs? to|have to) (?:be|hold|possess|have)\b[^.;\n]{0,40}?\b" + _NATION.format(1) + r" (?:national )?citizen(?:s|ship)?\b"
-    r"|\b" + _NATION.format(2) + r" citizenship\b[^.;\n]{0,140}?\b(?:is|are) (?:absolutely |strictly )?(?:required|necessary|mandatory|essential|a must)\b"
+    r"|\b" + _NATION.format(2) + r" citizenship\b[^.;\n]{0,140}?\b(?:is|are) (?:absolutely |strictly )?(?:required|necessary|mandatory|essential|a must|a (?:strict )?requirement)\b"
     r"|\b" + _NATION.format(3) + r" citizen(?:s|ship)? (?:only|required)\b"
     r"|\brequires? " + _NATION.format(4) + r" citizenship\b"
     # "Only U.S. citizens are eligible for this role" (CAE, 2026-12-26).
