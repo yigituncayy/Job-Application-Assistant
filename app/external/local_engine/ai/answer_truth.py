@@ -323,6 +323,10 @@ def _claimed_experience(q: str, prefs: dict) -> tuple[str, str] | None:
     plain = re.sub(r"\bnot (?:just|only|merely|simply)\b", " ", q)
     if _NEGATED.search(plain) or _RECORD_ONLY.search(q):
         return None
+    # "Do you ship mobile device configuration changes as code (pull request, CI ...)?" went Yes
+    # from Terraform work on servers (Anthropic, 2026-12-28).
+    if re.search(r"\b(?:mobile|endpoint|mdm)\b", q) and re.search(r"\bas code\b", q) and re.match(r"\W*(?:do|did|have|are) you\b", q):
+        return "no", "device settings as code are not on record"
     if _EXPERIENCE_ASK.search(q) or _DID_WORK.search(q):
         # A PRODUCT THE OWNER SAID HE NEVER USED (preferences.products_never_used):
         # "worked with Docker, Helm and Argo CD in production?" went Yes (2026-12-28).

@@ -17,6 +17,7 @@
       "review_before_submit": true,
       "skip_companies": [],
       "skip_support_roles": false,
+      "accept_arbitration": false,
       "skip_title_words": ["intern"],
       "cover_letter_files": {
         "cloud_devops": "Cover_Letter.docx",

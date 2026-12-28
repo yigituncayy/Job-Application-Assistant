@@ -75,6 +75,13 @@ def load_all(root: Path | None = None) -> dict[str, Any]:
     return merge(load(root / "config.json"), load(external) if external.exists() else {})
 
 
+def accepts_arbitration() -> bool:
+    """``local_fallback.accept_arbitration``: the applicant's standing yes to a
+    required arbitration agreement; without it the question waits for them."""
+    section = (personal().get("external_config.json") or {}).get("local_fallback") or {}
+    return section.get("accept_arbitration") is True
+
+
 def remember(file_name: str, changes: dict[str, Any], root: Path | None = None) -> Path:
     """Write ``changes`` into the personal overrides of ``file_name``."""
     path = settings_path(root)

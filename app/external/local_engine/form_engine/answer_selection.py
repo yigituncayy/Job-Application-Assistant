@@ -25,6 +25,7 @@ from ..ai.legal_claim import (
 )
 from ..ai.semantic_guard import legal_truth_from_profile, plan_from_profile_object
 from ..ai.intent_classification import _is_read_acknowledgement
+from ....settings import accepts_arbitration
 from ..action_words import ARBITRATION, BOT_QUESTION, SIGNING_LABEL
 from ..exceptions import LocationBlocked, ManualCheckpoint
 from ..manual_security import is_one_time_code_field
@@ -412,6 +413,15 @@ _REMOTE_ONLY_RX = re.compile(
     r"(?i)(?=.*\b(?:only|exclusively|strictly|nur|uniquement|solo|solamente)\b)(?=.*\b(?:remote(?:ly)?|from home|telework\w*|home.?office)\b)"
 )
 _MODE_RX = re.compile(r"(?i)hybrid|on.?site|office|in.?person|relocat|flexib|presencial|vor ort")
+
+
+def _no_experience_row(field: DetectedField) -> str:
+    """The one row of an experience list that says he has not done it, else ''."""
+    if not re.search(r"(?i)\bexperience\b", str(field.label or "")) or str(field.kind or "") not in {"select", "combobox", "radio"}:
+        return ""
+    rows = [str(o) for o in (field.options or []) if re.match(
+        r"(?i)\W*(?:i (?:have not|haven.?t|have never|have no|do not have|don.?t have)\b|no (?:prior |previous |relevant )?experience\b|none\W*$)", str(o))]
+    return rows[0] if len(rows) == 1 else ""
 
 
 def _without_remote_only(field: DetectedField, answer: str) -> str:
@@ -2100,12 +2110,14 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
     label_text = str(field.label or "")
     if ARBITRATION.search(label_text) or (
             SIGNING_LABEL.match(label_text) and ARBITRATION.search(str(field.context_text or "")[:3000])):
-        if field.required or not str(field.kind or "").startswith("checkbox"):
+        needed = field.required or not str(field.kind or "").startswith("checkbox")
+        if needed and not accepts_arbitration():
             raise ManualCheckpoint(
                 f"question left to the user: arbitration agreement ({label_text[:60]})",
                 code="arbitration_agreement", recoverable=False)
-        _skip(ignored_optional, field, "tahkim sozlesmesi kisiye ait")
-        return None
+        if not needed:
+            _skip(ignored_optional, field, "istege bagli tahkim sozlesmesi")
+            return None
 
     # A CAPTCHA BOX IS NEVER ANSWERED. Manpower (HU) labelled it "CAPTCHA";
     # the policy typed "No" into it twice before the security hold noticed.
@@ -3943,6 +3955,15 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
                 _skip(ignored_optional, field, "model skip_optional dedi")
                 engine._mark_deliberate_blank(field)
                 return None
+            elif isinstance(plan, dict) and str(plan.get("action") or "").casefold() == "manual_required" \
+                    and field.required and _no_experience_row(field):
+                # NOTHING ON RECORD, AND THE LIST HAS A ROW FOR THAT. Anthropic: "How many years
+                # ... owning a corporate mobile device program" stopped the job beside
+                # "I have not owned a program end-to-end" (2026-12-28).
+                answer = _no_experience_row(field)
+                chosen = (field, answer)
+                chosen_meta = {"source": "POLICY", "intent": "NO_EXPERIENCE_ON_RECORD"}
+                print(f"      [NO-RECORD] {str(field.label)[:80]}: {answer[:80]}")
             elif isinstance(plan, dict) and str(plan.get("action") or "").casefold() == "manual_required":
                 if field.required:
                     # "NO VERIFIABLE FACT" IS NOT THE SAME AS "NO ANSWER".

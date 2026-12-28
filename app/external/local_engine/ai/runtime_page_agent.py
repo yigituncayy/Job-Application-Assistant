@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .... import obs
+from ....settings import accepts_arbitration
 from ..action_words import ARBITRATION, BOT_QUESTION, next_pattern as _next_pattern
 from .cascade import DIFFICULT_ROLES, PROFESSIONAL_TEXT_CASCADE_ROLES
 from .executor import ActionExecutor, ExecutionRefused, ExecutorPolicy, parse_action
@@ -464,7 +465,8 @@ class PageAgentMixin:
                 previous = None
                 continue
             # A BOT CHECK IN WORDS IS THE PERSON'S ("Are you an LLM?").
-            if BOT_QUESTION.match(target.split(" (in:")[0].strip()) or ARBITRATION.search(target):
+            if BOT_QUESTION.match(target.split(" (in:")[0].strip()) or (
+                    ARBITRATION.search(target) and not accepts_arbitration()):
                 history.append({"step": str(step), "did": f"{name} {target}"[:160],
                                 "result": "refused: only the person answers this; answer manual_required"})
                 previous = None

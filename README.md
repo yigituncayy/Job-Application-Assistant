@@ -190,6 +190,7 @@ Useful keys of [`external_config.json`](external_config.json):
 | `local_fallback.required_title_words` | Words of which a title must contain one. Without a list, IT profiles use an IT list and others none |
 | `local_fallback.skip_title_words` | Titles to skip |
 | `local_fallback.skip_support_roles` | Skip help desk and support roles |
+| `local_fallback.accept_arbitration` | Accept a required arbitration agreement; when off, those jobs wait for you |
 | `external.linkedin_budget` | Waiting time between LinkedIn page loads |
 | `local_fallback.review_before_submit` | Wait for approval before each submission |
 | `external.unattended` | Time limits for each job, field and AI call |
