@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from app import applicant
 
+import os
 import re
 from typing import Any
 
@@ -18,7 +19,7 @@ DEFAULT_SKIP_TITLE_WORDS: tuple[str, ...] = ("senior", "intern")
 #: Spellings of the same level, matched as whole words: "intern" must not
 #: catch "International" or "Internal IT".
 _WORD_FORMS: dict[str, str] = {
-    "senior": r"senior|sr\.?",
+    "senior": r"senior|snr\.?|sr\.?",
     "intern": r"intern|interns|internship|internships|praktikum|praktikant(?:in)?|"
               r"stagiaire|stagiair|tirocinio|tirocinante|stajyer|staj|becario|becaria|"
               # Jobs only a current student may take. "Student Information
@@ -128,7 +129,9 @@ _PEOPLE_NETWORK = re.compile(
 _OTHER_FIELD_TITLE = re.compile(
     r"\b(?:flight|avionics?|aircraft|aerospace|propulsion|hydraulic\w*|high[- ]lift|hypersustentateurs?|carburant|payload|"
     r"spacecraft|satellites?|signal?ling|etcs|ertms|rolling stock|mbse|dsp|fpga|rf|power systems?|scada|plc|hvac|robotics?|"
-    r"building systems?|facilit(?:y|ies) systems?|learning (?:management )?systems?|lms|learning technolog(?:y|ies)|mechanical|mechatronic\w*|electrical|electrician|elektroniker|industrial automation|uas|uav|radar|automotive|ups)\b", re.I)
+    r"building systems?|facilit(?:y|ies) systems?|learning (?:management )?systems?|lms|learning technolog(?:y|ies)|mechanical|mechatronic\w*|electrical|electrician|elektroniker|industrial automation|uas|uav|radar|automotive|ups|"
+    # Luma "Research Scientist / Engineer", Tensordyne "Systems Performance Modeling" (2026-12-28).
+    r"(?:research|data|applied|machine learning|ml|ai) scientists?|performance modell?ing|modell?ing (?:and|&) simulation)\b", re.I)
 
 
 #: "SYSTEMS ENGINEER" IS ALSO AN AIRCRAFT'S, A TRAIN'S AND A WAFER MACHINE'S.
@@ -195,6 +198,9 @@ _CLEARANCE = re.compile(
     # SAIC's own header line and a requirement that is nothing but its name.
     r"|\b(?:eligible|able|ability) to (?:obtain|get|receive|hold|maintain)\b[^.;\n]{0,40}\b(?:u\.?s\.?|united states|dod|secret)\b[^.;\n]{0,20}\bclearance\b"
     r"|\bclearance required:?\s+(?:top[- ]secret|ts/sci|secret)\b"
+    # "... clearance as required for this role? Note: US Security Clearances are only granted
+    # to US citizens" (Ultra Maritime's form, 2026-12-28).
+    r"|\bclearance\b[^.;\n]{0,20}\brequired for this (?:role|position|job)\b[^.;\n]{0,70}\bonly granted to\b[^.;\n]{0,20}\bcitizens\b"
     # "Active TS clearance with SCI eligibility", "Active TS/SCI required" (2026-12-27).
     r"|\b(?:active|current|existing)\b[^.;\n]{0,25}(?-i:\b(?:TS/SCI\b|TS\b(?=[^.;\n]{0,30}\b(?:[Cc]learance|SCI|[Pp]oly\w*)\b)))"
     r"|(?<![^\n])[^\w\n]*(?:dod |u\.?s\.? )?(?:top[- ]secret|ts/sci|secret) (?:security )?clearance[^\w\n]*(?![^\n])", re.I)
@@ -258,7 +264,7 @@ _NO_SPONSOR = re.compile(
 _OTHER_SPONSOR = re.compile(
     # "work remotely from your country of residence (we do not provide visa sponsorship)" suits the applicant.
     r"(?i)from your (?:own |home )?country|country of residence|from anywhere|export|clearance|\b(?:executive|project|programme?|event|clinical|study|security|agency|government) sponsor|"
-    r"regardless|\bnot (?:only|just)\b|sponsorship (?:is )?(?:not )?(?:required|needed|necessary)")
+    r"regardless|\bmay not (?:be|always)\b|\bnot (?:only|just)\b|sponsorship (?:is )?(?:not )?(?:required|needed|necessary)")
 
 
 def refuses_sponsorship(advert: str) -> str:
@@ -268,6 +274,9 @@ def refuses_sponsorship(advert: str) -> str:
     text = str(advert or "")
     own = {c.key for c in applicant.citizenships()}
     if not own or any(re.search(rf"(?i)\b{re.escape(key)}\b", text) for key in own):
+        return ""
+    # Anthropic: "We do sponsor visas! However, we aren't able to successfully sponsor every role" (2026-12-28).
+    if re.search(r"(?i)\bwe (?:do|can|will|are able to|are happy to) (?:offer |provide )?(?:visa )?sponsor(?:ship)?\b", text):
         return ""
     for found in _NO_SPONSOR.finditer(text):
         around = text[max(0, found.start() - 40):found.end() + 60]
@@ -306,3 +315,21 @@ def federal_site(url: str) -> bool:
     The Apply link of an Army advert jumped to login.gov before the host was
     judged, and an identity account was opened there (2026-12-27)."""
     return bool(_FEDERAL_HOST_RX.match(str(url or "").strip()))
+
+
+_REMOTE_RX = re.compile(
+    r"(?i)\b(?:remote|remoto|remota|anywhere|work from home|home ?based|telework|worldwide|wfh|uzaktan)\b"
+    r"(?!\s+(?:hands|sites?|locations?|access|support|sensing|monitoring|field))")
+
+
+def remote_only() -> bool:
+    """A run started with EAA_REMOTE_ONLY=1 takes only remote jobs (user, 2026-12-28)."""
+    return os.environ.get("EAA_REMOTE_ONLY") == "1"
+
+
+def not_remote(title: str, place: str) -> bool:
+    """True when this run wants remote jobs and the card does not say it is one.
+
+    LinkedIn's own Remote filter still lets on-site cards through."""
+    said = f"{title} | {place}"
+    return remote_only() and (not _REMOTE_RX.search(said) or bool(re.search(r"(?i)\b(?:hybrid|on-?site)\b", str(place))))

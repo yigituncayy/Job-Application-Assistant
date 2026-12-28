@@ -34,6 +34,9 @@ _DENIAL = re.compile(
     r"i am not familiar|i m not familiar|unfamiliar with|limited (?:hands on |practical |direct )?(?:experience|exposure)|"
     r"only (?:basic|theoretical|limited) (?:knowledge|experience|exposure)|my only experience)\b"
 )
+_LIFE = re.compile(
+    r"\bmy (?:own )?(?:apartment|flat|building|neighbou?rs?|neighbou?rhood|landlord|room ?mates?|flat ?mates?|girlfriend|boyfriend|"
+    r"wife|husband|brother|sister|kitchen|garden|garage|car|gym|dormitory|local (?:cafe|shop|store|market))\b")
 _CAUTIOUS = re.compile(r"\b(?:i am|i m) (?:cautious|hesitant|skeptical|sceptical|wary|reluctant|not comfortable)\b")
 _CERT_CLAIM = re.compile(
     r"\b(?:i (?:hold|have|earned|obtained|achieved|passed|completed)|i am|i m|as an?)\b[^.]{0,40}?"
@@ -45,6 +48,9 @@ _METRIC = re.compile(r"\b(?:sav(?:ed|ing)|reduc(?:ed|ing)|cut(?:ting)?|increas(?
 #: normalize_text drops "%", so a percentage is read from the text as written:
 #: "improving scalability by 300%" and "zero downtime" were sent (2026-12-25).
 _PERCENT = re.compile(r"\b\d{1,4}(?:[.,]\d+)?\s?(?:%|percent\b)", re.I)
+_TIME_SAVED = re.compile(
+    r"(?i)\bfrom (?:about |around |roughly |over |several |a few |multiple |many )?(?:\w+ )?(?:minutes?|hours?|days?|weeks?|months?)"
+    r" to (?:just |only |about |around |roughly |under |a few |mere )*(?:\w+ )?(?:seconds?|minutes?|hours?|days?|weeks?)\b")
 _DEGREE = re.compile(r"\b(?:my |a |an )?(?:master s|masters|msc|m sc|mba|ph ?d|doctorate)\b(?! program)")
 _DEGREE_TITLE = re.compile(
     r"\b(?:msc|m sc|ms|master s|masters|master|mba|ph ?d|meng|m eng)\s+(?:degree\s+)?(?:in\s+|of\s+)?"
@@ -116,6 +122,11 @@ def findings(answer: str, question: str, profile_data: Any, *, company: str = ""
     leak = _LEAK.search(text)
     if leak:
         out.append(("leak", leak.group(0)[:60]))
+    # HIS PRIVATE LIFE IS NOT ON RECORD: "a non-computer system you've hacked" was
+    # answered with a parcel scheme in "my apartment building" (RevenueCat, 2026-12-28).
+    life = _LIFE.search(normalize_text(text))
+    if life:
+        out.append(("invented_life", life.group(0)))
     for sentence in _sentences(text):
         s = normalize_text(sentence)
         # The original sentence, lower-cased with the same length, so a match
@@ -183,6 +194,22 @@ def findings(answer: str, question: str, profile_data: Any, *, company: str = ""
     if _PERCENT.search(text) and not re.search(r"%|percent|how much|how many|number|travel|relocat|availab", str(question or ""), re.I) \
             and not re.search(r"\b\d{1,3}\s?%\s+(?:travel|remote|on.?site|hybrid|willing|committed|available)", text, re.I):
         out.append(("invented_metric", _PERCENT.search(text).group(0)))
+    # "exploring the Alt mobile app highlighted ..." (Alt, 2026-12-28): he never opened
+    # the employer's product; interest is fine, having tried it is not.
+    if company:
+        name = re.escape(str(company).split()[0])
+        tried = re.search(
+            r"(?i)\b(?:after |while |by |from )?(?:exploring|trying|testing|downloading|browsing|(?:i(?: have|'ve)?|having) (?:recently )?"
+            r"(?:explored|tried|tested|downloaded|used|browsed))\b.{0,20}\b" + name + r"\b.{0,25}\b(?:app|platform|product|website|demo)\b", text)
+        if tried and not re.search(r"(?i)\b(?:not|never|yet)\b", tried.group(0)) and not re.search(
+                r"(?i)\b(?:forward to|keen on|interested in|excited (?:about|to)|would|will|plan(?:ning)? (?:to|on)|enjoy|love|like)\W+(?:be )?$",
+                text[:tried.start()]):
+            out.append(("invented_life", tried.group(0)[:80]))
+    # "cut deployment time from hours to minutes" (Tempo, 2026-12-28): the one saving
+    # on record is a VM setup, about five minutes to about ten seconds.
+    saved = _TIME_SAVED.search(text)
+    if saved and not re.search(r"(?i)\bminutes? to (?:about |around |roughly )?(?:ten |10 )?seconds?\b", saved.group(0)):
+        out.append(("invented_metric", saved.group(0)[:60]))
     if _METRIC.search(normalize_text(text)) and not re.search(r"%|percent|how much|how many|salary|budget|number", q):
         m = _METRIC.search(normalize_text(text))
         # Salary figures, years and dates are not metrics.
@@ -200,7 +227,7 @@ def findings(answer: str, question: str, profile_data: Any, *, company: str = ""
 
 #: Kinds that make an answer unusable (the route is skipped, the next one asked).
 #: denies_record stays audit-only: "not used KVM on Red Hat Linux" names Linux.
-REJECT = {"cautious", "claims_unrecorded", "wrong_level", "invented_language", "invented_cert", "invented_metric", "invented_degree", "years_inflated", "leak"}
+REJECT = {"invented_life", "cautious", "claims_unrecorded", "wrong_level", "invented_language", "invented_cert", "invented_metric", "invented_degree", "years_inflated", "leak"}
 
 
 def rejection(answer: str, question: str, profile_data: Any, *, company: str = "") -> str:

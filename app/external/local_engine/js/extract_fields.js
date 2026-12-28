@@ -1327,7 +1327,12 @@
                 const shaped = [...root.querySelectorAll('select')].some(sel =>
                     /character reference|line manager|direct report|former supervisor|academic contact/i.test(sel.innerText || ''))
                   || /\bpermission to contact\b|\byears known\b|\bhow long have you known\b/i.test(own);
-                const verdict = Boolean(named && shaped);
+                // A form that asks for the applicant's own record too (job history,
+                // work permission, pay) only HOLDS a references section: every box
+                // of it, the applicant's street included, was read as the
+                // referee's and left blank (ClearCompany, 2026-12-27).
+                const applicants = /\breasons? for leaving\b|\bapplicant information\b|\bauthori[sz]ed to work\b|\bsponsorship\b|\bself-identif|\b(?:desired|expected) (?:salary|pay|compensation)\b|\bcompensation target\b/i.test(own);
+                const verdict = Boolean(named && shaped && !applicants);
                 refereeMemo.set(root, verdict);
                 return verdict;
               };
@@ -2705,7 +2710,10 @@
                   node?.getAttribute?.('aria-label') || '',
                   node?.getAttribute?.('data-automation-id') || '',
                   container?.querySelector?.('label,legend,h1,h2,h3,h4')?.innerText || ''
-                ].join(' '));
+                // Ashby's placeholder "Type here..." beside "Do you have experience in
+                // ...?" read as "type to add experience": every such required question
+                // was optional and stayed empty (Fellow, 2026-12-28).
+                ].map(part => String(part).replace(/\btype (?:it |your [\w ]{2,20}|a response |an answer )?here\b|\btype your (?:answer|response)\b/ig, ' ')).join(' '));
                 return /\b(type|search|find)\b.{0,30}\b(add|skills?|languages?|experience|education|certifications?|websites?)\b/.test(hint)
                   || /\btype to add\b/.test(hint)
                   || /\badd skills?\b/.test(hint);
@@ -2811,7 +2819,7 @@
                   // A choice option's own block is its <li>; the question's
                   // label sits beside the whole group (Oracle pills:
                   // label.input-row__label--required + ul[role=radiogroup]).
-                  if (container && node?.matches?.('[role="radio"],[role="checkbox"],input[type="radio"]')) {
+                  if (container && node?.matches?.('[role="radio"],[role="checkbox"],input[type="radio"],button[aria-pressed]')) {
                     const groupBlock = ownBlockFor(container);
                     if (groupBlock && groupBlock !== container
                         && classMarked(groupBlock.querySelector?.('label,legend'))) return true;

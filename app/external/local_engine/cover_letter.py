@@ -44,6 +44,13 @@ CATEGORY_KEYWORDS: dict[str, tuple[tuple[str, int], ...]] = {
 }
 
 
+# "2nd line" is a tier, not a helpdesk: "IP Core 2nd Line Ops Expert" runs a
+# carrier network and got the letter about helping end users (2026-12-27).
+_LINE_TIERS = {"1st line", "first line", "2nd line", "second line"}
+_OPERATIONS_TITLE = re.compile(
+    r"\b(?:ip|network\w*|noc|core|routing|transmission|telecom\w*|infrastructure|cloud|servers?|linux|systems?)\b")
+
+
 @dataclass(frozen=True, slots=True)
 class CoverLetterChoice:
     category: str
@@ -81,12 +88,14 @@ class CoverLetterSelector:
 
     def choose(self, *, title: str = "", description: str = "") -> CoverLetterChoice:
         haystack = _norm(f"{title} {description}")
+        ignored = _LINE_TIERS if (_OPERATIONS_TITLE.search(_norm(title))
+                                  and "support" not in _norm(title)) else set()
         scores: dict[str, int] = {category: 0 for category in self.files}
         for category, keywords in CATEGORY_KEYWORDS.items():
             if category not in scores:
                 continue
             for keyword, points in keywords:
-                if _norm(keyword) in haystack:
+                if keyword not in ignored and _norm(keyword) in haystack:
                     scores[category] += int(points)
 
         # Support roles should not be swallowed by generic "network/system"
@@ -96,7 +105,7 @@ class CoverLetterSelector:
             if category not in scores:
                 continue
             for keyword, points in keywords:
-                if _norm(keyword) in title_norm:
+                if keyword not in ignored and _norm(keyword) in title_norm:
                     scores[category] += int(points) * 2
 
         category = max(scores, key=scores.get) if scores else self.fallback_category

@@ -37,6 +37,15 @@ def _timezone_answer(question: str, options) -> dict | None:
     """
     q = normalize_text(question)
     here = person.utc_offsets()
+    # "Located within the UTC to UTC+8 time zones": a range (Jibble got No from Istanbul, 2026-12-28).
+    span = re.search(r"(?i)\b(?:utc|gmt)\s*([+\u2212-]\s*\d{1,2})?\s*(?:to|and|through|until|[-\u2013])\s*(?:utc|gmt)\s*([+\u2212-]\s*\d{1,2})?", str(question or ""))
+    if span and here:
+        low, high = sorted(float((g or "0").replace("\u2212", "-").replace(" ", "")) for g in span.groups())
+        yes = any(low <= h <= high for h in here)
+        value = (yes_option(options) if yes else no_option(options)) if options else ("Yes" if yes else "No")
+        return {"status": "planned", "intent": "TIMEZONE_OVERLAP", "action": "select_option" if options else "fill_text",
+                "value": value, "confidence": 0.98, "grounding_keys": ["city"],
+                "short_reason": "home time zone against the named range"} if value else None
     offsets = next((v for k, v in _ZONES.items() if re.search(rf"\b{re.escape(k)}\b", q)), None)
     m = re.search(r"\b(?:within|up to|max(?:imum)?|less than|no more than|\+/?-?)\s*(\d+|one|two|three|four|five|six)\s*(?:h|hrs?|hours?)\b", q)
     if offsets is not None and m and here:

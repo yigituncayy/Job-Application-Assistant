@@ -3774,6 +3774,12 @@ class LocalFallbackProcessor:
         blocked = self._blocked_employer_name(
             company=str(row["company"] or ""), url=final_url
         )
+        if not blocked and self.tracking_db.held_employer(str(row["company"] or "")):
+            self.tracking_db.set_status(
+                job_id, "LOCAL_MANUAL_REQUIRED", "held: this employer's form is left to the user"
+            )
+            print(f"Local ilan atlandı: {row['company']} formları kullanıcıya bırakıldı.")
+            return False
         if blocked:
             self.tracking_db.set_status(
                 job_id, "LOCAL_SKIPPED", f"skipped company: {blocked}"

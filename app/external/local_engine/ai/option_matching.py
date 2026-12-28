@@ -878,6 +878,13 @@ def _job_is_home(job: dict[str, Any] | None) -> bool:
     return False
 
 
+#: "...the country in which you will be based", "your planned work location".
+_OWN_BASE_RX = re.compile(
+    r"\b(?:in|at|from) your (?:current|present) (?:location|country)\b|\bcountry (?:in|from) which you (?:will|plan|intend|would)\b|\bplanned work location\b"
+    r"|\bwhere you (?:will be based|will be working|plan to work|intend to work|currently (?:live|reside))\b"
+    r"|\bcountry (?:where |in which )?you (?:currently )?(?:live|reside)\b")
+
+
 def _role_scope_covers_home(job: dict[str, Any] | None, question: str = "") -> bool:
     """True when the role is open to someone where they already live.
 
@@ -895,6 +902,17 @@ def _role_scope_covers_home(job: dict[str, Any] | None, question: str = "") -> b
     if _job_is_home(job):
         return True
     job = dict(job or {})
+    # HIRED ANYWHERE MEANS HIRED AT HOME. Supabase ("Remote, Global") asked "legally
+    # authorized in the country in which you will be based?" and got No (2026-12-28).
+    # A bare "Remote" is home only when the question itself says "where you will work".
+    place = _text(job.get("location"))
+    anywhere = re.search(r"\b(?:global|worldwide|anywhere|international)\b", place) or (
+        re.fullmatch(r"\W*(?:fully |100 )?remote(?: job| only)?\W*", place) and _OWN_BASE_RX.search(_text(question)))
+    if anywhere:
+        from app.country_pay import resolve_country
+
+        if not resolve_country(str(job.get("location") or "")):
+            return True
     probes = [
         _text(job.get("location")),
         _text(question),

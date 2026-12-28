@@ -79,6 +79,11 @@ _ENGAGEMENT_PAST = re.compile(
 )
 
 
+RESEARCHED_EMPLOYER = re.compile(
+    r"\bhow well do you know us\b|\b(?:used|use|using) to (?:research|learn (?:more )?about) (?!and\b|new\b)"
+    r"|\b(?:sources?|places|sites?)\b.{0,60}\b(?:research(?:ed)?|learn(?:ed)? (?:more )?about) (?:us|our)\b")
+
+
 def engagement_list_value(question: str, options: list[str], kind: str) -> str | None:
     """Every hiring arrangement a multi-answer list offers, or None."""
     rows = [str(x).strip() for x in list(options or []) if str(x).strip()]
@@ -109,6 +114,10 @@ def skill_checklist_value(question: str, options: list[str], kind: str) -> str |
     if not _SKILL_WORDS.search(text) or _OWNED_ELSEWHERE.search(owned_probe):
         return None
     if read_legal_claim(question) is not None:
+        return None
+    # HOW HE LOOKED THE EMPLOYER UP IS A RECORD. KnowBe4: "select all ... sources/tools that you
+    # have used to research KnowBe4" ticked Glassdoor, Facebook, "I am a current employee" (2026-12-28).
+    if RESEARCHED_EMPLOYER.search(text) or any(re.match(r"i am (?:a )?(?:current|former)", normalize_text(row)) for row in rows):
         return None
     # A LEVEL LADDER IS ONE ANSWER, whatever the control. Rippling drew
     # "what is your proficiency level in English?" as tick boxes (Native /
@@ -227,6 +236,9 @@ def experience_question_yes(question: str, options: list[str], kind: str) -> str
     if not _EXPERIENCE_ASK.search(text) or _RECORD_WORDS.search(text):
         return None
     if read_legal_claim(question) is not None:
+        return None
+    from .answer_truth import claim_needs_record
+    if claim_needs_record(question):
         return None
     yes = [row for row in rows if _YES_ROW.match(normalize_text(row))]
     if len(yes) == 1:

@@ -62,6 +62,10 @@ def is_one_time_code_field(label: str, context: str = "") -> bool:
     name = " ".join(str(label or "").split())
     if not name or _NOT_A_SECRET.search(name):
         return False
+    # "... require sponsorship ... (F-1 OPT, STEM OTP, CPT ...)" is the visa question with
+    # OPT misspelt; the job waited for a mailed code (ECI, 2026-12-28).
+    if re.search(r"(?i)\bsponsor|\bvisa\b|\bwork authori[sz]ation\b", name):
+        return False
     if _ONE_TIME_CODE_LABEL.search(name):
         return True
     return bool(_BARE_CODE_LABEL.match(name) and _CODE_SENT_CONTEXT.search(str(context or "")[:1500]))

@@ -48,7 +48,15 @@ def plural_location_value(question: str, options: list[str], kind: str) -> str |
             "lieux", "locaties", "todas las que", "seleccione todas",
         ),
     )
-    return "||".join(options) if plural else None
+    if not plural:
+        return None
+    # "Remote only" beside the cities is their opposite (Lightning AI refused both ticked, 2026-12-28):
+    # it is the answer when the offices are asked for people already near them.
+    alone = [o for o in options if re.fullmatch(r"(?i)\s*(?:fully |100% )?remote only\W*|(?:none|neither)(?: of (?:the above|these))?\W*", o)]
+    remote = next((o for o in alone if "remote" in o.casefold()), "")
+    if remote and re.search(r"(?i)without (?:any )?relocat|only able to work remote|currently (?:live|reside|based)", str(question or "")):
+        return remote
+    return "||".join(o for o in options if o not in alone) or None
 
 
 def resolve(

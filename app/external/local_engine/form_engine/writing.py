@@ -1286,6 +1286,12 @@ class FieldWriterMixin(FormEngineConstants):
         try:
             shape = str(target.evaluate(r"""el => {
               const rx = /(?:\bex\b|e\.\s?g|example|format)[^\d(]{0,20}(\(?\d{3}\)?[-. ]?\s?\d{3}[-. ]\d{4})(?!\d)/i;
+              // Taleo writes the mask in the label: "Work Phone Number xxx-xxx-xxxx" (Optum, 2026-12-28).
+              const mask = /(\(?[x9#]{3}\)?[-. ]\s?[x9#]{3}[-. ][x9#]{4})(?![\w#])/i;
+              for (const l of (el.labels || [])) {
+                const m = mask.exec(l.innerText || l.textContent || '');
+                if (m) return m[1];
+              }
               let box = el.parentElement;
               for (let d = 0; box && d < 3; d += 1, box = box.parentElement) {
                 if ([...box.querySelectorAll('input,textarea,select')].filter(n => n.type !== 'hidden').length > 1) return '';
@@ -1301,7 +1307,7 @@ class FieldWriterMixin(FormEngineConstants):
         if not shape or len(national) != 10:
             return ""
         digits = iter(national)
-        return re.sub(r"\d", lambda _m: next(digits), shape)
+        return re.sub(r"[\dxX#]", lambda _m: next(digits), shape)
 
     def _reshape_sibling_phones(self, written_key: str, answer: str) -> None:
         """The same number in the page's other phone boxes, in their stated shape.
@@ -1311,7 +1317,9 @@ class FieldWriterMixin(FormEngineConstants):
         """
         national = re.sub(r"\D", "", self._format_phone_for_widget(answer, split_prefix=True, leading_zero=False))
         for other in self.extract_fields():
-            if other.key == written_key or other.kind not in {"tel", "text"} or self._operation_key(other) != "phone:number":
+            # Whatever the box is called: the CV parser had put the same number into
+            # Taleo's "Work Phone", and Save refused the page over it.
+            if other.key == written_key or other.kind not in {"tel", "text"}:
                 continue
             held = re.sub(r"\D", "", str(other.value or ""))
             if not held or not held.endswith(national):
@@ -1325,6 +1333,36 @@ class FieldWriterMixin(FormEngineConstants):
                     print("      [PHONE] ikinci telefon kutusu da aynı biçimde yazıldı")
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_reshape_sibling_phones")
+
+    def shorten_refused_text(self, said: str) -> bool:
+        """The refused Submit names boxes with their limit: cut those answers now.
+
+        SuccessFactors says "<label> has a max length of 100." only after Apply,
+        and the message is gone once the page is read again (2026-12-27).
+        """
+        limits = [(normalize_text(re.sub(r"[\s.*:]+$", "", named)), int(number)) for named, number in re.findall(
+            r"(.{3,400}?)\s*:?\s*has a max(?:imum)? length of\s*(\d{1,5})\.?", str(said or ""), re.I | re.S)]
+        memory = getattr(self, "_length_limits", None)
+        if not isinstance(memory, dict):
+            memory = self._length_limits = {}
+        done = False
+        for field in self.extract_fields() if limits else []:
+            own = normalize_text(re.sub(r"[\s.*:]+$", "", str(field.label or "")))
+            limit = next((n for named, n in limits if own and named.endswith(own)), 0)
+            if field.kind not in {"text", "textarea"} or not field.key or not limit:
+                continue
+            memory[normalize_text(str(field.label or ""))[:160]] = limit
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            try:
+                written = str(target.input_value(timeout=1_500) or "")
+                if len(written) <= limit:
+                    continue
+                target.fill(self._fit_to_max_length(field, written), timeout=3_000)
+                target.press("Tab")
+                done = True
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "shorten_refused_text")
+        return done
 
     def rewrite_refused_phone(self, attempt: int) -> bool:
         """The site refused Next over the phone FORMAT: same number, next notation.

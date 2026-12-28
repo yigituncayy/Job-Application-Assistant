@@ -25,7 +25,7 @@ from typing import Any, Callable, Iterator
 
 from .. import obs
 from .board_lookup import board_rows, known_boards, normalize
-from .job_filters import blocked_title_word
+from .job_filters import blocked_title_word, not_remote, remote_only
 from .language_predict import THRESHOLD as LOCAL_LANGUAGE, load as load_language_odds
 
 #: The applicant's line of work, named in the title. "Systems engineer" alone is
@@ -143,8 +143,9 @@ def fits(title: str, place: str, config: dict[str, Any]) -> bool:
 
     name = normalize(title)
     return bool(
-        _ROLE.search(name) and not _NOT_ROLE.search(name)
-        and (_COUNTRIES.search(normalize(place)) or _CODE.search(str(place or "")))
+        _ROLE.search(name) and not _NOT_ROLE.search(name) and not not_remote(title, place)
+        # A remote job's place is often only "Remote".
+        and (remote_only() or _COUNTRIES.search(normalize(place)) or _CODE.search(str(place or "")))
         and not blocked_title_word(title, config) and not card_language(title))
 
 
@@ -232,6 +233,9 @@ class BoardFeed:
     """Refills the link queue: the feeds every ``hours``, a slice of Workday sites every hour."""
 
     def __init__(self, path: Path, *, hours: float = 8.0, per_company: int = 2, workday_slice: int = 35) -> None:
+        # Remote runs keep their own clock: the ordinary run's last reading left the remote rows aside.
+        if remote_only():
+            path, per_company = path.with_name("company_boards_remote.json"), max(5, int(per_company))
         self.path, self.hours, self.per_company, self.slice = path, float(hours), int(per_company), int(workday_slice)
         try:
             self.state = dict(json.loads(path.read_text(encoding="utf-8")))

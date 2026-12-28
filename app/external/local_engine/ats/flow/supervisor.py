@@ -470,8 +470,13 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 obs.swallowed(_obs_exc, "ashby_direct")
     # Adapter hook: a step may open on a screen only that ATS knows how
     # to get past (Workday's three-door apply screen, for one).
+    from ...exceptions import ManualCheckpoint
     try:
         adapter.before_step()
+    except ManualCheckpoint:
+        # The hook's own stop (employer's test, another posting's form) was
+        # swallowed here and the step went on pressing Save (2026-12-28).
+        raise
     except Exception as _obs_exc:  # noqa: BLE001 - never block a step
         obs.swallowed(_obs_exc, "before_step")
     supervisor_form_ready = run.supervisor_says_form

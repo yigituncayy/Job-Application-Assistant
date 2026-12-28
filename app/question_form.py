@@ -81,6 +81,7 @@ class DetectedField:
             "select",
             "combobox",
             "checkbox",
+            "checklist",
         }:
             return True
 
@@ -164,6 +165,7 @@ class QuestionFormRunner:
 
     def fill(self, root: Locator, job: JobContext, required_only: bool = False) -> None:
         ignored_optional: set[str] = set()
+        renewed: set[str] = set()
 
         for question_no in range(1, 81):
             root = self.root_provider() or root
@@ -172,7 +174,9 @@ class QuestionFormRunner:
             incomplete = [
                 field
                 for field in fields
-                if not field.answered and field.signature not in ignored_optional
+                if (not field.answered or (
+                    self._written_for_another_job(field, job) and normalize_text(field.label) not in renewed))
+                and field.signature not in ignored_optional
                 and (field.required or not required_only)
             ]
 
@@ -187,6 +191,7 @@ class QuestionFormRunner:
                 return
 
             field = incomplete[0]
+            renewed.add(normalize_text(field.label))
             if not field.label:
                 if field.required:
                     raise ManualIntervention(
@@ -279,6 +284,31 @@ class QuestionFormRunner:
             self.mark_activity(f"soru cevaplandı: {field.label}")
 
         raise ManualIntervention("Bir başvuruda 80'den fazla cevaplanmamış alan bulundu")
+
+    @staticmethod
+    def _written_for_another_job(field: DetectedField, job: JobContext) -> bool:
+        """LinkedIn fills these boxes with the text of the previous application.
+
+        AmeriSave's cover letter box held "excited to apply ... at EUROPEAN
+        DYNAMICS" (2026-12-28).
+        """
+        if not field.value.strip() or field.kind not in {"text", "textarea", "number"}:
+            return False
+        label = normalize_text(field.label)
+        # A years box holds what an earlier form was told ("Jenkins 2"); the
+        # record is asked again.
+        if re.search(r"how many years|years of (?:work )?experience|quantos anos|cu[aá]ntos a[nñ]os|"
+                     r"combien d|wie viele jahre|quanti anni|ka[cç] y[iı]l", label):
+            return True
+        if re.fullmatch(r"(?:headline|summary|profile summary)", label):
+            return True
+        if not re.search(r"cover letter|motivation|on yazi", label) or field.kind != "textarea":
+            return False
+        company = re.findall(r"\w{3,}", normalize_text(job.company or ""))
+        return bool(company) and company[0] not in normalize_text(field.value)
+
+    def has_stale_text(self, root: Locator, job: JobContext) -> bool:
+        return any(self._written_for_another_job(field, job) for field in self.extract(root))
 
     def missing_required(self, root: Locator) -> list[DetectedField]:
         return [field for field in self.extract(root) if field.required and not field.answered]
@@ -416,6 +446,22 @@ class QuestionFormRunner:
             self._fill_radio(root, field, answer, options)
             return
 
+        if field.kind == "checklist":
+            wanted = {normalize_text(part) for part in answer.split("||") if part.strip()}
+            for name in options or field.options:
+                # React redraws the list after every tick and drops the marks.
+                live_root = self.root_provider() or root
+                live = self._match_field(self.extract(live_root), field) or field
+                boxes = live_root.locator(f'[data-yaa-check-group="{live.key}"]')
+                texts = boxes.evaluate_all("ns => ns.map(n => n.getAttribute('data-yaa-option-text') || '')")
+                if name not in texts:
+                    continue
+                box = boxes.nth(texts.index(name))
+                if box.is_checked() != (normalize_text(name) in wanted):
+                    self._click_checkbox(box)
+                    self.page.wait_for_timeout(250)
+            return
+
         target = root.locator(f'[data-yaa-field="{field.key}"]').first
         if not target.count():
             raise RuntimeError(f"Form alanı bulunamadı: {field.label}")
@@ -452,7 +498,7 @@ class QuestionFormRunner:
             except Exception:
                 checked = target.get_attribute("aria-checked") == "true"
             if checked != yes:
-                target.click(force=True)
+                self._click_checkbox(target)
             return
 
         if field.kind == "combobox":
@@ -460,6 +506,16 @@ class QuestionFormRunner:
             return
 
         raise RuntimeError(f"Desteklenmeyen alan türü: {field.kind}")
+
+    @staticmethod
+    def _click_checkbox(target: Locator) -> None:
+        try:
+            target.click(force=True, timeout=3000)
+        except Exception:  # a 0px input: its drawn label takes the click
+            target.evaluate(
+                "n => { const l = n.id && n.getRootNode().querySelector("
+                "`label[for=\"${CSS.escape(n.id)}\"]`); (l || n).click(); }"
+            )
 
     def _fill_radio(
         self,
@@ -1200,13 +1256,60 @@ root => {
     }
 
     const handledRadioSet = new Set(radios);
+
+    // "Select all that apply": the boxes of one fieldset are one question and
+    // its rows. Read one by one, each box took the heading as its own label.
+    root.querySelectorAll('[data-yaa-check-group]').forEach(n => n.removeAttribute('data-yaa-check-group'));
+    for (const set of root.querySelectorAll('fieldset,[role="group"]')) {
+        const boxes = [...set.querySelectorAll('input[type="checkbox"]')].filter(b => !handledRadioSet.has(b));
+        if (boxes.length < 2 || set.querySelector('fieldset,select,textarea,input[type="text"]')) continue;
+        const names = boxes.map(box => {
+            const own = box.id && clean(root.querySelector(`label[for="${CSS.escape(box.id)}"]`)?.innerText);
+            if (own) return own;
+            let row = box;
+            while (row.parentElement && row.parentElement !== set
+                && row.parentElement.querySelectorAll('input[type="checkbox"]').length === 1) row = row.parentElement;
+            return clean(row.innerText) || clean(box.getAttribute('aria-label'));
+        });
+        if (names.some(n => !n) || new Set(names.map(norm)).size !== names.length) continue;
+        const key = nextKey('m');
+        const label = directLabel(set, set, names);
+        const block = set.closest('[componentkey^="easyApplyFieldFocus"]');
+        const picked = names.filter((_, i) => boxes[i].checked);
+        boxes.forEach((box, i) => {
+            handledRadioSet.add(box);
+            box.setAttribute('data-yaa-check-group', key);
+            box.setAttribute('data-yaa-option-text', names[i]);
+        });
+        boxes[0].setAttribute('data-yaa-field', key);
+        rows.push({
+            key,
+            signature: `checklist:${norm(label)}:${names.map(norm).join('|')}`,
+            kind: 'checklist',
+            label,
+            options: names,
+            required: boxes.some(b => b.required || b.getAttribute('aria-required') === 'true')
+                || set.getAttribute('aria-required') === 'true'
+                || /\*\s*$/.test(clean(block?.querySelector('p,label,legend')?.innerText)),
+            value: picked.join('||'),
+            valid: picked.length > 0,
+            error: errorFor(set),
+            order: orderMap.get(boxes[0]) ?? 999999,
+            skip: false
+        });
+    }
     for (const node of root.querySelectorAll('input,textarea,select,[role="combobox"],[role="checkbox"]')) {
         const type = norm(node.getAttribute('type'));
         const role = norm(node.getAttribute('role'));
         if (handledRadioSet.has(node) || wrapped(node)) continue;
         if (['hidden','file','submit','radio'].includes(type)) continue;
         if (type === 'button' && role !== 'combobox') continue;
-        if (!visible(node)) continue;
+        // A consent box may be a native input drawn by its neighbour (0px or
+        // transparent): required, on screen, and never read (Workable, 2026-12-28).
+        const painted = type === 'checkbox'
+            && [node.closest('label'), node.id && root.querySelector(`label[for="${CSS.escape(node.id)}"]`),
+                node.parentElement, node.closest('fieldset')].some(visible);
+        if (!visible(node) && !painted) continue;
 
         const container = containerFor(node);
         const containerText = clean(container?.innerText || '');

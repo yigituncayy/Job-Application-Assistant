@@ -171,6 +171,9 @@ _REQUIRED_AS_ADJECTIVE_RX = re.compile(
     # documents to work ...?" asks what the applicant holds; read as a need, "Yes" was
     # sent as honest (2026-11-20).
     r"|\b(?:have|hold|possess)\s+(?:all\s+)?(?:the\s+)?(?:necessary|required|requisite|needed)\b"
+    # "Can you PROVIDE THE NECESSARY documentation to prove that you are ... authorized"
+    # asks for papers of a status he would hold (Pellera, 2026-12-28).
+    r"|\b(?:provide|present|produce|submit|show|supply)\s+(?:us\s+)?(?:with\s+)?(?:all\s+)?(?:the\s+|any\s+)?(?:necessary|required|requisite|needed)\s+(?:documents?|documentation|papers?|paperwork|proof|evidence)\b"
     # "...your right to work WHERE REQUIRED" is an adverb, not a need.
     r"|\b(?:where|if|when|as)\s+(?:required|needed|necessary|applicable)\b"
 )
@@ -303,7 +306,9 @@ def asks_third_state_national(question: str) -> bool:
         r"\b(?:third country national|non e[ue]a? (?:citizen|national)"
         r"|(?:citizen\w*|national\w*|passport)\b.{0,40}\b(?:third (?:state|country)|non e[ue]a?\b)"
         r"|third (?:state|country) (?:citizen\w*|national\w*)"
-        r"|staatsangehorig\w*.{0,40}\bdrittsta\w*|drittstaats?angehorig\w*)",
+        r"|staatsangehorig\w*.{0,40}\bdrittsta\w*|drittstaats?angehorig\w*"
+        # "Do you have citizenship outside of the US or Canada?" (Censys, 2026-12-28).
+        r"|(?:citizen\w*|nationalit\w*|passports?) (?:\w+ ){0,3}outside (?:of )?(?:the )?(?:us|u s|usa|united states|uk|united kingdom|canada)\b)",
         normalize_text(question),
     ))
 
@@ -519,6 +524,8 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     # country where you are currently residing?" went No; the applicant is, in Türkiye.
     if not country and re.search(
         r"\bcountry (?:where|in which) you (?:currently |now )?(?:reside|live|are (?:currently )?(?:residing|living))\b"
+        # "sponsorship ... to work in your current location?" (Sourcegraph, all remote, 2026-12-28).
+        r"|\b(?:in|at|from) your (?:current|present) (?:location|country)\b"
         r"|\byour country of residence\b|\bcountry you (?:currently )?(?:reside|live) in\b",
         probe,
     ):
@@ -540,6 +547,13 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
         r"\byou (?:currently |already |now )?(?:hold|have|possess)\b", probe
     ):
         needs_permit = False
+    # "ARE YOU SUBJECT TO ANY ... WORK PERMIT ... RESTRICTIONS TO RESIDE AND WORK?": No says he
+    # is free to work there; Iron Mountain (UK) got it beside "authorized? No" (2026-12-28).
+    restricted = re.match(
+        r"(?:are|is|do|does|will)\b.{0,40}\b(?:subject to|there any|have any|has any)\b.{0,80}\b(?:restrict|limitation)\w*", probe)
+    if restricted and not without and re.search(
+            r"\b(?:permit|visa|leave to remain|settlement status|right to work|immigration|work authori[sz]ation)\b", probe):
+        return LegalClaim(PERMIT_NEEDED, country, restricted.group(0)[:120], question)
     if without and not needs_permit:
         return LegalClaim(RIGHT_TO_WORK, country, without.group(0)[:120], question)
     if needs_permit:
@@ -750,9 +764,9 @@ def legal_truth(
     if country:
         home = country == person.home().key
     else:
-        home = _role_scope_covers_home(dict(job or {})) or _job_is_home(dict(job or {}))
+        home = _role_scope_covers_home(dict(job or {}), claim.question or "") or _job_is_home(dict(job or {}))
     # Where no permit is needed: home, an own citizenship, a recorded right.
-    permitted = person.work_authorized_in(country) is True if country else _job_needs_no_permit(dict(job or {}))
+    permitted = person.work_authorized_in(country) is True if country else _job_needs_no_permit(dict(job or {}), claim.question or "")
 
     if claim.topic == CURRENT_RESIDENCE:
         residence = normalize_text(

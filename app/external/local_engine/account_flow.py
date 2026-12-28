@@ -287,6 +287,8 @@ class AccountFlowManager:
         "controlla la tua email", "controlla la tua casella", "ti e stato inviato un link",
         "verifica tu correo", "revisa tu correo", "te hemos enviado un correo",
         "consultez votre boite", "verifique seu e mail", "sprawdz swoja skrzynke",
+        # Peoplise (TR): "E-posta adresine bir link yolladık": the first form was sent again.
+        "e posta adresine bir link", "e posta adresinize bir link", "e posta adresine bir baglanti", "e posta adresinize bir baglanti",
         "kontrollera din e post", "tjek din e mail",
     )
 
@@ -1975,6 +1977,7 @@ class AccountFlowManager:
                 // (2026-11-13). The attribute counts only on a box whose own
                 // label names nothing else.
                 const otherField=/name|address|city|linkedin|url|e-?mail|phone|number|street|company|title|salary|website/i.test(label);
+                if(/\bsponsor|\bvisa\b|\bwork authori[sz]ation\b/i.test(label)) return [];  // "STEM OTP" (ECI)
                 const explicit=(el.autocomplete==='one-time-code' && !otherField)||/otp|(?:verification|authentication|security).?code|passcode|one.?time.?(?:password|code)/i.test(label);
                 // SuccessFactors masks its mailed passcode: type=password counts
                 // only when the box names itself a code.

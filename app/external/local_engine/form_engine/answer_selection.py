@@ -25,7 +25,7 @@ from ..ai.legal_claim import (
 )
 from ..ai.semantic_guard import legal_truth_from_profile, plan_from_profile_object
 from ..ai.intent_classification import _is_read_acknowledgement
-from ..action_words import BOT_QUESTION
+from ..action_words import ARBITRATION, BOT_QUESTION, SIGNING_LABEL
 from ..exceptions import LocationBlocked, ManualCheckpoint
 from ..manual_security import is_one_time_code_field
 from ..models import DetectedField
@@ -60,7 +60,10 @@ _CURRENT_JOB_BOX = re.compile(
     r"(?:is )?(?:this )?(?:is )?(?:my |your |the )?(?:current|present) (?:job|position|role|employment|employer)|"
     # Paylocity: a model ticked it on a finished internship and it was sent.
     r"(?:i )?(?:am )?(?:currently|still|presently) (?:work(?:ing)?|employed)(?: (?:here|there|at this (?:company|employer)|in this (?:role|position)))?|"
-    r"(?:i )?(?:currently|still) work (?:here|there|in this role|at this company)")
+    r"(?:i )?(?:currently|still) work (?:here|there|in this role|at this company)|"
+    # ClearCompany's bare "Present" beside End Date: a model's one "true" ticked
+    # three finished jobs and the degree (2026-12-27).
+    r"(?:to |until |till )?(?:present|now|current)")
 
 
 def _impairment_row_answer(field, personal: dict) -> str:
@@ -440,9 +443,11 @@ _STATUS_NOUN_RX = re.compile(
 
 
 #: "Yes, with company sponsorship" (Invesco, beside "Yes, without restrictions"
-#: and "No"): the row that says exactly what is true abroad.
+#: and "No"): the row that says exactly what is true abroad. "I will require
+#: employer sponsorship" beside bare Yes / No is the same row (Jobylon, 2026-12-28).
 _SPONSORED_YES_RX = re.compile(
-    r"(?i)^\s*yes\b(?!.{0,60}\b(?:without|not|no|don.?t)\b)[\s,:;–-]*(?:but\s+|only\s+)?"
+    r"(?i)^\W*i (?:will |would )?(?:require|need)\b(?!.{0,40}\b(?:no|not|without)\b).{0,40}\bsponsor"
+    r"|^\s*yes\b(?!.{0,60}\b(?:without|not|no|don.?t)\b)[\s,:;–-]*(?:but\s+|only\s+)?"
     r"(?:with|if|(?:i\s+)?(?:will |would )?(?:need|require)\w*)\b.{0,40}\bsponsor")
 
 
@@ -586,6 +591,10 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
         # A ROW IS A SENTENCE ABOUT HIM, whatever the label asks. Moon Active's
         # "I currently have a valid legal right ..." and HappyRobot's "Yes, and I
         # already live in the location" were sent for jobs abroad (2026-11-03).
+        # "I am located in the EEA/UK and consent ..." beside "I am not located in the
+        # EEA/UK": false wherever the job is (RevenueCat, 2026-12-28).
+        if _LIVES_IN_REGION.search(str(answer)) and not applicant.names_own_place(answer):
+            return "lives there, which he does not (the row itself)"
         job_data = {"location": str(getattr(engine.job, "location", "") or "")}
         if not _no_permit_needed(job_data):
             if answer_asserts_standing(answer):
@@ -597,7 +606,8 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
             if re.search(r"(?i)\bi already have an active\b", str(answer)):
                 return "something the record does not hold (the row itself)"
             if re.search(r"(?i)\b(?:already|currently)\s+(?:live|reside|based|located)\b", str(answer)) and not re.search(
-                r"(?i)\b(?:not|don.?t|do not|outside)\b.{0,20}\b(?:live|reside|based|located)\b", str(answer)):
+                r"(?i)\b(?:not|don.?t|do not|outside)\b.{0,20}\b(?:live|reside|based|located)\b"
+                r"|\b(?:live|reside|based|located)\s+outside\b", str(answer)):
                 return "lives there, which he does not (the row itself)"
     # PROSE SPEAKS FOR HIM TOO, WHATEVER THE BOX ASKS. Dye & Durham's
     # "Additional Details" went out "...I am fully authorized to work in
@@ -773,6 +783,11 @@ def _truthful_replacement(engine: FormEngine, field: DetectedField) -> str:
     return _honest_status_row(engine, field)
 
 
+_LIVES_IN_REGION = re.compile(
+    r"(?i)\bi(?: am|['\u2019]m) (?:currently )?(?:located|based|living|resident|residing) in (?:the )?"
+    r"(?:e\.?e\.?a|e\.?u\b|european|europe|u\.?k|united|u\.?s\b|canad)")
+
+
 def _honest_status_row(engine: FormEngine, field: DetectedField) -> str:
     """THE ROW THAT SAYS HE IS NOT AUTHORIZED AND NEEDS SPONSORSHIP.
 
@@ -786,6 +801,10 @@ def _honest_status_row(engine: FormEngine, field: DetectedField) -> str:
     """
     rows = [str(o) for o in (field.options or []) if str(o).strip()
             and not re.fullmatch(r"(?i)\s*(?:select(?: one)?|please select|choose|--+)\s*", str(o))]
+    outside = next((r for r in rows if re.search(
+        r"(?i)\bi(?: am|['\u2019]m) not (?:currently )?(?:located|based|living|resident|residing) in\b", r)), "")
+    if outside and any(_LIVES_IN_REGION.search(r) for r in rows) and not _false_legal_claim(engine, field, outside):
+        return outside
     if not rows or not re.search(
         r"(?i)\b(?:visa|sponsor\w*|permit|authori[sz]\w*|right to work|legal(?:ly)?|eligib\w*|citizen\w*)\b",
         f"{field.label} {' '.join(rows)}",
@@ -801,6 +820,10 @@ def _honest_status_row(engine: FormEngine, field: DetectedField) -> str:
             points += 2
         if re.search(r"\b(?:require\w*|need\w*|sponsor\w*)\b", said):
             points += 2
+        # "I am currently located outside the country where this role is based and
+        # am seeking relocation" (Pave Bank, 2026-12-28).
+        if re.search(r"\b(?:located|based|living|live|reside) outside\b", said):
+            points += 3
         if answer_asserts_standing(row):
             points -= 5
         if re.search(r"\b(?:future|later|maybe|possibly|not sure|unsure)\b", said):
@@ -1853,6 +1876,27 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
     # the person that referred you" got their own name; "I am requesting a
     # transfer" (internal staff only) was ticked by a model.
     label_text = str(field.label or "")
+    # "Do you have a personal EMAIL NEWSLETTER or blog? Share the link" got his e-mail
+    # address (AWeber, 2026-12-28); neither is on record.
+    if chosen is None and field.kind in {"text", "textarea"} and re.search(
+        r"(?i)\b(?:newsletters?|blogs?)\b", label_text) and re.search(
+        r"(?i)\bdo you (?:have|write|run|publish|author)\b", label_text) and not re.search(
+        r"(?i)\b(?:github|portfolio|website|linkedin)\b", label_text):
+        if not field.required:
+            engine._mark_deliberate_blank(field)
+            _skip(ignored_optional, field, "blog/bulten yok")
+            return None
+        chosen = (field, "No, I do not have one.")
+        chosen_meta = {"source": "TRUTH_RECORD", "intent": "NO_BLOG"}
+    # "Employee Referral: Company Employee / External Referral": either row says
+    # somebody referred him (Optum, 2026-12-28).
+    if chosen is None and field.kind in {"select", "combobox", "radio"} and not field.required and re.fullmatch(
+        r"(?i)\W*(?:employee |candidate |job )?referral(?: type| source)?\W*", label_text,
+    ) and field.options and not any(re.search(r"(?i)\b(?:no|none|not|n/?a|other)\b", str(o)) for o in field.options):
+        engine._mark_deliberate_blank(field)
+        _skip(ignored_optional, field, "referans yok")
+        print(f"      [REFERRAL] {label_text[:60]}: kimse önermedi, boş bırakıldı")
+        return None
     if chosen is None and field.kind in {"text", "textarea"} and re.search(
         r"(?i)\b(?:person|employee|staff member|colleague|someone|who)\b.{0,30}\breferred you\b"
         r"|^\W*if you (?:were|have been|'ve been) referred\b", label_text,
@@ -2050,6 +2094,17 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
             raise ManualCheckpoint(
                 f"kişiye ait bot sorusu: {str(field.label)[:80]}", code="bot_question", recoverable=False)
         _skip(ignored_optional, field, "bot sorusu")
+        return None
+
+    # A BINDING ARBITRATION AGREEMENT IS SIGNED BY THE PERSON (Autodesk, 2026-12-28).
+    label_text = str(field.label or "")
+    if ARBITRATION.search(label_text) or (
+            SIGNING_LABEL.match(label_text) and ARBITRATION.search(str(field.context_text or "")[:3000])):
+        if field.required or not str(field.kind or "").startswith("checkbox"):
+            raise ManualCheckpoint(
+                f"question left to the user: arbitration agreement ({label_text[:60]})",
+                code="arbitration_agreement", recoverable=False)
+        _skip(ignored_optional, field, "tahkim sozlesmesi kisiye ait")
         return None
 
     # A CAPTCHA BOX IS NEVER ANSWERED. Manpower (HU) labelled it "CAPTCHA";
@@ -2434,6 +2489,8 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
     # structurally impossible for Visa Sponsorship=Yes to leak into
     # First Name / Last Name / Email / Phone / Address / LinkedIn.
     protected_semantic = engine._semantic_profile_kind(field)
+    if chosen is not None and dict(chosen_meta or {}).get("intent") == "NO_BLOG":
+        protected_semantic = ""
     # A BOX THE ROW MAP OWNS IS THE RECORD'S. Breezy's work-history "Title"
     # lost its employer context once Company was filled (the placeholder was
     # the only "Company" text), so the firewall read it as the honorific and
@@ -2833,6 +2890,20 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
     # policy/LLM so provider rate limits cannot block the form.
     # A control inside a repeated row box (experience / education / language)
     # is answered from the row it sits in -- see repeat_rows.py.
+    # A LIST NAMED "ENGLISH" WHOSE ROWS ARE THE OTHER LANGUAGES is the site's own
+    # switcher showing the current language: "German" reloaded Monks' page and
+    # emptied the form (2026-12-28).
+    if chosen is None and field.kind in {"select", "combobox"} and not field.required:
+        tongue = r"(?:english|spanish|portuguese|german|french|italian|dutch|turkish|polish|swedish|danish|norwegian|finnish|czech|" \
+                 r"hungarian|romanian|russian|ukrainian|greek|arabic|hebrew|chinese|japanese|korean|hindi|deutsch|francais|espanol|" \
+                 r"italiano|portugues|nederlands|turkce|polski|svenska|dansk|norsk|suomi|cestina|magyar|romana)"
+        rows = [normalize_text(str(o)) for o in (field.options or []) if normalize_text(str(o))]
+        if len(rows) >= 2 and re.fullmatch(tongue, normalize_text(str(field.label or ""))) \
+                and all(re.match(rf"{tongue}\b", row) for row in rows):
+            _skip(ignored_optional, field, "sitenin dil secicisi")
+            engine._mark_deliberate_blank(field)
+            print(f"      [SITE-LANG] {field.label[:40]}: sitenin dil seçicisi, dokunulmuyor")
+            return None
     # A SITE'S INTERFACE-LANGUAGE PICKER IS NOT A SPOKEN-LANGUAGE ROW. The
     # SuccessFactors header "Language" (rows "English UK (English UK)",
     # "Türkçe (Turkish)", "Deutsch (German)") took the first spoken language
@@ -2897,6 +2968,11 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
             chosen = (field, row_answer[1])
             chosen_meta = {"source": "REPEAT_ROW_PROFILE", "intent": "HISTORY_ROW"}
             print(f"      [ROW] {field.label[:60]}: {row_answer[1]}")
+        elif not ticked and not field.required:
+            # A row the record does not hold is not a job held today.
+            _skip(ignored_optional, field, "satir kayitta yok")
+            engine._mark_deliberate_blank(field)
+            return None
     # "THIS IS MY NATIVE LANGUAGE" IS A TICK ABOUT ITS OWN ROW. A model was asked
     # once, about Turkish, and its "true" ticked English and German as well (three
     # applications, 12-22 to 12-26). An unreadable row stays unticked.
@@ -4133,7 +4209,9 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
             _skip(ignored_optional, selected_field, "kayıtta olmayan dil")
             return None
         answer = honest_languages
-    narrowed = _without_remote_only(selected_field, str(answer))
+    # Offices "you can work from without relocation": from another country only the remote row is true.
+    near_only = re.search(r"(?i)without (?:any )?relocat|only able to work remote", str(selected_field.label or ""))
+    narrowed = str(answer) if near_only and "||" not in str(answer) else _without_remote_only(selected_field, str(answer))
     if narrowed != str(answer):
         print(f"      [TRUTH-GUARD] {str(selected_field.label or '')[:60]}: yalnız-remote satırı seçilmez "
               f"({str(answer)[:50]!r} -> {narrowed[:50]!r})")
@@ -4251,11 +4329,18 @@ def _choose_answer(engine: FormEngine, field: DetectedField,
         chosen_meta["source"] = "RECORD_TRUTH"
         chosen_from_ai = False
     try:
-        from ..ai.answer_truth import fabricated_trade_claims, honest_trade_answer, without_ai_denial, without_denied_skill, without_unrecorded_pipelines
+        from ..ai.answer_truth import fabricated_trade_claims, honest_trade_answer, recorded_incident, without_ai_denial, without_denied_product, without_denied_skill, without_implied_product, without_startup_claim, without_unrecorded_pipelines
         if selected_field.kind in {"text", "textarea"}:
             told = without_denied_skill(
                 without_ai_denial(without_unrecorded_pipelines(str(answer))), str(selected_field.label or ""),
                 dict(getattr(engine, "profile_data", {}) or {}))
+            told = without_denied_product(told)
+            if selected_field.kind == "textarea" or len(told) > 120:
+                told = without_implied_product(told, str(selected_field.label or ""),
+                                               str(getattr(getattr(engine, "job", None), "company", "") or ""))
+            told = without_startup_claim(told, str(selected_field.label or ""), dict(getattr(engine, "profile_data", {}) or {}))
+            if len(told) > 80:
+                told = recorded_incident(str(selected_field.label or "")) or told
             if told != str(answer):
                 print(f"      [TRUTH-RECORD] {str(selected_field.label or '')[:60]}: kayıtla çelişen cümle düzeltildi")
                 answer = told

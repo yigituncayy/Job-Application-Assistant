@@ -73,9 +73,12 @@ _SCAN_JS = (
           || (/dropdown-toggle/.test(String(el.className || ''))
               && el.parentElement && /\b(open|show)\b/.test(String(el.parentElement.className || '')));
         if (open) continue;
-        const text = E.actionText(el);
-        if (!text || text.length > 90) continue;
         const href = E.clean(el.getAttribute && el.getAttribute('href'));
+        // Jobylon paints "I'm interested" as an unreadable placeholder over
+        // /applications/jobs/<id>/create/: the address is the label (2026-12-28).
+        const text = E.actionText(el)
+          || (/\/applications?\/(?:[^\/?#]+\/){0,3}(?:create|new)\/?(?:[?#]|$)/i.test(href || '') ? 'Apply now' : '');
+        if (!text || text.length > 90) continue;
         const rect = el.getBoundingClientRect();
         el.setAttribute('data-eaa-starter', String(out.length));
         out.push({
@@ -261,7 +264,9 @@ def refuse_reason(text: str, href: str = "", page_url: str = "") -> str:
 def _score(row: dict[str, Any]) -> int:
     """Structural confidence, once the label has already been accepted."""
     text = str(row.get("text") or "")
-    if is_apply_entry(text):
+    if is_apply_entry(text) or re.search(
+            r"/applications?/(?:[^/]+/){0,3}(?:create|new)/?$",
+            re.split(r"[?#]", str(row.get("href") or ""), maxsplit=1)[0], re.I):
         score = EXACT_SCORE
     elif _STEM_RE.search(text):
         score = STEM_SCORE

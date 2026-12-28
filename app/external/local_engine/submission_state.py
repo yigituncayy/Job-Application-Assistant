@@ -406,6 +406,10 @@ class SubmissionSuccessDetector:
         r"|\bthank you for joining our (?:talent )?(?:community|network)\b"
         r"|\byou re now part of our (?:talent )?community\b"
         r"|\bverifiez votre adresse e ?-?mail\b"
+        # Atlassian's stand-in form while its ATS was down took a name and an
+        # e-mail and was recorded as an application, twice (2026-12-28).
+        r"|\b(?:e ?-?mail|notify|contact) you when applications (?:re ?-?)?open\b"
+        r"|\bthen be able to return and submit your application\b"
     )
 
     LENGTH_REFUSAL_RE = re.compile(

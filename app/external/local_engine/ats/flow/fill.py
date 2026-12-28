@@ -225,6 +225,14 @@ def _skip_non_english_form(adapter: Any) -> None:
     if refused and not re.search(r"(?i)\?|\b(?:I|you|your|my)\b", refused):
         obs.event("job.no_sponsorship", text=refused, url=str(adapter.page.url or "")[:200])
         raise SkipCurrentJob(f"İşveren vize desteği vermiyor: {refused[:100]}")
+    # ...unless the note inside the question is the employer's own sentence: "Will you require
+    # sponsorship ...? Note: We do not offer visa sponsorship for this position" (CommandLink, 2026-12-28).
+    for said in re.finditer(r"(?i)\bwe (?:do not|don['\u2019]t|cannot|can['\u2019]t|will not|are (?:unable|not able) to)"
+                            r" (?:currently |presently )?(?:offer|provide|sponsor)\b[^.?!\n]{0,80}", text):
+        refused = refuses_sponsorship(said.group(0)) if re.search(r"(?i)\bvisa|sponsorship", said.group(0)) else ""
+        if refused:
+            obs.event("job.no_sponsorship", text=refused, url=str(adapter.page.url or "")[:200])
+            raise SkipCurrentJob(f"İşveren vize desteği vermiyor: {refused[:100]}")
     language = non_english(text)
     # THE SITE'S HOME PAGE IS NOT THE ADVERT. Lufthansa Systems' English advert
     # was dropped because its Apply link led to the Hungarian start page, which

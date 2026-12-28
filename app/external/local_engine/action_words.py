@@ -279,6 +279,12 @@ APPLY_ENTRY_WORDS: tuple[str, ...] = (
 
 
 #: "Are you an LLM?": a bot check asked in words. Only the person answers it.
+#: A binding agreement to arbitrate gives up the right to go to court: only the person
+#: signs it. Two went to Anthropic, one receipt to Coinbase (found 2026-12-28).
+ARBITRATION = re.compile(
+    r"(?i)\barbitration (?:agreement|clause|provision|terms)\b|\bagree(?:ment|s)? to (?:\w+ ){0,3}arbitrat\w*")
+SIGNING_LABEL = re.compile(
+    r"(?i)^\W*(?:yes\W+)?(?:i (?:have read|agree|accept|acknowledge|consent|understand)|agree\b|accept\b|acknowledge|signature|sign here|[\s\S]*\bby (?:typing|entering|writing|signing) (?:my|your) (?:\w+ ){0,2}name\b)")
 BOT_QUESTION = re.compile(
     r"^\W*are you (?:an? )?(?:llm|large language model|robot|bot|human|ai|ai agent)\s*\?"
     # "select the second word in the following sentence: The purple elephant
@@ -317,10 +323,12 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     # outscored "POST" under the CanadaOne form).
     "intercom", "open messenger", "live chat", "chat with us", "open chat",
     "support chat", "chat support", "start chat", "open support",
+    # hackajob's dashboard, pressed three times as the way on (2026-12-28).
+    "give us feedback", "give feedback", "send feedback", "share feedback", "leave feedback",
     "use last application", "use previous application",
     "back to job posting", "return to job posting", "back to job description",
     "back to search", "back to results", "return to search",
-    "search for all opportunities", "view all jobs", "all opportunities",
+    "search for all opportunities", "view all jobs", "view other jobs", "see other jobs", "view more jobs", "other jobs", "all opportunities",
     "browse jobs", "similar jobs", "job alerts", "view openings", "view all openings",
     "send me jobs", "email me jobs", "notify me", "create job alert",
     "create an alert", "create a job alert",
@@ -732,7 +740,7 @@ def sends_application(label: str) -> bool:
 #: and "Karriere" as the way into ONE application: each left the posting for
 #: the list of all jobs and the run looped there (user, 2026-10-15).
 JOB_LISTING_WORDS: tuple[str, ...] = (
-    "jobs", "all jobs", "our jobs", "see jobs", "view jobs", "see all jobs", "job openings",
+    "jobs", "all jobs", "our jobs", "view other jobs", "see other jobs", "view more jobs", "other jobs", "see jobs", "view jobs", "see all jobs", "job openings",
     "open positions", "open roles", "job offers", "job opportunities", "opportunities",
     "careers", "career", "career site", "careers home", "vacancies", "current vacancies",
     "stellenangebote", "offene stellen", "stellenbörse", "stellenborse", "karriere", "jobbörse",

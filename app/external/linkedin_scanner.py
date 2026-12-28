@@ -19,7 +19,7 @@ from playwright.sync_api import BrowserContext, Page
 from . import interrupted, search_history
 from .ats_router import ATSRouter
 from .database import ExternalDatabase
-from .job_filters import blocked_title_word, off_field_advert
+from .job_filters import blocked_title_word, not_remote, off_field_advert, remote_only
 from .language_gate import non_english, required_language, text_language
 from .local_engine.exceptions import HotSkip
 from .local_engine.location_block import LOCATION_BLOCK_STATUS
@@ -847,7 +847,8 @@ class ExternalLinkedInScanner:
             pairs.append(("geoId", region[1]))
         pairs.append(("keywords", keyword))
         if window:
-            window = search_history.window(pairs, window)
+            # Remote adverts are few: a search never read to its end starts a month back.
+            window = "r2592000" if remote_only() and not search_history.was_read(pairs) else search_history.window(pairs, window)
             pairs.append(("f_TPR", window))
         search_history.started(pairs)
         lock["pairs"] = pairs
@@ -2470,6 +2471,11 @@ class ExternalLinkedInScanner:
                     stats.processed+=1
                     print(f"[SKIP-LOCATION] {job.location} — {job.title}")
                     continue
+                # Not stored: an ordinary run may still want the on-site job.
+                if not_remote(str(card.get("title") or ""), str(card.get("location") or "")):
+                    stats.processed+=1
+                    print(f"[SKIP-ONSITE] {card.get('location')} — {card.get('title')}")
+                    continue
                 if bool(card.get("applied")):
                     job=ExternalJob(job_id,self.url_for_job(job_id),str(card.get('title') or ''),str(card.get('company') or ''),str(card.get('location') or ''))
                     self.db.upsert_job(job)
@@ -2489,6 +2495,8 @@ class ExternalLinkedInScanner:
                         self.db.set_status(job_id,twin_status,f"Aynı şirket+başlık: {twin}")
                     elif twin_status == "ACCOUNT_IMPOSSIBLE":
                         self.db.set_status(job_id,"LOCAL_SKIPPED",f"Aynı ilan {twin}: işveren bu ülkeden kayıt almıyor")
+                    elif twin_status == "CITIZENS_ONLY":
+                        self.db.set_status(job_id,"LOCAL_LOCATION_BLOCKED",f"Aynı ilan {twin}: yalnız o ülkenin vatandaşlarına açık")
                     elif twin_status == "LEFT_TO_PERSON":
                         self.db.set_status(job_id,"LOCAL_SKIPPED",f"Aynı ilan {twin}: sorusu kişiye bırakıldı")
                     elif twin_status == "SITE_CAPPED":

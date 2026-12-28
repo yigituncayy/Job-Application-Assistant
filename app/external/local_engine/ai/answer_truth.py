@@ -56,7 +56,8 @@ _GENERIC = {
 _SKILL_ALIASES = {
     "microsoft_365": ("microsoft 365", "m365", "office 365", "o365", "exchange online", "sharepoint",
                       "teams", "outlook", "exchange"),
-    "active_directory": ("active directory", "ad ds", "azure ad", "group policy", "gpo", "ldap"),
+    "active_directory": ("active directory", "ad ds", "azure ad", "group policy", "gpo", "ldap",
+                         "identity and access management", "iam"),
     "windows_server": ("windows server", "windows", "iis"),
     "dns": ("dns",), "dhcp": ("dhcp",),
     "linux": ("linux", "ubuntu", "centos", "unix", "bash"),
@@ -224,7 +225,10 @@ def _named_employer(q: str) -> str | None:
     name = re.sub(r"^the ", "", m.group(1).strip())
     if _NOT_AN_EMPLOYER.match(name) or re.search(
             r"\b(?:environment\w*|team\w*|industr\w*|sector|setting\w*|role\w*|field|projects?|systems?|"
-            r"centers?|centres?|shifts?|capacity|area|areas|domain|space)\b", name):
+            r"centers?|centres?|shifts?|capacity|area|areas|domain|space)\b", name) or (
+            # "worked in Identity and Access Management (IAM)" is a discipline (Ping, 2026-12-28).
+            re.search(r"\b(?:work|worked) in ", m.group(0)) and re.search(
+                r"\b(?:management|administration|engineering|development|automation|networking|security|virtuali[sz]ation|computing|iam|itil|sre)\b", name)):
         return None
     # "worked with Linux before", "worked in networking" are tool questions.
     if _skill_hits(f" {name} ", {"skills_years": {k: 1 for k in _SKILL_ALIASES}}) or name in _knowledge_terms():
@@ -245,9 +249,11 @@ def _claimed_experience(q: str, prefs: dict) -> tuple[str, str] | None:
         return None
     # "Have you ever worked with Acme before?": one bare name nobody lists as a tool
     # may be the employer; the model decides from the record.
-    bare = re.search(r"\bever worked with ([\w&.-]+) (?:before|earlier|previously|in the past)\b", q)
+    # "... with Ping Identity or ForgeRock in the past?" went Yes to Ping (2026-12-28).
+    bare = re.search(r"\bever worked with ([\w&.-]+(?: [\w&.-]+){0,4}?) (?:before|earlier|previously|in the past)\b", q)
     if bare and not _skill_hits(f" {bare.group(1)} ", {"skills_years": {k: 1 for k in _SKILL_ALIASES}}) \
-            and bare.group(1) not in _knowledge_terms():
+            and not any(part.strip() in _knowledge_terms() for part in re.split(r"\b(?:or|and)\b", bare.group(1))) \
+            and not any(re.search(rf"(?<!\w){re.escape(str(n).casefold())}(?!\w)", q) for n in prefs.get("products_never_used") or []):
         return None
     if re.search(r"\btrans(?:gender|sexual)?\b|\blived experience\b|\bidentif(?:y|ies) as\b|\bmember of (?:a|an|the)\b", q):
         return None
@@ -296,6 +302,12 @@ def _claimed_experience(q: str, prefs: dict) -> tuple[str, str] | None:
             r"\b(?:worked|work|experience|projects?) (?:on|in|for) (?:the )?(?:australia\w*|new zealand|canad\w*|united states|usa?|united kingdom|uk|"
             r"ireland|german\w*|netherlands|dutch|france|french|nordic\w*|scandinavia\w*|middle east|gulf|gcc|uae|dubai|asia\w*|africa\w*)\b", q):
         return None
+    # WHO HE WORKED FOR AND HOW: "Have you ever done consulting work for multiple
+    # clients or is your experience mostly internal?" went Yes (eSkillz, 2026-12-28).
+    if re.search(r"\bconsult(?:ing|ancy) (?:work|experience|role|engagements?)\b|\bmultiple clients\b|\bclient facing\b|\bor is your (?:experience|background|work)\b", q):
+        return None
+    if _STARTUP_ASK.search(q) and not re.search(r"start ?-?up|scale ?-?up", str(_profile(prefs).get("work_experience") or ""), re.I):
+        return None  # a kind of employer: the model answers from the record
     q = re.sub(r"\bto the best of (?:my|your|our) knowledge\b", " ", q)
     # Turkish: "... en az 10 yıl deneyiminiz bulunuyor mu?", "... ekip liderliği
     # deneyiminiz var mı?" (Padran: a number and a No went out).
@@ -312,8 +324,136 @@ def _claimed_experience(q: str, prefs: dict) -> tuple[str, str] | None:
     if _NEGATED.search(plain) or _RECORD_ONLY.search(q):
         return None
     if _EXPERIENCE_ASK.search(q) or _DID_WORK.search(q):
+        # A PRODUCT THE OWNER SAID HE NEVER USED (preferences.products_never_used):
+        # "worked with Docker, Helm and Argo CD in production?" went Yes (2026-12-28).
+        # "X, Y or Z" and "or similar" are answered by the others: the model reads the record.
+        never = [n for n in prefs.get("products_never_used") or []
+                 if re.search(rf"(?<!\w){re.escape(str(n).casefold())}(?!\w)", q)]
+        if never:
+            # "a fleet of THOUSANDS of macOS devices through Jamf, Kandji, or equivalent"
+            # asks for the scale too, and no tool carries that (Anthropic, 2026-12-28).
+            if _SCALE.search(q):
+                return "no", "a scale the record does not hold"
+            rest = q
+            for n in never:
+                rest = rest.replace(str(n).casefold(), " ")
+            if re.search(r"\be ?g\b|\bsuch as\b|\blike\b|\bsimilar\b|\bequivalent\b", q) or (
+                    re.search(r"\bor\b", q) and (_skill_hits(rest, prefs) or any(
+                        re.search(rf"(?<!\w){re.escape(t)}(?!\w)", rest) for t in _knowledge_terms()))):
+                return None
+            return "no", f"never used: {', '.join(never)}"
+        # A NAMED FEAT IS A RECORD, NOT A SKILL: "Have you owned ChromeOS as a platform for a
+        # fleet of thousands ... end to end?" and "personally set up zero touch enrollment through
+        # a reseller?" went to Anthropic as Yes (2026-12-28). Only years on record carry it.
+        if _SPECIFIC_FEAT.search(q):
+            hits = _skill_hits(q, prefs)
+            if _FEAT_SCALE.search(q) or not hits:
+                return "no", "a specific achievement the record does not hold"
+            if not any(years for _, years in hits):
+                return None  # on record without years: the model answers from the record
         return "yes", "technical experience claimed (owner's policy)"
     return None
+
+
+def _without_unrecorded(claimed: tuple[str, str] | None, label: str, q: str, prefs: dict) -> tuple[str, str] | None:
+    """The claim, unless the question names a product no record mentions.
+
+    "Have you administered Slack in a professional environment?" went Yes to
+    Alpaca on the owner's claim policy (2026-12-28).
+    """
+    if not claimed or claimed[0] != "yes" or "claimed" not in claimed[1]:
+        return claimed
+    from app import applicant
+
+    from .career_evidence import unrecorded_products
+    from app.country_pay import resolve_country
+    # A country ("outside of Cyprus/Greece") or a discipline we know ("IAM") is no product.
+    names = [n for n in unrecorded_products(applicant.knowledge(), str(label or ""))
+             if not resolve_country(n) and not _skill_hits(normalize_text(n), {"skills_years": {k: 1 for k in _SKILL_ALIASES}})]
+    if not names:
+        return claimed
+    rest = q
+    for name in names:
+        rest = rest.replace(normalize_text(name), " ")
+    if _skill_hits(rest, prefs) or re.search(r"\be ?g\b|\bsuch as\b|\blike\b|\bsimilar\b|\bequivalent\b", q):
+        return None  # part of it is on record: the model says which
+    return "no", f"not on record: {', '.join(names[:3])}"
+
+
+_SCALE = re.compile(r"\b(?:thousands|tens of thousands|\d{4,}\+? (?:devices|servers|endpoints|users|nodes|machines))\b")
+_FEAT_SCALE = re.compile(r"\b(?:thousands|tens of thousands|hundreds|fleet of|chrome ?os|chromebooks?|jamf|kandji|okta|\d{3,}\+? (?:devices|servers|endpoints|users|nodes|machines))\b")
+_SPECIFIC_FEAT = re.compile(
+    _FEAT_SCALE.pattern + r"|\b(?:personally|independently|single ?handedly|end to end|from scratch|owned|through a reseller)\b"
+    r"|\b(?:mac ?os|kiosk|zero touch)\b"
+    # "device configuration as code that is version controlled and peer reviewed" (same form).
+    r"|\b(?:configuration|config|policy) as code\b|\bpeer reviewed\b"
+    # "Have you built or maintained a P2P system used in production?" (Pragmatike).
+    r"|\b(?:have|did) you (?:ever |previously |already )?(?:built|build|designed|design|shipped|ship|architected|authored|founded|launched)\b")
+
+
+_ML_WORK = re.compile(
+    r"\b(?:ml|ai ml|machine learning|deep learning|stt|asr|speech (?:recognition|to text))\b.{0,60}"
+    r"\b(?:production|research|deploy\w*|training pipelines?|model training)\b"
+    r"|\b(?:deploy\w*|train\w*|research\w*|production)\b.{0,40}\b(?:ml|machine learning|deep learning) (?:models?|systems?)\b")
+
+
+def academic_ml_only(question: str) -> bool:
+    """Production or research machine learning, asked of a record that holds coursework only.
+
+    "strong experience with the machine learning research pipeline, particularly in STT" went
+    Yes to Deepgram and 3 years of production AI/ML to fullthrottle.ai (2026-12-28).
+    """
+    if not _ML_WORK.search(normalize_text(question)):
+        return False
+    from app import applicant
+    items = [e for e in dict(applicant.knowledge() or {}).get("evidence") or [] if isinstance(e, dict)
+             and "machine learning" in [str(t).casefold() for t in e.get("topics") or []]]
+    return bool(items) and all("production ML" in str(e.get("claim_limits") or "") for e in items)
+
+
+def only_unrecorded_products(question: str) -> list[str]:
+    """The products a question is about when the record holds none of what it names."""
+    if academic_ml_only(question):
+        return ["production machine learning"]
+    from app import applicant
+    from app.country_pay import resolve_country
+
+    from .career_evidence import unrecorded_products
+    profile = applicant.profile()
+    label, q = str(question or ""), normalize_text(question)
+    never = [n for n in dict(profile.get("preferences") or {}).get("products_never_used") or []
+             if re.search(rf"(?<!\w){re.escape(str(n).casefold())}(?!\w)", q)]
+    names = [n for n in unrecorded_products(applicant.knowledge(), label)
+             if not resolve_country(n) and not _skill_hits(normalize_text(n), {"skills_years": {k: 1 for k in _SKILL_ALIASES}})
+             and re.search(rf"(?i)(?:\b(?:with|in|using|of|on|and|or|years?(?: of)?|administering|managing|supporting)\b|[(,/])\s*(?:the |an? )?{re.escape(n)}\b", label)]
+    found = list(dict.fromkeys([*never, *(n for n in names if normalize_text(n) not in never)]))
+    if not found:
+        return []
+    rest = f" {q} "
+    for name in found:
+        rest = rest.replace(normalize_text(name), " ")
+    # Something he does hold, or a wider field beside it, answers the question.
+    if any(y for _k, y in _skill_hits(rest, profile)) or any(
+            re.search(rf"(?<!\w){re.escape(t)}(?!\w)", rest) for t in _knowledge_terms()) or re.search(
+            r"\be ?g\b|\bsuch as\b|\blike\b|\bsimilar\b|\bequivalent\b|\b(?:system\w*|network\w*|infrastructure|it|cloud|devops|support|server\w*|software) (?:\w+ ){0,2}(?:experience|administration|engineer\w*)\b", rest):
+        return []
+    return found
+
+
+def claim_needs_record(question: str) -> bool:
+    """A plain "Yes, I have experience" would claim something no record holds.
+
+    For the readers that answer Yes from the question's shape alone: a product he
+    never used, one no record names, or a named achievement goes to the record.
+    """
+    from app import applicant
+
+    q = normalize_text(question)
+    prefs = dict(applicant.profile().get("preferences") or {})
+    if _SPECIFIC_FEAT.search(q) or any(
+            re.search(rf"(?<!\w){re.escape(str(n).casefold())}(?!\w)", q) for n in prefs.get("products_never_used") or []):
+        return True
+    return _without_unrecorded(("yes", "claimed"), question, q, prefs) != ("yes", "claimed")
 
 
 #: Manual trades: work with the hands on things that are not computers.
@@ -638,7 +778,7 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     # "... reviewed ... and personally deployed ...", "Have you designed an AWS
     # Multi-Account strategy ..." are Yes. They ran past the length guard below
     # and a model answered No. Only records stay records.
-    claimed = _claimed_experience(q, prefs)
+    claimed = _without_unrecorded(_claimed_experience(q, prefs), label, q, prefs)
     if claimed:
         return claimed
     # THE APPLICATION'S OWN TRUTH STATEMENT. Salesforce: "I acknowledge that I
@@ -650,6 +790,9 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     # "I understand that any offers of employment may be conditioned upon my
     # satisfactory completion of pre-employment screening" is acknowledged; No
     # was sent as if it asked for a permit (Marmon, 2026-12-25).
+    # "Do you understand this role does not involve AWS ...?" got No (Opti9, 2026-12-28).
+    if re.search(r"\bdo you (?:understand|acknowledge|recogni[sz]e|accept) (?:that )?(?:this|the) (?:role|position|job|vacancy|contract)\b", q):
+        return "yes", "understands the employer's statement"
     if re.match(r"^i (?:hereby )?(?:understand|acknowledge|recogni[sz]e) (?:and (?:agree|accept|acknowledge) )?that\b", q) \
             and not re.search(r"\bi (?:am|have|hold|possess|was)\b", q):
         return "yes", "understands the employer's statement"
@@ -861,6 +1004,8 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         return None
 
     # -- experience with a named technology -------------------------------
+    if _ASKS.match(q) and _EXPERIENCE_ASK.search(q) and not negated and academic_ml_only(q):
+        return "no", "machine learning on record is coursework"
     if _ASKS.match(q) and _EXPERIENCE_ASK.search(q) and hits and not negated:
         return "yes", "on record: " + ", ".join(k for k, _y in hits[:3])
     # THE OWNER CLAIMS HANDS-ON WORK WITH THE STACK (user, 2026-10-25): a
@@ -869,7 +1014,7 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     # macOS in a production environment?" went No). Records stay records:
     # certificates, licences, clearances, degrees and year thresholds are not
     # touched here.
-    claimed = _claimed_experience(q, prefs)
+    claimed = _without_unrecorded(_claimed_experience(q, prefs), label, q, prefs)
     if claimed:
         return claimed
 
@@ -984,6 +1129,57 @@ _NOT_A_CLAIM = re.compile(
     r"closest|comparable|although|while|outside)\b", re.I)
 
 
+_STARTUP_ASK = re.compile(r"\b(?:experience|worked|work|background)\b.{0,40}\b(?:start ?-?ups?|scale ?-?ups?|early[- ]stage)\b", re.I)
+
+
+def without_startup_claim(answer: str, question: str, profile_data: Any) -> str:
+    """A startup is a kind of EMPLOYER, so it is a record.
+
+    "Do you have experience in a high-growth startup? If yes, ..." went out "Yes, I
+    have gained valuable experience in fast-paced ..." (Fellow, 2026-12-28).
+    """
+    text = str(answer or "")
+    data = _profile(profile_data)
+    if not _STARTUP_ASK.search(str(question or "")) or re.search(r"start ?-?up|scale ?-?up", str(data.get("work_experience") or ""), re.I):
+        return text
+    if not re.match(r"(?i)\s*yes\b", text) and not re.search(r"(?i)\b(?:in|at|for|with) (?:an? |the )?(?:[\w-]+ ){0,3}(?:(?:start|scale)-?ups?|early[- ]stage)\b", text):
+        return text
+    if re.match(r"(?i)\s*no\b|.{0,40}\bnot\b", text):
+        return text
+    names = [str(j.get("company") or "").strip() for j in data.get("work_experience") or [] if j.get("company")][:2]
+    if not names:
+        return "No, I have not worked in a startup."
+    return (f"No, not in a startup. My experience is at {' and '.join(names)}, where I ran infrastructure hands-on "
+            "across servers, networks and cloud services.")
+
+
+_INCIDENT_ASK = re.compile(
+    r"\b(?:incident|outage)\b(?=.*\b(?:you|your)\b.*\b(?:help\w*|resolv\w*|handl\w*|fix\w*|led|troubleshoot\w*|respond\w*)\b)"
+    r"|\b(?:you|your)\b.*\b(?:help\w*|resolv\w*|handl\w*|fix\w*|led|troubleshoot\w*|respond\w*)\b.*\b(?:incident|outage)\b", re.I | re.S)
+_INCIDENT_PLATFORM = re.compile(r"\b(?:GCP|Google Cloud(?: Platform)?|GKE|Kubernetes|K8s|AWS|EKS|AKS|OpenShift)\b")
+
+
+def recorded_incident(question: str) -> str:
+    """The recorded production incident for "Describe an incident on GCP or Kubernetes you resolved".
+
+    The model told a lab exercise as an incident, with IAM roles and firewall rules
+    nobody changed (Harrison.ai, 2026-12-28). No story in the bank is on such a
+    platform, so that is said first and the real incident follows. "" otherwise.
+    """
+    asked = str(question or "")
+    named = list(dict.fromkeys(_INCIDENT_PLATFORM.findall(asked)))
+    if not named or not _INCIDENT_ASK.search(asked) or not re.search(r"(?i)\b(?:describe|tell us|walk us|example|share|explain)\b", asked):
+        return ""
+    stories = dict(dict(applicant.knowledge() or {}).get("behavioral") or {}).get("stories") or []
+    stories = [s for s in stories if isinstance(s, dict) and "incident_response" in (s.get("competencies") or [])]
+    if not stories or any(_INCIDENT_PLATFORM.search(f"{s.get('situation')} {s.get('action')}") for s in stories):
+        return ""
+    story = next((s for s in stories if re.search(r"(?i)production", str(s.get("situation") or ""))), stories[0])
+    action = str(story.get("action") or "").strip()
+    return (f"I have not personally resolved a production incident on {' or '.join(named)}. The closest one I handled: "
+            f"{str(story.get('situation') or '').strip()} What I did: {action[:1].lower() + action[1:]} {str(story.get('result') or '').strip()}")
+
+
 def fabricated_trade_claims(answer: str, profile_data: Any) -> list[str]:
     """Equipment/trades a written answer claims and the record does not hold.
 
@@ -1042,6 +1238,68 @@ def without_denied_skill(answer: str, question: str, profile_data: Any) -> str:
     if not said:
         return text
     return " ".join([f"I have hands-on experience with {' and '.join(dict.fromkeys(said))}.", *kept]).strip()
+
+
+_DENIED_LIST = re.compile(
+    r"(?P<head>\b(?:have not|haven't|have never|did not|didn't)\s+(?:\w+\s+){0,2}?(?:used|worked with|administered|managed|supported|operated|deployed)\s+)"
+    r"(?P<names>[A-Z][\w.+#-]*(?: [A-Z][\w.+#-]*)*(?:,? (?:or |and |nor )?[A-Z][\w.+#-]*(?: [A-Z][\w.+#-]*)*)+)")
+
+
+def without_denied_product(answer: str) -> str:
+    """The answer without a listed skill inside "I have not administered A, B, or C".
+
+    "I have not administered Kandji, Jamf, or Intune directly" was sent for an
+    applicant whose CV lists Intune (Alpaca, 2026-12-28). The other names stay
+    denied; the listed one is named as a skill, no project is invented.
+    """
+    text = str(answer or "")
+    found = _DENIED_LIST.search(text)
+    # "I have not used Lens, I use the command line": the pronoun is no product (Glassbox, 2026-12-28).
+    if not found or re.search(r"\b(?:I|We|My|It|The|This|These|They|But|However)\b", found.group("names")):
+        return text
+    from app import applicant
+
+    from .career_evidence import unrecorded_products
+    names = [n.strip() for n in re.split(r",? (?:or|and|nor) |, ", found.group("names")) if n.strip()]
+    known = applicant.knowledge()
+    denied = [n for n in names if unrecorded_products(known, f"I have used {n} daily")]
+    listed = [n for n in names if n not in denied]
+    if not listed or not denied:
+        return text
+    words = denied[0] if len(denied) == 1 else f"{', '.join(denied[:-1])} or {denied[-1]}"
+    text = text[:found.start("names")] + words + text[found.end("names"):]
+    return f"{text.rstrip()} {' and '.join(listed)} {'is' if len(listed) == 1 else 'are'} among my skills."
+
+
+_TELLS_WORK = re.compile(
+    r"\b(?:responsibilit\w*|daily|weekly|tasks?|describe|summar\w*|example|experience|walk us through|tell us about)\b")
+
+
+def without_implied_product(answer: str, question: str, company: str = "") -> str:
+    """The answer opened with "I have not worked with X" when the question asks for work in X.
+
+    "Summary of your responsibilities while acting as an LMS admin in Cornerstone"
+    was told as "While supporting learning management platforms ..." (eSkillz, 2026-12-28).
+    """
+    text, asked = str(answer or "").strip(), str(question or "")
+    if len(text) < 40 or _DENIES.search(text) or not _TELLS_WORK.search(normalize_text(asked)):
+        return text
+    from app import applicant
+    from app.country_pay import resolve_country
+
+    from .career_evidence import unrecorded_products
+    named = [n for n in unrecorded_products(applicant.knowledge(), asked)
+             if not resolve_country(n) and normalize_text(n) not in normalize_text(company)
+             and not _skill_hits(normalize_text(n), {"skills_years": {k: 1 for k in _SKILL_ALIASES}})
+             and not re.fullmatch(r"(?i)agile|scrum|kanban|itil|itsm|devops|finops|lean|saas|paas|iaas|english|git ?ops", n)
+             and re.search(rf"\b(?:in|with|using|on|of|for) (?:the |an? )?{re.escape(n)}\b", asked)]
+    # "such as X", "X or Y": something else may answer it.
+    if len(named) != 1 or re.search(r"(?i)\be\.?g\b|\bsuch as\b|\blike\b|\bsimilar\b", asked) \
+            or re.search(rf"\bor (?:an? )?{re.escape(named[0])}\b|\b{re.escape(named[0])},? or\b", asked):
+        return text
+    # A sentence that sets the scene in that product goes with it.
+    rest = re.sub(r"^(?:While|When|As)\b[^.,]*,\s*(\w)", lambda m: m.group(1).upper(), text)
+    return f"I have not worked with {named[0]} itself; this is what I did on the systems I ran. {rest}"
 
 
 _PIPELINE = re.compile(r"\b(?:ci ?/ ?cd|jenkins|(?:build|deployment|delivery|release|integration)) pipelines?\b", re.I)

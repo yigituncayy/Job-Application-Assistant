@@ -782,6 +782,9 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         refusal = _visible_error_dialog(adapter.page)
         if refusal:
             obs.event("apply.submit_refused_dialog", text=refusal[:300])
+            if adapter.form.shorten_refused_text(refusal):
+                adapter.mark_progress()
+                return restart("site karakter sınırı bildirdi; cevaplar kısaltıldı")
             raise ManualCheckpoint(
                 "Gönderim reddedildi (site hata listesi): " + refusal[:240],
                 code="hard_required_fields_remaining",

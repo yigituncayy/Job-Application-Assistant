@@ -265,6 +265,8 @@ def prose_box_brief(
         "or claim_limits to the recruiter. Never invent a result to complete a STAR template. "
         "Name the system the record names; never recast an incident as a cloud, AWS or Kubernetes one "
         "to fit the question, nor add checks it does not list -- say the method carries over instead. "
+        "Never pair a recorded tool with a task the record does not pair it with, and never invent a "
+        "story from private life: with no recorded example, describe the closest recorded work. "
         "A plausible benefit is still an unsupported result: do not claim fewer errors, "
         "improved reliability, reduced downtime or faster work unless that exact outcome is "
         "recorded. Prefer the observed action or test instead. Before returning, remove any "

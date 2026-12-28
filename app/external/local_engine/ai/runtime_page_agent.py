@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .... import obs
-from ..action_words import BOT_QUESTION, next_pattern as _next_pattern
+from ..action_words import ARBITRATION, BOT_QUESTION, next_pattern as _next_pattern
 from .cascade import DIFFICULT_ROLES, PROFESSIONAL_TEXT_CASCADE_ROLES
 from .executor import ActionExecutor, ExecutionRefused, ExecutorPolicy, parse_action
 from .observer import ObserverLimits, PageObserver, sanitize_known_facts
@@ -464,7 +464,7 @@ class PageAgentMixin:
                 previous = None
                 continue
             # A BOT CHECK IN WORDS IS THE PERSON'S ("Are you an LLM?").
-            if BOT_QUESTION.match(target.split(" (in:")[0].strip()):
+            if BOT_QUESTION.match(target.split(" (in:")[0].strip()) or ARBITRATION.search(target):
                 history.append({"step": str(step), "did": f"{name} {target}"[:160],
                                 "result": "refused: only the person answers this; answer manual_required"})
                 previous = None
@@ -555,6 +555,18 @@ class PageAgentMixin:
                         history.append({"step": str(step), "did": f"fill {target}"[:160],
                                         "result": "refused: a past or current salary is a record only the engine writes; answer manual_required if it blocks"})
                         obs.event("ai.page_agent_past_salary_refused", target=target[:80])
+                        previous = None
+                        continue
+                    # HIS OWN POSTAL CODE OR NONE: a US-only zip box was given "a
+                    # valid Dallas zip code" by the agent (2026-12-28).
+                    own_zip = str(((form.profile_data or {}).get("personal") or {}).get("postal_code") or "")
+                    typed = re.sub(r"\W", "", str(raw.get("value") or ""))
+                    if own_zip and typed and typed != re.sub(r"\W", "", own_zip) and re.match(
+                            r"(?i)\W*(?:zip|postal|post ?code|postleitzahl|plz|posta kodu|code postal)\b", target):
+                        print("      [PAGE-AGENT] reddedildi (kayıttaki posta kodu değil)")
+                        history.append({"step": str(step), "did": f"fill {target}"[:160],
+                                        "result": "refused: only the applicant's own postal code may be written; answer manual_required if the box refuses it"})
+                        obs.event("ai.page_agent_postal_refused", target=target[:80])
                         previous = None
                         continue
                     from .intent_profile import _own_profile_intent

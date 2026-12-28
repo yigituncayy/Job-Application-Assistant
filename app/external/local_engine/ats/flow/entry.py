@@ -437,6 +437,17 @@ def _continue_started_application(adapter: Any) -> bool:
     return False
 
 
+def _is_open_tab(starter: Any) -> bool:
+    """True when the starter is the selected tab of the page being read."""
+    try:
+        return bool(starter.evaluate(
+            "el => { const t = el.closest('[role=\"tab\"]');"
+            " return !!t && t.getAttribute('aria-selected') === 'true'; }", timeout=1500))
+    except Exception as exc:  # noqa: BLE001 - unreadable: press it as before
+        obs.swallowed(exc, "entry._is_open_tab")
+        return False
+
+
 def open_from_landing(run: Any) -> None:
     """Press a visible Apply CTA before paying for anything else.
 
@@ -508,6 +519,13 @@ def open_from_landing(run: Any) -> None:
         return
     if _leaves_the_open_form(adapter, starter):
         print(f"      -> form bu sayfada açık; menü bağlantısına basılmıyor: {adapter._action_label(starter)[:40]}")
+        return
+
+    # THE TAB ALREADY OPEN IS NOT A WAY IN. Ashby's "Application" tab on its own
+    # /application page was pressed on every pass; when nothing moved the click
+    # waited 20 s, and twice of that read as a loop (Fellow, 2026-12-28).
+    if layer != "covered" and _is_open_tab(starter):
+        print(f"      -> {adapter._action_label(starter)[:40]} sekmesi zaten açık; basılmıyor")
         return
 
     label = adapter._action_label(starter)

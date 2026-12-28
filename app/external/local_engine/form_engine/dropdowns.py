@@ -68,9 +68,11 @@ class DropdownMixin(FormEngineConstants):
         if choice is None:
             self._safe_escape()
             return False
-        matching = options.filter(has_text=re.compile(r'^\s*' + re.escape(choice) + r'\s*$'))
-        if matching.count() != 1:
+        # The row is known by its place: SmartRecruiters' dial rows (flag, name and code in
+        # nested nodes) did not match their own text again and +44 stayed (2026-12-28).
+        if rows.count(choice) != 1:
             return False
+        matching = options.nth(rows.index(choice))
         try:
             matching.click(timeout=1500)
         except Exception as _obs_exc:  # noqa: BLE001
@@ -87,7 +89,12 @@ class DropdownMixin(FormEngineConstants):
             except Exception as _obs_exc2:  # noqa: BLE001
                 obs.swallowed(_obs_exc2, "_select_owned_button_listbox.click_retry")
                 matching.evaluate("el => el.click()")
-        return self._await_dropdown_commit(target, choice)
+        if self._await_dropdown_commit(target, choice):
+            return True
+        # A dial button shows the code alone: "+90" for the row "Türkiye +90".
+        code = re.search(r"\+\d{1,4}\b", choice)
+        shown = " ".join((target.inner_text(timeout=700) or "").split())
+        return bool(code and re.search(re.escape(code.group(0)) + r"(?!\d)", shown))
 
     def _button_flag_shows_home(self, target: Locator, answer: str) -> bool:
         """A country button drawn as a flag alone already says Türkiye.

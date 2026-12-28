@@ -238,6 +238,11 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                             plan = None
                         planner_skipped = str((plan or {}).get("action") or "") == "skip_optional"
                         corrected = engine._agent_plan_answer(plan, repair_field)
+                        # "I have not used Okta in production" fitted no row, and the second try
+                        # chose "I've managed Okta day to day" (OpenSesame, 2026-12-28).
+                        if corrected and re.match(r"(?i)\s*I (?:have not|haven['\u2019]t|have never) (?:used|worked|administered|managed)\b", str(answer)):
+                            corrected = next((row for row in map(str, repair_field.options or []) if re.search(
+                                r"(?i)\b(?:no|not any|never)\b.{0,20}\b(?:experience|used|worked)\b|\bhave not used\b", row)), corrected)
                         if corrected and normalize_text(str(corrected)) != normalize_text(answer):
                             answer = str(corrected)
                             engine._fill_field_with_recovery(repair_field, answer)

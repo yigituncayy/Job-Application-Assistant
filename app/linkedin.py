@@ -1422,7 +1422,9 @@ class LinkedInApplyBot:
 
                 # Workable-backed jobs put required Headline/Summary boxes
                 # under the CV cards; Next then stayed put.
-                if self._question_form_runner().missing_required(fresh_root):
+                # A cover letter box here comes filled with the previous job's.
+                runner = self._question_form_runner()
+                if runner.missing_required(fresh_root) or runner.has_stale_text(fresh_root, job):
                     self._fill_questions(fresh_root, job)
                     fresh_root = self._wait_for_apply_root(timeout=3) or fresh_root
 

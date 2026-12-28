@@ -74,6 +74,10 @@ def finished(pairs: Iterable[tuple[str, str]]) -> None:
     _write(data)
 
 
+def was_read(pairs: Iterable[tuple[str, str]]) -> bool:
+    return bool((_read().get(key(pairs)) or {}).get("done"))
+
+
 def window(pairs: Iterable[tuple[str, str]], default: str, now: float | None = None) -> str:
     """The f_TPR for the next run of this search: only what is new since."""
     now = now or time.time()

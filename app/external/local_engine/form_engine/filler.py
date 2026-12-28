@@ -926,7 +926,9 @@ class FormFillMixin(FormEngineConstants):
             # V101's three-year floor holds for every reported figure, not only
             # the policy's: the model opened Long View's years-and-detail
             # textarea with "I have over 2 years". Only the opening count moves.
-            if field.kind in {"text", "textarea"} and classify_intent(
+            # A number the record itself corrected stays: Terraform's one year was
+            # put back to 3 here (Pythian, 2026-12-28).
+            if field.kind in {"text", "textarea"} and dict(chosen_meta or {}).get("source") != "RECORD_TRUTH" and classify_intent(
                 field.label, field.context_text,
                 kind=field.kind, options=list(field.options or []),
             ) == "EXPERIENCE_YEARS" and not re.fullmatch(r"\s*0(?:[.,]0)?\s*(?:years?)?\s*", str(answer), re.I):

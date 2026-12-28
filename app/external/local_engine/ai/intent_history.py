@@ -439,4 +439,7 @@ def asks_current_pay(text: str) -> bool:
     never earned, stated as fact.
     """
     probe = str(text or "").casefold()
+    # "What are your current salary requirements?" went out as 0 (Qoria, 2026-12-28).
+    if re.search(r"\b(?:salary|pay|compensation|remuneration|wage|rate) (?:requirements?|needs?|range requirements?|preferences?|targets?)\b", probe):
+        return False
     return bool(_PAID_RECORD_RX.search(probe)) and not _ASKED_PAY_RX.search(probe)

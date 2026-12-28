@@ -414,7 +414,9 @@ def answer_claims_unheld_citizenship(
     # the applicant is NOT an EU citizen; the EU named in it is what the applicant lacks (Luxair).
     if re.search(
         r"\b(?:third country|third state|non eu|non eea|non european|out of (?:the )?(?:eu|eea|europe\w*)"
-        r"|outside (?:of )?(?:the )?(?:eu|eea|europe\w*))\b",
+        r"|outside (?:of )?(?:the )?(?:eu|eea|europe\w*)"
+        # "Do you have citizenship outside of the US or Canada?" (Censys, 2026-12-28).
+        r"|(?:citizen\w*|nationalit\w*|passports?) (?:\w+ ){0,3}outside (?:of )?(?:the )?(?:us|u s|usa|united states|uk|united kingdom|canada))\b",
         normalize_text(label),
     ):
         return False
@@ -853,7 +855,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     ):
         return "EMPLOYEE_REFERRAL"
     if has(
-        "how were you referred", "how did you hear", "where did you hear", "source of application",
+        "how were you referred", "how did you hear", "where did you hear", "how did you first hear", "where did you first hear", "source of application",
         "how did you find this job", "how did you find out about this job",
         "how did you find out about this vacancy",
         "how did you find out about this position",
@@ -902,7 +904,9 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         "currently work for", "currently working for",
     ):
         return "CURRENT_TARGET_EMPLOYEE"
-    if refers_to_prior_employment(own):
+    # "Experience managing employee identity, access and accounts" is a skill (OpenSesame got "None", 2026-12-28).
+    if refers_to_prior_employment(own) and not re.search(
+            r"\bexperience\b.{0,60}\b(?:manag|administ|support|provision|onboard)\w*\b.{0,20}\bemployees?\b", own):
         return "FORMER_EMPLOYEE_DETAIL"
     if asks_former_employee(own):
         return "FORMER_EMPLOYEE"

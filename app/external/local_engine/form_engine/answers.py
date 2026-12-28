@@ -1492,6 +1492,11 @@ class AnswerSelectionMixin(FormEngineConstants):
             r"|\balan kodu(?:yla| ile| dahil)\b", label
         ):
             return "phone_area_code"
+        # A BARE "Type" OVER Mobile / Home / Work / Other IS THE PHONE'S: the
+        # model answered "Work" for a private mobile (ClearCompany, 2026-12-27).
+        if label == "type" and any("mobile" in normalize_text(str(o)) or "cell" in normalize_text(str(o)) for o in field.options or []) \
+                and AnswerSelectionMixin._looks_like_phone_type_options([o for o in field.options if normalize_text(str(o)) != "other"]):
+            return "phone_type"
         if field.kind == "tel" or re.search(
             r"(^|\b)(phone|phone number|telephone|mobile|gsm"
             r"|telefon\w*|cep telefonu|cep no|cep numarasi)(\b|$)", label
@@ -1522,6 +1527,12 @@ class AnswerSelectionMixin(FormEngineConstants):
                 label,
             )
             or label in {"x", "x url", "x profile", "x handle"}
+        ) and not (
+            # "Have you built CI/CD pipelines? ... (e.g., Jenkins, GitHub Actions)" got the
+            # GitHub link (fullthrottle.ai, 2026-12-28): a product in a question about work.
+            re.search(r"\bgit(?:hub|lab) (?:actions?|ci|runners?|workflows?|copilot|enterprise|pipelines?)\b", label)
+            or (len(label) > 60 and not re.search(
+                r"\b(?:url|links?|profiles?|handles?|username|account|share|provide|repo\w*|portfolio)\b", label))
         ):
             return "social_profile"
         # V99 TURKISH IDENTITY LABELS.

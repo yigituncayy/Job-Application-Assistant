@@ -1520,6 +1520,15 @@ class FieldExtractionMixin(FormEngineConstants):
             ):
                 kind = "text"
                 row = {**row, "kind": kind}
+            # A QUESTION IN A KEYPAD BOX IS STILL THE QUESTION. Ashby (Alt, 2026-12-28):
+            # "What's your connection to trading cards ... the Alt mobile app" is
+            # type=tel and was answered with the phone number.
+            if kind == "tel" and len(label) > 80 and "?" in label and not re.search(
+                r"(?i)\b(?:phone|telephone|contact|mobile|cell\w*|whatsapp)\W+(?:phone\W+)?(?:number|no|#)|\b(?:call|reach|text) you\b"
+                r"|telefon|t[eé]l[eé]phone|tel[eé]fono", label
+            ):
+                kind = "text"
+                row = {**row, "kind": kind}
             if not label:
                 # V60: free-text application questions must survive even when an
                 # ATS does not wire the visible prompt to the textarea via
@@ -1653,7 +1662,7 @@ class FieldExtractionMixin(FormEngineConstants):
         # referees: the applicant's own name was written as each of them
         # (Supermicro). The person who is KNOWN for years is somebody else.
         for pos, box in enumerate(result):
-            if re.match(r"(?i)\W*(?:years? known|how long have you known|known since)\b", str(box.label or "")):
+            if re.match(r"(?i)\W*(?:(?:relation(?:ship)?\s*(?:&|and|/|,)\s*)?years? known|how long have you known|known since)\b", str(box.label or "")):
                 for other in result[max(0, pos - 5):pos][::-1]:
                     if re.match(r"(?i)\W*(?:referee|years? known)", str(other.label or "")):
                         break

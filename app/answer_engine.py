@@ -765,6 +765,32 @@ class AnswerEngine:
             else f"exact::{normalized}"
         )
 
+        if question.field_type == "checklist" and self._contains_any(normalized, self.APPLICATION_SOURCE_MARKERS):
+            # "Former Employee" was ticked beside LinkedIn (Intermedia, 2026-12-28).
+            return self._application_source_option(question) or None
+
+        if question.field_type == "checklist":
+            from app.easy_ai import choose_many
+
+            picked = choose_many(
+                label=label, options=list(question.options or []), profile=dict(self.profile or {}),
+                company=str(job.company or ""), title=role_title(str(job.title or "")),
+                location=str(job.location or ""),
+            )
+            obs.event("answer.resolved", source="checklist", label=label, answer=" || ".join(picked))
+            return "||".join(picked) or None
+
+        # He has no middle name and nobody referred him: a model has nothing to add.
+        if not question.options and re.search(
+                r"^\W*(?:middle (?:name|initial)|if referred|name of (?:the )?(?:employee|person) who referred"
+                r"|who referred you|referral name|referred by)\b", label, re.I):
+            return "N/A" if question.required else None
+
+        threshold = self._year_threshold_answer(label, question)
+        if threshold is not None:
+            obs.event("answer.resolved", source="year_threshold", label=label, answer=threshold)
+            return threshold
+
         # Bazı cevaplar kullanıcı tarafından sabit olarak tanımlandı.
         # Bunları eski/yanlış DB kayıtlarından önce uygula.
         fixed = self._fixed_global_answer(
@@ -1674,6 +1700,30 @@ class AnswerEngine:
             return None
         return min(years, MAX_EXPERIENCE_YEARS)
 
+    def _year_threshold_answer(self, label: str, question: Question) -> str | None:
+        """Yes/No to "3+ years administering F5 BIG-IP": a record, not a stance.
+
+        The model claimed three years of F5, AWS networking and FortiGate on
+        one form (Infojini, 2026-12-28).
+        """
+        if not is_yes_no_options(list(question.options or [])):
+            return None
+        found = re.search(r"(\d+)\s*(?:\+|or more|plus)?\s*(?:-\s*\d+\s*)?(?:years?|yrs?)\b", label, re.I)
+        if not found or re.search(r"\b(?:age|old)\b|how many", label, re.I):
+            return None
+        need = float(found.group(1))
+        years = applicant._group("skills_years") or {}
+        total = max([float(v) for v in years.values()] or [0.0])
+        have = self._recorded_skill_years(label)
+        if have is None and need >= 3:
+            from app.easy_ai import _unrecorded_tools, unrecorded_names
+
+            if unrecorded_names(label) or _unrecorded_tools(label, " ".join(str(n).replace("_", " ") for n in years)):
+                have = 0.0
+        if have is None and need <= total:
+            return None
+        return find_option("Yes" if (have or 0.0) >= need else "No", question.options)
+
     def _recorded_skill_years(self, label: str) -> float | None:
         """Years of the first recorded skill the question names.
 
@@ -1682,6 +1732,17 @@ class AnswerEngine:
         and "openshift" rows, and a model guessed 3 for both (2026-12-25).
         """
         q = normalize_text(label)
+        # Managing people is a record, and none is recorded: "years of
+        # Management experience" was guessed as 2 (2026-12-28).
+        if re.search(r"years? of (?:people |team |staff |line )?(?:management|managerial|leadership) experience"
+                     r"|\b(?:people|team|staff|line) management\b", q):
+            return 0.0
+        # "SAP Cloud Platform" matched the recorded "cloud"; no SAP is recorded.
+        if re.search(r"\bsap\b", q):
+            return 0.0
+        # The generic word for the recorded hypervisors ("Virtual Machines": 0).
+        if re.search(r"virtual machine|virtuali[sz]ation|hypervisor", q):
+            q += " vmware"
         hits = []
         for name, years in (applicant._group("skills_years") or {}).items():
             spoken = normalize_text(str(name).replace("_", " "))
@@ -1701,6 +1762,13 @@ class AnswerEngine:
         # The profile's own years first: the skills table also holds model
         # guesses ("python" 3 over a recorded 2; "Cloud Deneyimi" 3).
         recorded = self._recorded_skill_years(question.label)
+        if recorded is None and self._asks_year_count(question.label):
+            # Years with a product no record names are none: "SAP Cloud
+            # Platform" went in as 2 (Systematix, 2026-12-28).
+            from app.easy_ai import unrecorded_names
+
+            if unrecorded_names(question.label):
+                recorded = 0.0
         skill = {"years": recorded} if recorded is not None else self.db.get_skill(skill_key)
         if skill is None:
             # Çoktan seçmeli bir tecrübe sorusuysa kullanıcıya gerçek
@@ -2146,6 +2214,12 @@ class AnswerEngine:
         if options:
             wanted = normalize_text(value)
             return any(normalize_text(option) == wanted for option in options)
+
+        # "Rate your experience ... (1-10)" wants a figure; a skill's stored
+        # "Yes" went into that box (Avenga, 2026-12-27).
+        if value.casefold() in {"yes", "no", "evet", "hayır", "hayir"} and re.search(
+                r"(?i)^\W*(?:please\s+)?(?:rate|score|rank)\b|\(\s*[01]\s*(?:-|–|to)\s*(?:5|10|100)\s*\)", str(label)):
+            return False
 
         blob = normalize_text(label)
         wants_number = (

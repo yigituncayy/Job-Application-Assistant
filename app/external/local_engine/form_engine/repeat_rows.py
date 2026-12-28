@@ -669,6 +669,9 @@ class RepeatRowsMixin(FormEngineConstants):
     @staticmethod
     def _repeat_field_role(kind: str, field: DetectedField) -> str:
         label = normalize_text(field.label)
+        # "Area of Study Limit answer TO 50 characters" is no end date: the box got
+        # 01/01/2025 and was refused 93 times (Optum, 2026-12-28).
+        label = re.sub(r"\b(?:please )?(?:limit\w*|max\w*|up)\b.{0,30}?\d+ (?:characters?|chars?|words?|letters?)\b", " ", label).strip()
         if not label:
             return ""
         # A QUESTION IS NOT A ROW'S BOX. "What interests you about this
@@ -1790,6 +1793,16 @@ class RepeatRowsMixin(FormEngineConstants):
             choice = _record_option(value, list(field.options or []))
             if not choice and field.kind == "combobox" and not observe_only:
                 choice = _record_option(value, self._typed_rows(field, value))
+                # A LIST THAT KEEPS THE SCHOOL IN ITS OWN LANGUAGE has no row for
+                # "<Name> University": the name's own word finds it (Avature
+                # lists "<Name> Üniversitesi", the job stopped, 2026-12-28).
+                if not choice and role == "school":
+                    own_words = [w for w in value.split() if not re.fullmatch(
+                        r"(?:universi\w*|college|institute|institut|school|hochschule|academy|of|the|and|for)",
+                        normalize_text(w))]
+                    if own_words and len(own_words) < len(value.split()):
+                        choice = next((row for row in self._typed_rows(field, " ".join(own_words)) if _record_option(
+                            value, [re.sub(r"\buniversi\w*", "university", normalize_text(str(row)))])), None)
             if choice and normalize_text(choice) == normalize_text(value):
                 # The writer searches the record's words; the painted row
                 # wears the list's quotes.

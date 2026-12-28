@@ -593,7 +593,10 @@ class ChoiceWriterMixin(FormEngineConstants):
         pick.setAttribute('data-eaa-radio-pick', '1');
         return {marked: true, checked: false};
       }
-      const chosen = radios.find(r => norm(textOf(r)) === norm(wanted));
+      // aria-label "Not a Veteran" over the drawn "No, I am not a protected veteran."
+      // (Planet DDS, 2026-12-28): the drawn text is what was read, so it counts too.
+      const chosen = radios.find(r => norm(textOf(r)) === norm(wanted))
+        || radios.find(r => norm(NS.closestDeep(r, 'label')?.innerText) === norm(wanted));
       if (!chosen) return {marked: false};
       if (chosen.checked) return {marked: true, checked: true};
       const root = chosen.getRootNode?.() || document;
@@ -693,7 +696,7 @@ class ChoiceWriterMixin(FormEngineConstants):
               const chosen = controls.find(control => {
                 const text = optionText(control);
                 return norm(text) === wantedNorm || (wantedBool && boolValue(text) === wantedBool);
-              });
+              }) || (wantedNorm ? controls.find(control => norm(NS.closestDeep(control, 'label')?.innerText) === wantedNorm) : null);
               if (!chosen) return {ok:false, options:controls.map(optionText)};
               const twin = twinOf(chosen);
               if (twin) {

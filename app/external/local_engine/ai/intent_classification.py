@@ -88,6 +88,34 @@ def classify_intent(
             r"(?i)\bdate\b|\btype of business\b|\bindustry\b|^\W*(?:from|to|start|end)\b", str(label or "")) \
             and not re.search(r"(?i)\b(?:company|employer|job|title|position|role)\b", str(label or "")):
         return _classify_intent(label, "", kind=kind, options=options)
+    # WHAT THE QUESTION SETS ASIDE IS NOT ITS SUBJECT. Kairos: "Other than time off for reasons
+    # related to your religion, a disability, or a medical condition, are there any days ... you
+    # are unavailable to work?" got a disability answer (2026-12-28).
+    if intent == "SENSITIVE_MANUAL":
+        aside = re.match(
+            r"(?i)\W*(?:other than|apart from|aside from|except for|excluding|outside of)\b.{0,160}"
+            r"\b(?:religio\w*|disabilit\w*|medical\w*)\b[^,?]*,\s*(?=(?:are|is|do|does|will|would|can|what|when)\b)", str(label or ""))
+        if aside:
+            return classify_intent(str(label)[aside.end():], "", kind=kind, options=options)
+    # "BY TYPING MY NAME BELOW, I ACKNOWLEDGE ..." IS SIGNED WITH THE NAME, whatever law the
+    # paragraph above explains. CDW's export-control notice got "No" (2026-12-28).
+    if str(kind or "").casefold() in {"", "text", "textarea"} and not options and re.search(
+            r"(?i)\bby (?:typing|entering|writing|signing) (?:my|your) (?:full |legal |first and last )*name\b", str(label or "")):
+        return "PROFILE_FULL_NAME"
+    # TEXT MESSAGES ARE NOT KEEPING ONE'S DETAILS ON FILE. Leidos: "consent to being contacted
+    # by text/SMS about this or other opportunities" went Yes beside the e-mail one (2026-12-28).
+    if intent == "FUTURE_OPPORTUNITIES_CONSENT" and re.search(
+            r"(?i)\b(?:by|via|through|receive) (?:text\b|sms\b|whatsapp\b)", str(label or "")) \
+            and not re.search(r"(?i)\be-?mail\b", str(label or "")):
+        return "MARKETING_CONSENT"
+    # 'If "Other", please specify.' BELONGS TO THE QUESTION ABOVE IT. Under "sources you have
+    # used to research KnowBe4" it took "Turkey" (2026-12-28).
+    if intent == "RESIDENCE_COUNTRY_DETAIL" and not re.search(
+            r"(?i)\b(?:country|nation\w*|citizen\w*|location|city|live|resid\w+)\b", str(label or "")):
+        above = " | ".join(str(context or "").split(" | ")[:-1])
+        if above and re.search(r"(?i)\b(?:how did you (?:hear|learn|find)|used to research|how well do you know us)\b", above) \
+                and not re.search(r"(?i)\b(?:country|nation\w*|citizen\w*|location|live|resid\w+)\b", above):
+            return "REFERRAL_SOURCE"
     # "Your key skills" BESIDE "Place of residence (Country)" IS SKILLS. Jit
     # Team's skill list was searched for the country and "Turkey" left the
     # chip "R" (2026-12-19).
@@ -579,8 +607,10 @@ def _classify_intent(
     if not asks_amount and re.search(r"\b(?:hourly|daily|monthly|yearly|annual(?:ly)?|per hour|per month|per year)\s+or\s+(?:hourly|daily|monthly|yearly|annual(?:ly)?|per hour|per month|per year)\b", own) \
             and re.search(r"\b(?:salary|pay|rate|compensation|remuneration|expectation\w*|wage)\b", own):
         return "SALARY_FREQUENCY"
+    # "What is your local currency?" heads the salary box below it: TRY over 110000 read
+    # as 110,000 lira a year (Harrison.ai, 2026-12-28).
     if re.match(r"^\W*(?:please\s+)?(?:specify|select|choose|enter|indicate)?\s*(?:the\s+|your\s+)?currency\b", own) \
-            or re.search(r"\b(?:which|what|in which|in what) currency\b", own):
+            or re.search(r"\b(?:which|what|in which|in what) currency\b|\bwhat is your (?:local|preferred) currency\b", own):
         return "SALARY_CURRENCY"
 
     # "In which country do you plan to be based?" asks it before its list is
@@ -681,6 +711,9 @@ def _classify_intent(
     # as unknown, a model picked TRY for a role in Dortmund. The rows decide.
     if options and _currency_code_list(options):
         return "SALARY_CURRENCY"
+    from .skill_checklist import RESEARCHED_EMPLOYER
+    if RESEARCHED_EMPLOYER.search(own):
+        return "REFERRAL_SOURCE"
     # The second half of "How did you hear?": CACI's "Which job board?" was left
     # to a model, which answered "Indeed" for a LinkedIn job.
     if re.match(r"^\W*(?:(?:if so |please )?(?:which|what|name(?: of)?(?: the)?|specify(?: the)?)) (?:online |other )?"
@@ -1433,7 +1466,7 @@ def _classify_intent(
         return "EMPLOYEE_REFERRAL_DETAIL"
 
     if _contains_any(text, (
-        "how were you referred", "how did you hear", "where did you hear", "source of application",
+        "how were you referred", "how did you hear", "where did you hear", "how did you first hear", "where did you first hear", "source of application",
         "how did you find this job", "how did you find out about this job",
         "how did you find out about this vacancy",
         "how did you find out about this position",

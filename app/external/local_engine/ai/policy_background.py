@@ -336,6 +336,12 @@ def resolve(
         ) and not re.search(
             r"\b(?:it|ict|system\w*|software|network\w*|infrastructure|server\w*|technical|technology|helpdesk|desk support|cloud|devops)\b", q):
             years, grounding = 0.0, ["work_experience"]
+        # A PRODUCT HE NEVER USED HAS NO YEARS. "How many years of Salesforce experience?"
+        # went out as 3-5 right after "No" to having used it (OpenSesame, 2026-12-28).
+        if not matched:
+            from .answer_truth import only_unrecorded_products
+            if only_unrecorded_products(question):
+                years, grounding = 0.0, ["work_experience"]
         # AN INDUSTRY IS A RECORD: "years of experience in the Aerospace
         # Industry" went out as 2-5 on nine Airbus forms (2026-12-18). Their
         # employers are IT services, e-commerce and glass manufacturing.

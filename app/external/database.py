@@ -512,6 +512,19 @@ class ExternalDatabase:
 
     REGION_CLOSED_MIN = 5
 
+    def held_employer(self, company: str) -> bool:
+        """Two or more of this employer's jobs are held for the person.
+
+        The form asks the same things under every title: Anthropic's "Mobile
+        Client Platform Engineer" was started while four others were held (2026-12-28).
+        """
+        if not str(company or "").strip():
+            return False
+        return int(self.conn.execute(
+            "SELECT COUNT(*) FROM external_jobs WHERE company=? COLLATE NOCASE AND last_error LIKE 'held:%'",
+            (str(company).strip(),),
+        ).fetchone()[0]) >= 2
+
     def settled_twin(self, company: str, title: str, linkedin_job_id: str, days: int = 30) -> tuple[str, str]:
         """(id, status) of the same company + title already settled, else ("", "").
 
@@ -544,11 +557,23 @@ class ExternalDatabase:
         ):
             if key(row[1]) == title_key:
                 return str(row[0]), "ACCOUNT_IMPOSSIBLE"
+        # CITIZENS ONLY under one card is citizens only under its copies: Defense
+        # Unicorns' "Platform Engineer" cost three views in ten minutes (2026-12-28).
+        for row in self.conn.execute(
+            "SELECT linkedin_job_id, title FROM external_jobs WHERE company=? COLLATE NOCASE AND linkedin_job_id<>? "
+            "AND updated_at>=? AND status='LOCAL_LOCATION_BLOCKED' AND last_error LIKE '%vatandaşlarına açık%'",
+            (str(company).strip(), str(linkedin_job_id), since),
+        ):
+            if key(row[1]) == title_key:
+                return str(row[0]), "CITIZENS_ONLY"
+        if self.held_employer(company):
+            return str(linkedin_job_id), "LEFT_TO_PERSON"
         # LEFT TO THE PERSON under another card's id: the same form asks the
         # same question (Prior Labs, three cards of one job, 2026-12-26).
         for row in self.conn.execute(
             "SELECT linkedin_job_id, title FROM external_jobs WHERE company=? COLLATE NOCASE AND linkedin_job_id<>? "
-            "AND updated_at>=? AND (last_error LIKE '%question left to the user%' OR last_error LIKE '%bot sorusu%')",
+            "AND updated_at>=? AND (last_error LIKE '%question left to the user%' OR last_error LIKE '%bot sorusu%' "
+            "OR last_error LIKE 'held:%')",
             (str(company).strip(), str(linkedin_job_id), since),
         ):
             if key(row[1]) == title_key:

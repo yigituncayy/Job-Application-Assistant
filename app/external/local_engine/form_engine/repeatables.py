@@ -736,7 +736,8 @@ class RepeatableSectionMixin(FormEngineConstants):
         if own not in {
             "please specify", "please specify source", "specify source",
             "please specify where", "source detail", "source details",
-        }:
+        } and not re.fullmatch(  # 'If "Other", please specify.' took "Turkey" (KnowBe4, 2026-12-28)
+                r"if (?:you )?(?:selected |chose |answered )?others?,? (?:please )?(?:specify|explain|describe)", own):
             return None
         try:
             index = next(

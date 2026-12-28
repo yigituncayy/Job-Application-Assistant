@@ -603,6 +603,8 @@ EMAIL_MARKERS = (
     "controlla la tua email", "controlla la tua casella", "ti e stato inviato un link",
     "verifica tu correo", "revisa tu correo", "te hemos enviado un correo",
     "consultez votre boite", "verifique seu e mail", "sprawdz swoja skrzynke",
+    # Peoplise (TR): "E-posta adresine bir link yolladık": the first form was sent again.
+    "e posta adresine bir link", "e posta adresinize bir link", "e posta adresine bir baglanti", "e posta adresinize bir baglanti",
     "kontrollera din e post", "tjek din e mail",
     "bekraeft din e mail", "bekræft din e mail",
     "verifiera din e post", "vahvista sahkopostisi",

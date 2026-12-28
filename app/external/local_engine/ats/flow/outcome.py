@@ -58,7 +58,8 @@ def _complaint(page: Any) -> str:
 
 _PHONE_REFUSED = re.compile(
     r"(?i)\b(?:invalid|not (?:a )?valid|valid)\b[^|]{0,30}\b(?:phone|mobile|telephone)|"
-    r"\b(?:phone|mobile|telephone)\b[^|]{0,40}\b(?:invalid|not valid|format)")
+    r"\b(?:phone|mobile|telephone)\b[^|]{0,40}\b(?:invalid|not valid|format)|"
+    r"\bnot match the pattern \(?[9x#]{3}\b")
 _PHONE_TRIES: dict[str, int] = {}
 
 

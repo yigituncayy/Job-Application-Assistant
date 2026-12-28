@@ -39,7 +39,9 @@ class FormEngineConstants:
         # "...applying as a teaching couple, the full name of your spouse"
         # got the applicant's own name (H-FARM, 2026-12-12).
         r"relatives?\b|family members?\b|spouse|partner|husband|wife|next of kin|parent|guardian|"
-        r"employee|colleague|coworker|connections?|their|ajanl)"
+        r"employee|colleague|coworker|connections?|their|ajanl|"
+        # "Do you have a personal EMAIL NEWSLETTER or blog?" is no contact box (AWeber).
+        r"e ?mail newsletter|newsletter or blog)"
     )
 
     #: A number that is not a phone. ``type=tel`` only asks for the numeric

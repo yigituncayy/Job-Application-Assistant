@@ -1125,6 +1125,15 @@ class FileUploadMixin(FormEngineConstants):
         if page_key in done:
             return 0
         done.add(page_key)
+        # THE PAGE'S OWN UPLOADER HAS TO EXIST FIRST. Jobylon's file box calls
+        # JBL.aws.s3_upload on change; set while its script was still loading,
+        # the call threw, the box showed the CV and Submit said "This value is
+        # required" (2026-12-28, reproduced with the script held back 4 s).
+        if page_key.split("|", 1)[-1]:
+            try:
+                self.page.wait_for_load_state("load", timeout=6_000)
+            except Exception as _obs_exc:  # noqa: BLE001 - a slow tracker is no reason to stop
+                obs.swallowed(_obs_exc, "documents_first_pass.load")
         # THE CV ALREADY LISTED ON THIS PAGE IS NOT UPLOADED AGAIN. Taleo keeps
         # the candidate's files: a second upload asks "This file has already
         # been attached. Are you sure that you want to overwrite it?", the

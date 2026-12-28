@@ -516,7 +516,7 @@ class ValidationMixin(FormEngineConstants):
                 // finished form was held as "3.Questions" (Morgan Corp).
                 {
                   const inside=el.closest?.('label'); if(inside && holdsAnswer(inside.control)) continue;
-                  const lab=inside?null:el.querySelector?.('label'), said=lab?clean(lab.innerText||lab.textContent||''):'';
+                  const lab=inside?null:(el.querySelector?.('label')||el.querySelector?.('legend')), said=lab?clean(lab.innerText||lab.textContent||''):'';
                   if(said && !req.test(text.replace(said,' '))) continue;
                 }
                 // An empty list's placeholder is not its error: Dilawri's optional Province
@@ -527,9 +527,9 @@ class ValidationMixin(FormEngineConstants):
                 // A question's description is not its error (Zscaler/Greenhouse:
                 // "Please enter your full address including ... postal/pin code"
                 // under Home Address held a finished form).
-                if(el.closest?.('[class*="description" i],[class*="help-text" i],[class*="helper" i],[class*="hint" i],[id$="-description"]')
+                if(el.closest?.('[class*="description" i],[class*="help-text" i],[class*="helper" i],[class*="hint" i],[id$="-description"],[id$="_help"],[class^="help-"]')
                    && !el.closest?.('[class*="error" i],[role="alert"],[class*="invalid" i]')) continue;
-                { const d=el.querySelector?.('[class*="description" i],[id$="-description"]'); if(d && clean(d.innerText||d.textContent||'')===text) continue; }
+                { const d=el.querySelector?.('[class*="description" i],[id$="-description"],[id$="_help"],[class^="help-"]'); if(d && clean(d.innerText||d.textContent||'')===text) continue; }
                 // A step legend ("Required fields", "* indicates a required
                 // field") is not a message (Amazon Work Eligibility).
                 if(/\brequired fields\s*\.?$|\b(?:indicates|denotes)\s+(?:a\s+)?required field/i.test(text)) continue;
@@ -1180,7 +1180,7 @@ class ValidationMixin(FormEngineConstants):
                           // ...nor a layout wrapper holding only that label
                           // (Eightfold grid row/col around "please select your
                           // first preference", Boston Scientific 2026-11-13).
-                          { const lab=el.querySelector?.('label'); const said=lab?clean(lab.innerText||lab.textContent||''):''; if(said && (said===text || !reqText.test(text.replace(said,' ')))) continue; }
+                          { const lab=el.querySelector?.('label')||el.querySelector?.('legend'); const said=lab?clean(lab.innerText||lab.textContent||''):''; if(said && (said===text || !reqText.test(text.replace(said,' ')))) continue; }
                           // A SECTION'S INSTRUCTION IS NOT A FAULT. Oracle
                           // heads its address block with <legend> ... <p
                           // class="apply-flow-block__instructions">Please enter
@@ -1189,9 +1189,9 @@ class ValidationMixin(FormEngineConstants):
                           // Greenhouse's question description ("Please enter
                           // your full address including ... postal/pin code")
                           // under Home Address blocked Zscaler's finished form.
-                          if(el.closest?.('legend,h1,h2,h3,h4,h5,h6,[class*="instruction" i],[class*="description" i],[class*="help" i],[class*="hint" i],[id$="-description"]')) continue;
+                          if(el.closest?.('legend,h1,h2,h3,h4,h5,h6,[class*="instruction" i],[class*="description" i],[class*="help" i],[class*="hint" i],[id$="-description"],[id$="_help"],[class^="help-"]')) continue;
                           // ...nor the wrapper that holds only that description.
-                          { const d=el.querySelector?.('[class*="description" i],[id$="-description"]'); if(d && clean(d.innerText||d.textContent||'')===text) continue; }
+                          { const d=el.querySelector?.('[class*="description" i],[id$="-description"],[id$="_help"],[class^="help-"]'); if(d && clean(d.innerText||d.textContent||'')===text) continue; }
                           const decorated=el.closest?.(
                             '[class*="field" i],[class*="question" i],'
                             +'[class*="form-group" i],fieldset,div'

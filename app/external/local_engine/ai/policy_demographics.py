@@ -22,12 +22,20 @@ from .semantic_base import (
 from .policy_support import UNHANDLED
 
 
+_SAYS_SERVED = re.compile(r"(?i)(?<!not )\b(?:i|have|and|has) (?:have )?served\b")
+
+
 def _stated_answer_plan(intent, question, facts, applicant, options, *, reason):
     """The applicant's recorded answer placed on this control, or None."""
     explicit = _explicit_sensitive_answer(question, facts, applicant, options)
     if not explicit:
         return None
     stated, key = explicit
+    # NOT PROTECTED IS NOT NEVER SERVED. Sanford lists "I am not a veteran. (I did not
+    # serve in the military.)" beside "I am NOT a protected veteran. (I served in the
+    # military but ...)"; the second was sent for one who never served (2026-12-28).
+    if options and key == "veteran_status" and _stated_polarity(stated) is False:
+        options = [o for o in options if not _SAYS_SERVED.search(str(o))] or options
     if not options:
         return {
             "status": "planned", "intent": intent,
@@ -425,6 +433,13 @@ def resolve(
             return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
                     "confidence": 0.97, "grounding_keys": ["disability"],
                     "short_reason": "status rows answered from the record, never as a consent"}
+        # THE ROWS SAY WHAT IS AGREED TO. Ashby (Alt, 2026-12-28): "View our privacy
+        # policy here" over "Yes/No - I consent to receiving text messages" went Yes.
+        if len(options or []) == 2 and all(re.search(r"(?i)\b(?:text messages?|sms|whatsapp)\b", str(o)) for o in options):
+            refusal = next((o for o in options if re.match(r"(?i)\s*no\b|.*\bdo not consent\b", str(o))), None)
+            if refusal and not _fact(facts, applicant, "marketing_opt_in", "marketing_consent"):
+                return {"status": "planned", "intent": "MARKETING_CONSENT", "action": "select_option", "value": refusal,
+                        "confidence": 0.99, "grounding_keys": ["marketing_opt_in"], "short_reason": "text-message offer declined"}
         consent = _fact(facts, applicant, "application_privacy_consent")
         if consent is None:
             consent = True

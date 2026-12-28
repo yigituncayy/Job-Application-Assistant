@@ -155,7 +155,11 @@ _TABLE_ROW_RX = re.compile(
 #: A filled language card read back: "German / Reading / Beginner / Speaking / Beginner".
 _OWN_CARD_RX = re.compile(
     r"\b[^\W\d_]+(?:[ \t]*\([^)\n]*\))?\s+(?:(?:comprehension|overall|reading|speaking|writing|proficiency|listening)\s*:?\s+"
-    r"(?:\d\s*-\s*)?(?:beginner|elementary|basic|intermediate|advanced|fluent|native|proficient)\b\s*){2,}", re.I)
+    r"(?:\d\s*-\s*)?(?:beginner|elementary|basic|intermediate|advanced|fluent|native|proficient)\b\s*){2,}"
+    # One scale under a card titled "Language": "Overall Fluent / Language /
+    # German / Overall Basic" dropped a finished form on its review (Roche, 2026-12-28).
+    r"|\blanguage\s*:?\s+[^\W\d_]+\s+(?:comprehension|overall|proficiency|level)\s*:?\s+"
+    r"(?:\d\s*-\s*)?(?:beginner|elementary|basic|intermediate|advanced|fluent|native|proficient)\b", re.I)
 
 
 def without_own_languages(text: str) -> str:

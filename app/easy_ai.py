@@ -754,9 +754,14 @@ def _parse_answer(content: str) -> str:
     try:
         match = re.search(r"\{.*\}", content, re.S)
         if match:
-            answer = str(json.loads(match.group(0)).get("answer") or "").strip()
+            data = json.loads(match.group(0))
+            answer = str(data.get("answer") or "").strip()
+            if not answer and "answer" in data:
+                return ""  # an empty answer: '{"answer": ""}' went into Middle Name
     except Exception:  # noqa: BLE001
         answer = ""
+    if not answer and re.match(r"\s*[{\[]", str(content or "")):
+        return ""
     if not answer:
         # Some models answer in bare text despite the JSON instruction.
         answer = str(content or "").strip().strip('"')
@@ -778,6 +783,145 @@ def _is_not_prose(answer: str) -> bool:
     if text.casefold() in _NOT_PROSE:
         return True
     return len(text.split()) < 8
+
+
+def _career_knowledge() -> dict[str, Any]:
+    import json
+
+    try:
+        return json.loads(
+            (_EXTERNAL_CONFIG.parent / "app" / "external" / "career_knowledge.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        obs.swallowed(exc, "easy_ai.career")
+        return {}
+
+
+def unrecorded_names(label: str) -> list[str]:
+    """Products the question names that no career record mentions."""
+    from app.external.local_engine.ai.career_evidence import unrecorded_products
+
+    return unrecorded_products(_career_knowledge(), label)
+
+
+def _recorded_career(label: str, title: str, company: str) -> str:
+    """The career records about what a paragraph box asks, with their limits.
+
+    Written from the short profile lines alone, a paragraph invented a
+    Prometheus stack, Slack alerts and "30% faster response" (2026-12-28).
+    """
+    try:
+        from app.external.local_engine.ai.career_evidence import select_career_evidence
+
+        rows = select_career_evidence(_career_knowledge(), label, {"title": title, "company": company})
+    except Exception as exc:  # noqa: BLE001 - the profile lines still answer
+        obs.swallowed(exc, "easy_ai.career")
+        return ""
+    lines = []
+    for row in rows:
+        if row.get("rule"):
+            lines.append(f"- RULE: {row['rule']}")
+            continue
+        facts = " ".join(row.get("facts") or []) or str(row.get("story") or row.get("action") or "")
+        if not facts:
+            facts = " ".join(str(v) for k, v in row.items() if isinstance(v, str) and k not in {"id", "source", "type"})
+        limit = f" LIMIT: {row['claim_limits']}" if row.get("claim_limits") else ""
+        lines.append(f"- {row.get('company') or ''}: {facts}{limit}")
+    return "\n".join(lines)
+
+
+def _invented_figures(answer: str, given: str) -> list[str]:
+    """Percentages and money the answer states and nothing it was given shows."""
+    found = re.findall(r"\d+(?:[.,]\d+)?\s?(?:%|percent)", answer)
+    return [f for f in found if re.match(r"[\d.,]+", f).group(0) not in given]
+
+
+def _unrecorded_tools(answer: str, given: str) -> list[str]:
+    """Products the paragraph names that nothing it was given names.
+
+    By their own name, not their category: "Prometheus" is not covered by a
+    recorded Zabbix, though both are "Monitoring".
+    """
+    from app.tech_analysis import _anchor_index
+
+    known = _fold(given)
+    text = re.sub(r"\s+", " ", str(answer or ""))
+    found = set()
+    for match in _anchor_index()[0].finditer(text.casefold()):
+        name = text[match.start():match.end()]
+        if (len(name.strip()) >= 3 and name.strip()[0].isupper() and _fold(name).strip() not in known
+                and not text[match.start() - 1:match.start()].isalnum() and not text[match.end():match.end() + 1].isalnum()):
+            found.add(name.strip())
+    return sorted(found)
+
+
+def _only_recorded(answer: str, given: str) -> str:
+    """The answer without the sentences that name an unrecorded tool or figure."""
+    kept = "\n\n".join(
+        " ".join(s for s in re.split(r"(?<=[.!?])\s+(?=[A-Z])", para)
+                 if not _unrecorded_tools(s, given) and not _invented_figures(s, given))
+        for para in re.split(r"\n\s*\n", answer)
+    )
+    kept = re.sub(r"\n{3,}", "\n\n", kept).strip()
+    return kept if len(re.findall(r"[.!?](?:\s|$)", kept)) >= 2 else ""
+
+
+#: The row that says "nothing on this list": it never stands beside another.
+_NONE_ROW_RE = re.compile(
+    r"^\W*(?:none\b|no,? i\b|n/?a\b|not applicable|i (?:do not|don't|have not|haven't|have no)\b|hi[çc]biri|keine\b|aucune?\b|ningun)", re.I)
+
+
+def choose_many(
+    *, label: str, options: list[str], profile: dict[str, Any],
+    company: str = "", title: str = "", location: str = "",
+) -> list[str]:
+    """The rows of a "select all that apply" list the record supports.
+
+    Each box used to be asked as its own Yes/No under the list's heading, so
+    every row was ticked, "None of the Above" included (DAS Health, 2026-12-28).
+    """
+    rows = [str(o).strip() for o in options if str(o).strip()]
+    none = [o for o in rows if _NONE_ROW_RE.search(o)]
+    if _CERT_QUESTION_RE.search(label) and not _held_certificates():
+        return none[:1]
+    facts = _facts_block(profile or {}, location, title)
+    career = _recorded_career(label + " Describe your experience.", title, company)
+    # A short name is looked up in every record, not only the few retrieved.
+    every = _fold(" ".join(
+        fact for row in _career_knowledge().get("evidence") or [] for fact in row.get("facts") or []))
+    named = [o for o in rows if o not in none and len(o.split()) <= 2 and _fold(o) in every]
+    if named:
+        career += "\n- Also named in the career records: " + ", ".join(named)
+    base = f"{facts}\n{career}"
+    known = _fold(base)
+    by_name = re.search(r"vendor|platform|tool|product|technolog|language|software", label, re.I)
+    prompt = "\n".join((
+        f"FACTS:\n{facts}", f"CAREER RECORDS:\n{career}", "",
+        f"ROLE: {title or '-'} at {company or '-'}", f"QUESTION: {label}",
+        "OPTIONS (a tick-all-that-apply list):", *(f"- {o}" for o in rows),
+        "Tick EVERY option the FACTS or CAREER RECORDS support and no other. A vendor, product, "
+        "certificate or kind of employer no record shows is not ticked. A 'none' option is ticked "
+        'only alone. Reply {"answer": "<option>||<option>"} with the options copied verbatim.',
+    ))
+    for role, provider in _ordered_providers(True):
+        try:
+            result = provider.complete(
+                [{"role": "system", "content": _SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
+                max_tokens=500,
+            )
+            said = _parse_answer(str(getattr(result, "content", "") or "").strip())
+        except Exception as exc:  # noqa: BLE001 - the next account answers
+            obs.swallowed(exc, f"easy_ai.{role}")
+            continue
+        parts = [_fold(p).strip(" -") for p in said.split("||")]
+        picked = [o for o in rows if _fold(o).strip(" -") in parts]
+        if not picked:
+            continue
+        real = [
+            o for o in picked if o not in none and not _unrecorded_tools(o, base)
+            and not (by_name and len(o.split()) == 1 and o[0].isupper() and _fold(o) not in known)
+        ]
+        return real or none[:1]
+    return []  # no route answered: never "None of the above" by default
 
 
 def suggest_answer(
@@ -836,6 +980,17 @@ def suggest_answer(
 
     open_ended = _is_open_ended(label, field_type, clean_options)
     if open_ended:
+        career = _recorded_career(label, title, company)
+        if career:
+            parts.append(
+                "CAREER RECORDS (the only source for what was done, where, with "
+                "which tools and with what result; obey every LIMIT and RULE):\n" + career
+            )
+        parts.append(
+            "Do not add a tool, employer, project, number, percentage or outcome that "
+            "neither the FACTS nor the CAREER RECORDS state; a shorter true answer is "
+            "better. A job whose dates have ended is written in the past tense."
+        )
         limit = _stated_word_limit(label)
         parts.append(
             "THIS BOX WANTS A PARAGRAPH, not a value. Write it in the "
@@ -858,12 +1013,13 @@ def suggest_answer(
                 "then 3-5 sentences on where and how - the systems, the "
                 "tasks, the outcomes."
             )
-    user_prompt = "\n".join(parts)
+    user_prompt = given = "\n".join(parts)
 
     providers = _ordered_providers(open_ended)
     if not providers:
         return ""
 
+    trimmed = ""
     for role, provider in providers:
         try:
             result = provider.complete(
@@ -886,6 +1042,18 @@ def suggest_answer(
             # one; accepting this would put a one-word answer in front of a
             # real employer, which is what happened on the live Lever form.
             continue
+        if open_ended:
+            trimmed = trimmed or _only_recorded(answer, given)
+        if open_ended and _invented_figures(answer, given):
+            user_prompt += "\nCORRECTION: state no percentage or result figure that is not in the records."
+            continue
+        invented = _unrecorded_tools(answer, given) if open_ended else []
+        if invented:
+            user_prompt += (
+                f"\nCORRECTION: no record shows {', '.join(invented)}. Do not mention "
+                "that; name only the tools the records show."
+            )
+            continue
         if _unheld_certificate_claim(label, answer):
             # The next route is told what the record says, so a written box
             # still gets an honest answer instead of a manual stop.
@@ -897,7 +1065,11 @@ def suggest_answer(
             continue
         break
     else:
-        return ""
+        # Every route named something unrecorded: the first draft without
+        # those sentences is still a true answer, a manual stop is not.
+        if not trimmed or _unheld_certificate_claim(label, trimmed):
+            return ""
+        answer = trimmed
 
     if _unheld_certificate_claim(label, answer):
         obs.event("easy_ai.unheld_certificate_refused", level="WARNING",
